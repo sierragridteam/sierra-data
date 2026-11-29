@@ -883,7 +883,8 @@ func linkRow(link map[string]interface{}, now time.Time) map[string]interface{} 
 }
 
 // meshRelated names the nodes the API relates this one to along monitor
-// reads: its gateway, the repeaters read through the same gateway.
+// reads: its gateway, the repeaters read through it. Its neighbours are left
+// out: they are the node's links, which the tool lists with their times.
 func (s *Server) meshRelated(ctx context.Context, id string) []interface{} {
 	body, code, err := s.callAPI(ctx, "/api/v1/events/"+url.PathEscape(id)+"/related")
 	if err != nil || code != 200 {
@@ -897,6 +898,9 @@ func (s *Server) meshRelated(ctx context.Context, id string) []interface{} {
 		}
 		ev, _ := m["event"].(map[string]interface{})
 		if layer, _ := ev["layer"].(string); layer != "MESH" {
+			continue
+		}
+		if rule, _ := m["rule"].(string); rule == "mesh-neighbor" {
 			continue
 		}
 		other := parseMeshNode(ev)

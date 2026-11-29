@@ -21,6 +21,31 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-11-29 (a mesh node's neighbors are related to it)
+
+### Added: `mesh-neighbor` relations on `GET /api/v1/events/{id}/related`
+
+A mesh node's related events now include its neighbors: every node the Grid
+observed a link with in the last 72 hours (the links of
+`GET /api/v1/mesh/links?node=` at its default window), rule `mesh-neighbor`,
+confidence `RELATION_MEDIUM`. They follow the node's gateway relations, the
+most observed link first, and the reason states the link: "Neighbor: link
+observed carrying 279 packets on 3 days of the last 3, best SNR 12.8 dB". Any
+node can have neighbors, monitored or not. A link to a node with no stored
+event is not listed. A gateway that is also a neighbor is one
+`mesh-monitor-gateway` entry whose reason says both. A well-connected repeater
+has dozens of neighbors, so a client that showed every relation of a mesh node
+should now show the first few.
+
+### Changed: two repeaters that share a gateway are no longer related
+
+`mesh-monitor-peer` no longer links repeaters because one gateway reads them
+both ("Read through the same gateway, ..."): that says where a monitor
+listens, nothing about the two nodes, and two that do hear each other are now
+neighbors. The rule still links gateways that read the same repeater, and the
+nodes of a monitor that states no gateways. The MCP `grid_mesh_node` tool's
+`related` loses those rows too; its `links` already list the neighbors.
+
 ## 2026-11-26 (later: mesh activity and monitor reads are apart on MCP)
 
 ### Changed: a monitor's read is no longer counted as a node's activity in the MCP mesh tools

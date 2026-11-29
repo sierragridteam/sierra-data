@@ -254,11 +254,11 @@ func (c *Client) processCurrentWeatherResponse(response OpenWeatherCurrentRespon
 	}
 
 	return &api.WeatherData{
-		LocationId:           "", // Will be set by calling service
-		LocationName:         response.Name,
-		WeatherMain:          weatherMain,
-		WeatherDescription:   weatherDescription,
-		WeatherIcon:          weatherIcon,
+		LocationId:         "", // Will be set by calling service
+		LocationName:       response.Name,
+		WeatherMain:        weatherMain,
+		WeatherDescription: weatherDescription,
+		WeatherIcon:        weatherIcon,
 		// Rounded to the nearest whole number, not truncated: int32(-0.9) is
 		// 0, which would read a frost as above freezing.
 		TemperatureCelsius:   roundInt(float64(response.Main.Temp)),

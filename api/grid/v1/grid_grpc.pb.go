@@ -157,19 +157,23 @@ type GridServiceClient interface {
 	// `road-chains`, HIGH): the road lists each stretch it is under, and the
 	// stretch lists the roads it is on.
 	//
-	// Mesh nodes relate differently, by structure, not by situation: along the
-	// reads an operator-run monitor states (`mesh.telemetry.readVia`), whatever
-	// the nodes' status. A gateway (a companion radio a monitor listens through)
-	// lists the repeaters read through it and they list it
-	// (`mesh-monitor-gateway`); repeaters read through the same gateway, and
-	// gateways that read the same repeater, list each other
-	// (`mesh-monitor-peer`). Nothing is followed further, so parts of the mesh
-	// that share no gateway and no repeater share no relations, even under one
-	// monitor. The nodes of a monitor that states no gateways (it reads them
-	// all from one place; `mesh.telemetry.admin.reporterId`) are each other's
-	// `mesh-monitor-peer`. A node no monitor reads has none, and
-	// a mesh node is never related to a fire, outage or road report. For radio
-	// links between nodes use `GET /api/v1/mesh/links`. Computed
+	// Mesh nodes relate differently, by structure, not by situation, whatever
+	// the nodes' status, and in two ways. Neighbors (`mesh-neighbor`, MEDIUM):
+	// a node lists every node the Grid observed a link with in the last 72
+	// hours, the most observed link first, and the reason states how many
+	// packets the link carried, on how many days, and its best SNR. These are
+	// the links of `GET /api/v1/mesh/links?node=` (default window), which also
+	// gives each link's times; a link to a node with no stored event is not
+	// listed. Monitor reads (`mesh.telemetry.readVia`): a gateway (a companion
+	// radio an operator-run monitor listens through) lists the repeaters read
+	// through it and they list it (`mesh-monitor-gateway`, MEDIUM, listed
+	// before the neighbors; a gateway that is also a neighbor is one entry
+	// whose reason says both). Gateways that read the same repeater list each
+	// other (`mesh-monitor-peer`, CONTEXT), as do the nodes of a monitor that
+	// states no gateways (it reads them all from one place;
+	// `mesh.telemetry.admin.reporterId`). Two repeaters that only share a
+	// gateway are not related: sharing a listener says nothing about the two.
+	// A mesh node is never related to a fire, outage or road report. Computed
 	// at read time from the stored events (every status), so rules can change
 	// without a migration. Related events carry no shapes (as
 	// `geometryFormat=NONE`); fetch one for its geometry.
@@ -640,19 +644,23 @@ type GridServiceServer interface {
 	// `road-chains`, HIGH): the road lists each stretch it is under, and the
 	// stretch lists the roads it is on.
 	//
-	// Mesh nodes relate differently, by structure, not by situation: along the
-	// reads an operator-run monitor states (`mesh.telemetry.readVia`), whatever
-	// the nodes' status. A gateway (a companion radio a monitor listens through)
-	// lists the repeaters read through it and they list it
-	// (`mesh-monitor-gateway`); repeaters read through the same gateway, and
-	// gateways that read the same repeater, list each other
-	// (`mesh-monitor-peer`). Nothing is followed further, so parts of the mesh
-	// that share no gateway and no repeater share no relations, even under one
-	// monitor. The nodes of a monitor that states no gateways (it reads them
-	// all from one place; `mesh.telemetry.admin.reporterId`) are each other's
-	// `mesh-monitor-peer`. A node no monitor reads has none, and
-	// a mesh node is never related to a fire, outage or road report. For radio
-	// links between nodes use `GET /api/v1/mesh/links`. Computed
+	// Mesh nodes relate differently, by structure, not by situation, whatever
+	// the nodes' status, and in two ways. Neighbors (`mesh-neighbor`, MEDIUM):
+	// a node lists every node the Grid observed a link with in the last 72
+	// hours, the most observed link first, and the reason states how many
+	// packets the link carried, on how many days, and its best SNR. These are
+	// the links of `GET /api/v1/mesh/links?node=` (default window), which also
+	// gives each link's times; a link to a node with no stored event is not
+	// listed. Monitor reads (`mesh.telemetry.readVia`): a gateway (a companion
+	// radio an operator-run monitor listens through) lists the repeaters read
+	// through it and they list it (`mesh-monitor-gateway`, MEDIUM, listed
+	// before the neighbors; a gateway that is also a neighbor is one entry
+	// whose reason says both). Gateways that read the same repeater list each
+	// other (`mesh-monitor-peer`, CONTEXT), as do the nodes of a monitor that
+	// states no gateways (it reads them all from one place;
+	// `mesh.telemetry.admin.reporterId`). Two repeaters that only share a
+	// gateway are not related: sharing a listener says nothing about the two.
+	// A mesh node is never related to a fire, outage or road report. Computed
 	// at read time from the stored events (every status), so rules can change
 	// without a migration. Related events carry no shapes (as
 	// `geometryFormat=NONE`); fetch one for its geometry.
