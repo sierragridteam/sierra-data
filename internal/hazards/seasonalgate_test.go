@@ -25,7 +25,7 @@ func ebbettsGates() *config.SeasonalClosureGates {
 func ebbettsConfig() *config.Config {
 	cfg := &config.Config{}
 	cfg.Roads.MonitoredRoads = []config.MonitoredRoad{{
-		ID: "hwy4-arnold-bearvalley",
+		ID:               "hwy4-arnold-bearvalley",
 		SeasonalClosures: []config.SeasonalClosure{{Name: "Ebbetts Pass winter closure", Gates: ebbettsGates()}},
 	}}
 	return cfg

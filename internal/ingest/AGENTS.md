@@ -740,8 +740,9 @@ Relay attribution has four rules, all of them about not overclaiming:
    never from an inference, so an error cannot reinforce itself. At boot the
    graph is rebuilt by replaying the Tier 0 receptions (`observationRetention`,
    48h) through rule 1 (`SeedPaths`), NOT from `mesh_link_rollup`: rollup edges
-   were resolved by the older unique-prefix rule, which matches 1-byte hops
-   and so holds exactly the misattributions this graph avoids (links unseen
+   written before 2026-11-30 were resolved by the older unique-prefix rule,
+   which matched 1-byte hops, and newer ones include rule 2 inferences, which
+   must never teach the graph (links unseen
    for 30 days are pruned). The rebuild runs in the background, off the
    path to the listener (it took 14.4s over EFS; node presence is still
    seeded synchronously), so for those seconds a 1-byte hop only the stored graph

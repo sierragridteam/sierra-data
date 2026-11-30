@@ -6,30 +6,47 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
-// Mesh relations are structural, not situational: two mesh nodes are related
-// when a monitor's reads connect them. A monitor (a REPORTER source: the
-// SIERRA relay, an operator's own Pi) is not a node, so it has no event of its
-// own. The relay listens through many gateways (companion radios at hosts'
-// houses) and says which of them it has read each repeater through
-// (telemetry.readVia); those reads are the links. Being read by the same
-// monitor is not: the relay's gateways sit in parts of the mesh that cannot
-// hear each other, and one part's nodes are not related to another's.
+// Mesh relations are structural, not situational, and come from two things
+// the Grid has on record.
+//
+// Links: two nodes are neighbours when the Grid observed a link between them
+// in the last MeshNeighbourWindow: an advert's path named one right after the
+// other, so one transmitted and the other received it, a single radio hop (the
+// same links GET /api/v1/mesh/links serves; how a hop is pinned to a node is
+// in internal/clients/meshcore/relay.go). This is the mesh as the radios see
+// it, and any node can have neighbours.
+//
+// Reads: a monitor (a REPORTER source: the SIERRA relay, an operator's own
+// Pi) is not a node, so it has no event of its own. The relay listens through
+// many gateways (companion radios at hosts' houses) and says which of them it
+// has read each repeater through (telemetry.readVia); a gateway and a node
+// read through it are related. Two repeaters that merely share a gateway are
+// not: that says where the monitor listens, not that the two have anything to
+// do with each other, and if they do hear each other they are neighbours.
+// Being read by the same monitor is not a relation either: the relay's
+// gateways sit in parts of the mesh that cannot hear each other.
 //
 // They do not go through Rule: nothing here depends on a time window or a
-// distance (a shared repeater may have no published position at all), which is
-// all a Rule can express.
+// distance between events (a shared repeater may have no published position
+// at all), which is all a Rule can express.
 const (
+	// Two nodes with a link observed between them.
+	RuleMeshNeighbour = "mesh-neighbor"
 	// A gateway and a node read through it.
 	RuleMeshMonitorGateway = "mesh-monitor-gateway"
-	// Two nodes one read apart: repeaters read through the same gateway,
-	// gateways that read the same repeater. Also the nodes of a monitor that
-	// states no gateways (it reads everything from one place).
+	// Two gateways that read the same repeater. Also the nodes of a monitor
+	// that states no gateways (it reads everything from one place).
 	RuleMeshMonitorPeer = "mesh-monitor-peer"
+
+	// MeshNeighbourWindow is how far back a link counts: the default window
+	// of GET /api/v1/mesh/links, so the two agree about a node's neighbours.
+	MeshNeighbourWindow = 72 * time.Hour
 )
 
 // meshReporter is the monitor whose reading the node carries, "" when none.
@@ -45,10 +62,10 @@ func meshCompanion(ev *gridv1.Event) bool {
 
 func meshKey(ev *gridv1.Event) string { return strings.ToLower(ev.GetMesh().GetPublicKey()) }
 
-// meshRelated lists the nodes one read away from subject, then the nodes two
-// reads away. What is claimed is only what the reports state: this gateway
-// read that node. Nothing is followed further, so two parts of the mesh with
-// no gateway and no repeater in common share no relations.
+// meshRelated lists subject's gateways and the nodes read through it, then
+// its neighbours with the most observed link first, then the gateways two
+// reads away. What is claimed is only what is on record: a link was observed,
+// this gateway read that node. Nothing is followed further.
 func (e *Engine) meshRelated(ctx context.Context, subject *gridv1.Event) ([]Relation, error) {
 	var nodes []*gridv1.Event
 	q := store.EventQuery{Layers: []gridv1.Layer{gridv1.Layer_MESH}, PageSize: store.MaxPageSize, Lite: true}
@@ -116,18 +133,54 @@ func (e *Engine) meshRelated(ctx context.Context, subject *gridv1.Event) ([]Rela
 		}
 	}
 	sid := subject.GetId()
-	for _, gw := range gatewaysOf[sid] {
-		keep(gw, RuleMeshMonitorGateway, Medium, "A gateway this node is read through")
-		for _, peer := range readBy[gw] {
-			reason := "Read through the same gateway"
-			if g := byID[gw]; g != nil && meshName(g) != "" {
-				reason = fmt.Sprintf("Read through the same gateway, %s", meshName(g))
+	// Neighbours first, so that a gateway relation to the same node (kept on
+	// a tie of confidence only when its reason sorts lower) does not hide the
+	// link: a pair that is both keeps the link's reason and gains nothing by
+	// being listed twice.
+	observed := map[string]int{} // neighbour id -> observations, for the order
+	if key := meshKey(subject); key != "" {
+		links, err := e.Store.MeshLinks(ctx, e.Now().Add(-MeshNeighbourWindow))
+		if err != nil {
+			return nil, err
+		}
+		idOf := map[string]string{}
+		for id, n := range byID {
+			if k := meshKey(n); k != "" {
+				idOf[k] = id
 			}
-			keep(peer, RuleMeshMonitorPeer, Context, reason)
+		}
+		for _, l := range links {
+			a, b := strings.ToLower(l.A), strings.ToLower(l.B)
+			other := ""
+			switch key {
+			case a:
+				other = b
+			case b:
+				other = a
+			}
+			id := idOf[other]
+			if other == "" || id == "" || id == sid {
+				continue // not ours, or a node the Grid has no record of
+			}
+			observed[id] = l.Observations
+			best[id] = Relation{Event: byID[id], Rule: RuleMeshNeighbour, Confidence: Medium, Reason: neighbourReason(l)}
 		}
 	}
+	gateway := func(id, reason string) {
+		if _, neighbour := observed[id]; neighbour {
+			// Both a neighbour and a gateway: one entry that says both.
+			r := best[id]
+			r.Rule, r.Reason = RuleMeshMonitorGateway, reason+". "+r.Reason
+			best[id] = r
+			return
+		}
+		keep(id, RuleMeshMonitorGateway, Medium, reason)
+	}
+	for _, gw := range gatewaysOf[sid] {
+		gateway(gw, "A gateway this node is read through")
+	}
 	for _, node := range readBy[sid] {
-		keep(node, RuleMeshMonitorGateway, Medium, "Read through this gateway")
+		gateway(node, "Read through this gateway")
 		for _, gw := range gatewaysOf[node] {
 			reason := "Reads a node this gateway also reads"
 			if name := meshName(byID[node]); name != "" {
@@ -155,13 +208,39 @@ func (e *Engine) meshRelated(ctx context.Context, subject *gridv1.Event) ([]Rela
 		if out[i].Confidence != out[j].Confidence {
 			return out[i].Confidence > out[j].Confidence
 		}
-		// Within a confidence: by name, so the card reads the same every time.
+		// Within a confidence: the gateway relations (there are few), then
+		// neighbours by how much their link was observed, then by name, so
+		// the card reads the same every time.
+		if a, b := out[i].Rule == RuleMeshMonitorGateway, out[j].Rule == RuleMeshMonitorGateway; a != b {
+			return a
+		}
+		if a, b := observed[out[i].Event.GetId()], observed[out[j].Event.GetId()]; a != b {
+			return a > b
+		}
 		if a, b := meshName(out[i].Event), meshName(out[j].Event); a != b {
 			return a < b
 		}
 		return out[i].Event.GetId() < out[j].Event.GetId()
 	})
 	return out, nil
+}
+
+// neighbourReason says what the link was: how often it was observed and over
+// how many days of the window. No SNR: a link's bestSnr is the receiving
+// gateway's reading of the packet's last hop, not of this link. No "ago": the
+// answer is cached and read later; the link's times are in
+// /api/v1/mesh/links?node=.
+func neighbourReason(l store.MeshLink) string {
+	n := "1 packet"
+	if l.Observations != 1 {
+		n = fmt.Sprintf("%d packets", l.Observations)
+	}
+	days := "1 day"
+	if l.DaysActive > 1 {
+		days = fmt.Sprintf("%d days", l.DaysActive)
+	}
+	return fmt.Sprintf("Neighbor: direct link observed carrying %s on %s of the last %d",
+		n, days, int(MeshNeighbourWindow.Hours()/24))
 }
 
 func meshName(ev *gridv1.Event) string {

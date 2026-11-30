@@ -85,8 +85,8 @@ type Config struct {
 // Observation is one received advert, captured for the relay-topology store
 // (Tier 0). Unlike NodeState (the latest-per-node presence), every reception is
 // kept — the raw firehose the topology rollup is derived from. HeardAt is our
-// receive time. PathNodes is resolved at DrainObservations time against the
-// current node catalog (empty until then), parallel to Path.
+// receive time. PathNodes is resolved at DrainObservations time (empty until
+// then), parallel to Path, by the relay rules in relay.go.
 type Observation struct {
 	PubKey    string
 	HeardAt   time.Time
@@ -97,6 +97,13 @@ type Observation struct {
 	HopCount  uint32
 	Path      []string
 	PathNodes []string
+
+	// observer is the radio that heard the last hop (relayObserver), the far
+	// anchor for resolving the path. flood says Path is the hops the advert
+	// travelled; a direct-routed advert's path is the route still ahead of it,
+	// which names no link it crossed.
+	observer string
+	flood    bool
 }
 
 // maxObsBuffer caps the reception buffer between drains. The scheduler drains
@@ -657,7 +664,9 @@ func (r *Registry) ingestPacket(env *packetEnvelope, source, defaultGateway stri
 	// Its sender is known (and signed), which anchors the first hop; a
 	// zero-hop flood advert still teaches the graph that this observer hears
 	// the sender directly.
+	flood := false
 	if h, err := DecodeFrameHeader(raw); err == nil && (h.RouteType == routeFlood || h.RouteType == routeTransportFlood) {
+		flood = true
 		r.recordRelaysLocked(h.RelayHops(), relayObserver(env, defaultGateway), adv.PubKey, now)
 	}
 
@@ -711,7 +720,7 @@ func (r *Registry) ingestPacket(env *packetEnvelope, source, defaultGateway stri
 	// Buffer this reception for the topology store (Tier 0) unless it trips the
 	// per-(node,gateway) spam floor. The rollup weight derives from these rows, so
 	// a capped spammer is correctly down-weighted too; PathNodes is left empty here
-	// and resolved at drain time against the full catalog.
+	// and resolved at drain time.
 	if r.allowObservationLocked(adv.PubKey, gw, now) {
 		r.obsBuf = append(r.obsBuf, Observation{
 			PubKey:   adv.PubKey,
@@ -722,6 +731,8 @@ func (r *Registry) ingestPacket(env *packetEnvelope, source, defaultGateway stri
 			RSSI:     int32(env.RSSI.int()),
 			HopCount: uint32(adv.HopCount),
 			Path:     adv.Path,
+			observer: relayObserver(env, defaultGateway),
+			flood:    flood,
 		})
 		if over := len(r.obsBuf) - maxObsBuffer; over > 0 {
 			// Drop oldest — the drain interval is short, so this only trips on a
@@ -749,21 +760,42 @@ func (r *Registry) allowObservationLocked(pubkey, gateway string, now time.Time)
 }
 
 // DrainObservations returns the receptions buffered since the last drain and
-// clears the buffer. Called once per scheduler tick (single reader) alongside
-// Snapshot; the scheduler flushes the result to the append-only observation
-// store. Each observation's relay path is resolved to node pubkeys against the
-// CURRENT catalog — same unique-prefix-match rule as Snapshot.
-func (r *Registry) DrainObservations() []Observation {
+// clears the buffer. Called once per scheduler tick (single reader), after
+// DrainRelays, so this tick's traffic has already taught the neighbour graph;
+// the scheduler flushes the result to the append-only observation store.
+//
+// Each flood advert's path is resolved to node keys by the relay rules at the
+// top of relay.go, over the same catalog DrainRelays takes: a 2- or 3-byte hop
+// by unique prefix, a 1-byte hop only next to a known neighbour. The links the
+// store derives from PathNodes are therefore single radio hops between nodes
+// the path pins down, and a hop nothing pins down stays "" and breaks the
+// chain. A 1-byte hash is never matched on prefix alone: that rule put valley
+// repeaters next to Sierra nodes that only share their first byte.
+func (r *Registry) DrainObservations(known []KnownNode) []Observation {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.obsBuf) == 0 {
-		return nil
-	}
-	idx := r.prefixIndexLocked()
 	out := r.obsBuf
 	r.obsBuf = nil
+	r.mu.Unlock()
+	if len(out) == 0 {
+		return nil
+	}
+	roles := r.relayRoles(known)
+	idx := relayIndex(roles)
+	r.adjMu.Lock()
+	defer r.adjMu.Unlock()
 	for i := range out {
-		out[i].PathNodes = resolvePath(out[i].Path, idx)
+		o := &out[i]
+		if len(o.Path) == 0 {
+			continue
+		}
+		if !o.flood {
+			o.PathNodes = make([]string, len(o.Path))
+			continue
+		}
+		p := relayPath{hops: o.Path, observer: anchorKey(o.observer), sender: strings.ToLower(o.PubKey)}
+		res := resolveByPrefix(p.hops, idx)
+		r.resolveByNeighboursLocked(p, res, roles)
+		o.PathNodes = res
 	}
 	return out
 }
@@ -827,17 +859,6 @@ func (r *Registry) presenceWindow(e *nodeEntry) time.Duration {
 // prefixLens are the hex lengths of the 1-, 2-, and 3-byte path-hash modes.
 var prefixLens = []int{2, 4, 6}
 
-// prefixIndexLocked maps every known node's pubkey prefixes (the 1/2/3-byte hex
-// lengths) to the pubkeys carrying them, for relay-hop resolution. A hop resolves
-// only on a UNIQUE match (see resolvePath). Caller holds r.mu.
-func (r *Registry) prefixIndexLocked() map[string][]string {
-	keys := make(map[string]struct{}, len(r.nodes))
-	for pk := range r.nodes {
-		keys[pk] = struct{}{}
-	}
-	return prefixIndex(keys)
-}
-
 // prefixIndex maps every key's 1/2/3-byte hex prefixes to the keys carrying
 // them. Keys must be distinct (a set), or one node would collide with itself.
 func prefixIndex(keys map[string]struct{}) map[string][]string {
@@ -884,23 +905,6 @@ func (r *Registry) ResolvePrefix(prefix string) (string, bool) {
 		match = pk
 	}
 	return match, match != ""
-}
-
-// resolvePath maps each relay-path hop (a pubkey-prefix hash, hex) to the full
-// public key of the node it identifies, using a prefix→pubkeys index. A hop
-// resolves only when EXACTLY ONE known node carries that prefix; ambiguous
-// (collision) or unknown hops stay empty. Result is parallel to hops.
-func resolvePath(hops []string, idx map[string][]string) []string {
-	if len(hops) == 0 {
-		return nil
-	}
-	res := make([]string, len(hops))
-	for i, h := range hops {
-		if cands := idx[h]; len(cands) == 1 {
-			res[i] = cands[0]
-		}
-	}
-	return res
 }
 
 func (r *Registry) retryInterval() time.Duration {

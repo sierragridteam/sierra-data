@@ -565,3 +565,42 @@ func TestRegistrySeedDoesNotRenewRelayPresence(t *testing.T) {
 	r.Seed([]SeedNode{{PubKey: "cb", HasLocation: true, Lat: 38, Lng: -120, LastHeard: base.Add(-time.Minute)}})
 	assert.Len(t, r.Snapshot(), 1)
 }
+
+// The link store's paths resolve by the relay rules: a 1-byte hop that is
+// "unique" among the nodes we know is not that node unless it has been heard
+// next to the path's anchor. The older prefix rule put a link there.
+func TestDrainObservationsResolvesByRelayRules(t *testing.T) {
+	base := time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC)
+	r := NewRegistry(Config{})
+	r.now = func() time.Time { return base }
+
+	pubA, privA, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	keyA := hex.EncodeToString(pubA)
+	advertA := buildAdvert(t, privA, 2, &[2]float64{38.3, -120.2}, "A", 1_700_000_000)
+	_, err = r.IngestEnvelope(envelopeJSON(t, 4, advertA, 4, -90, "obs-A"), "broker-a", "")
+	require.NoError(t, err)
+	r.DrainRelays(nil) // obs-A hears A directly
+	require.Len(t, r.DrainObservations(nil), 1)
+
+	_, privD, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	advertD := buildAdvert(t, privD, 2, &[2]float64{37.4, -122.1}, "D", 1_700_000_000)
+	byteA := hop(t, keyA, 1)[0]
+
+	// obs-B has never heard A: the byte could be any repeater that carries it.
+	_, err = r.IngestEnvelope(envelopeJSON(t, 4, advertD, 4, -90, "obs-B", byteA), "broker-a", "")
+	require.NoError(t, err)
+	r.DrainRelays(nil)
+	obs := r.DrainObservations(nil)
+	require.Len(t, obs, 1)
+	assert.Equal(t, []string{""}, obs[0].PathNodes, "a 1-byte hop is never matched on prefix alone")
+
+	// The same path heard by obs-A, which does hear A: the hop is A.
+	_, err = r.IngestEnvelope(envelopeJSON(t, 4, advertD, 4, -90, "obs-A", byteA), "broker-a", "")
+	require.NoError(t, err)
+	r.DrainRelays(nil)
+	obs = r.DrainObservations(nil)
+	require.Len(t, obs, 1)
+	assert.Equal(t, []string{keyA}, obs[0].PathNodes)
+}

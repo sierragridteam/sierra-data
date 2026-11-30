@@ -33,8 +33,10 @@ type fakeMeshRegistry struct {
 	knownSeen []meshcore.KnownNode
 }
 
-func (f *fakeMeshRegistry) Snapshot() []meshcore.NodeState            { return f.nodes }
-func (f *fakeMeshRegistry) DrainObservations() []meshcore.Observation { return f.obs }
+func (f *fakeMeshRegistry) Snapshot() []meshcore.NodeState { return f.nodes }
+func (f *fakeMeshRegistry) DrainObservations([]meshcore.KnownNode) []meshcore.Observation {
+	return f.obs
+}
 
 func (f *fakeMeshRegistry) DrainRelays(known []meshcore.KnownNode) map[string]time.Time {
 	f.knownSeen = known

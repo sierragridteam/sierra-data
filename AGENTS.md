@@ -496,7 +496,8 @@ survives as a legacy alias):
   at the observer) that carries the byte. The graph is learned only from
   unambiguous paths, and rebuilt at boot by replaying the stored raw
   receptions (48h) through the same rule — never from the link rollup, whose
-  edges the older resolver pinned on 1-byte prefixes
+  edges written before 2026-11-30 were pinned on 1-byte prefixes (observation
+  paths now resolve by this same rule, `DrainObservations`)
   (`internal/clients/meshcore/relay.go`). Only a catalogued relay-capable node
   is credited, and an MQTT broker URL is never an observer anchor.
 

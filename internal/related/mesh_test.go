@@ -3,11 +3,13 @@ package related
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
+	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
 // meshNode is a mesh event; reporter is the monitor that reads it ("" = none)
@@ -38,9 +40,9 @@ func rels(rs []Relation) map[string]rel {
 }
 
 // Nodes are related along the reads a monitor states: a gateway and the
-// repeaters read through it, repeaters of one gateway, gateways of one
-// repeater. Two parts of the mesh the same monitor reads through different
-// gateways share nothing.
+// repeaters read through it, and gateways of one repeater. Two repeaters that
+// only share a gateway are not related, and two parts of the mesh the same
+// monitor reads through different gateways share nothing.
 func TestMeshNodesRelateThroughTheGatewaysThatReadThem(t *testing.T) {
 	eagleGW := meshNode("aa01", "Eagle Gateway", "companion", "relay")
 	eagleGW2 := meshNode("aa03", "Eagle Annex", "companion", "relay")
@@ -75,12 +77,11 @@ func TestMeshNodesRelateThroughTheGatewaysThatReadThem(t *testing.T) {
 	assert.Equal(t, []string{"meshcore:bb01", "meshcore:bb02", "meshcore:aa03"},
 		[]string{rs[0].Event.GetId(), rs[1].Event.GetId(), rs[2].Event.GetId()}, "strongest first, then by name")
 
-	// A repeater: its gateways, then the repeaters read through them.
+	// A repeater: its gateways. Not the other repeaters read through them.
 	rs, err = e.Related(ctx, eagleOne)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]rel{
 		"meshcore:aa01": {RuleMeshMonitorGateway, Medium, "A gateway this node is read through"},
-		"meshcore:bb01": {RuleMeshMonitorPeer, Context, "Read through the same gateway, Eagle Gateway"},
 	}, rels(rs))
 
 	// Pinebrook is its own group.
@@ -149,4 +150,59 @@ func TestMeshRelationsStayInTheMeshLayer(t *testing.T) {
 	rs, err = e.Related(ctx, fire)
 	require.NoError(t, err)
 	assert.Empty(t, rs, "a node standing in a fire's footprint is not related to the fire")
+}
+
+// A node's neighbours are the nodes it has an observed link with in the
+// window, whether or not any monitor reads them: its gateway first, then the
+// most observed link. A link older than the window, a link between two other
+// nodes and a link to a node the Grid has no record of are not relations.
+func TestMeshNeighboursAreRelated(t *testing.T) {
+	gw := meshNode("aa01", "Eagle Gateway", "companion", "relay")
+	hq := meshNode("bb01", "Eagle HQ", "repeater", "relay", "aa01")
+	busy := meshNode("cc01", "Arnold Summit", "repeater", "")
+	faint := meshNode("cc02", "Bear Valley", "repeater", "")
+	old := meshNode("cc03", "Old Friend", "repeater", "")
+	far := meshNode("cc04", "Far Away", "repeater", "")
+	e, st := newEngine(t)
+	ctx := context.Background()
+	require.NoError(t, seedSource(ctx, st, "meshcore"))
+	for _, n := range []*gridv1.Event{gw, hq, busy, faint, old, far} {
+		_, err := st.UpsertEvent(ctx, n)
+		require.NoError(t, err)
+	}
+	now := e.Now()
+	heard := func(from string, ago time.Duration, snr float64, via ...string) store.MeshObservation {
+		return store.MeshObservation{PubKey: from, HeardAt: now.Add(-ago), SNR: snr, PathNodes: via}
+	}
+	require.NoError(t, st.InsertMeshObservations(ctx, []store.MeshObservation{
+		// hq to Arnold Summit, three times over two days.
+		heard("bb01", time.Hour, 4, "cc01"), heard("bb01", 2*time.Hour, 9.5, "cc01"), heard("bb01", 30*time.Hour, 6, "cc01"),
+		// Bear Valley heard once through hq.
+		heard("cc02", 3*time.Hour, -3, "bb01"),
+		// hq and its own gateway hear each other.
+		heard("bb01", 4*time.Hour, 11, "aa01"),
+		// Outside the window.
+		heard("cc03", 100*time.Hour, 5, "bb01"),
+		// Not hq's: between two others; and to a node with no record.
+		heard("cc04", time.Hour, 5, "cc01"), heard("bb01", time.Hour, 5, "ee99"),
+	}))
+
+	rs, err := e.Related(ctx, hq)
+	require.NoError(t, err)
+	var order []string
+	for _, r := range rs {
+		order = append(order, r.Event.GetId())
+	}
+	assert.Equal(t, []string{"meshcore:aa01", "meshcore:cc01", "meshcore:cc02"}, order, "gateway, then the busiest link")
+	got := rels(rs)
+	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 3 packets on 2 days of the last 3"}, got["meshcore:cc01"])
+	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 1 packet on 1 day of the last 3"}, got["meshcore:cc02"])
+	// A gateway that is also a neighbour is one entry that says both.
+	assert.Equal(t, rel{RuleMeshMonitorGateway, Medium,
+		"A gateway this node is read through. Neighbor: direct link observed carrying 1 packet on 1 day of the last 3"}, got["meshcore:aa01"])
+
+	// The relation reads the same from the other end, for a node no monitor reads.
+	rs, err = e.Related(ctx, busy)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"meshcore:bb01": RuleMeshNeighbour, "meshcore:cc04": RuleMeshNeighbour}, ids(rs))
 }

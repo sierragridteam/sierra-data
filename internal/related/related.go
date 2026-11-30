@@ -110,6 +110,7 @@ type Store interface {
 	GetEvent(ctx context.Context, id string) (*gridv1.Event, error)
 	QueryEventsPage(ctx context.Context, q store.EventQuery) (store.Page[*gridv1.Event], error)
 	FirstIngested(ctx context.Context, ids []string) (map[string]time.Time, error)
+	MeshLinks(ctx context.Context, since time.Time) ([]store.MeshLink, error)
 }
 
 // Engine applies Rules. Create one per request: it is not safe for

@@ -866,14 +866,14 @@ const (
 	RelationConfidence_RELATION_CONFIDENCE_UNSPECIFIED RelationConfidence = 0
 	// Coincidence in time and place worth showing as context; no link claimed
 	// (an outage inside a High Wind Warning's area). For mesh nodes: two
-	// repeaters read through the same gateway, or two gateways that read the
-	// same repeater.
+	// gateways that read the same repeater.
 	RelationConfidence_RELATION_CONTEXT RelationConfidence = 1
 	// Plausible from time and place alone (a shutoff near a burning fire).
 	RelationConfidence_RELATION_LOW RelationConfidence = 2
 	// Time and place plus a corroborating fact (PG&E lists the cause as fire),
 	// or the nearest fire to an evacuation zone issued soon after it started.
-	// For mesh nodes: a gateway and a node read through it.
+	// For mesh nodes: a gateway and a node read through it, and two nodes with
+	// an observed link between them.
 	RelationConfidence_RELATION_MEDIUM RelationConfidence = 3
 	// A source names the other event (Cal OES notes name the fire).
 	RelationConfidence_RELATION_HIGH RelationConfidence = 4
@@ -8067,8 +8067,8 @@ type RelatedEvent struct {
 	// The rule that matched, e.g. `fire-evacuation-named`,
 	// `fire-evacuation-near`, `fire-outage-cause`, `fire-shutoff-near`,
 	// `fire-road-named`, `weather-shutoff`, `weather-outage`, `weather-road`,
-	// `road-status-cause`, `road-chains`, `mesh-monitor-gateway`,
-	// `mesh-monitor-peer`.
+	// `road-status-cause`, `road-chains`, `mesh-neighbor`,
+	// `mesh-monitor-gateway`, `mesh-monitor-peer`.
 	// New rules may appear; treat unknown names generically.
 	Rule       string             `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
 	Confidence RelationConfidence `protobuf:"varint,3,opt,name=confidence,proto3,enum=grid.v1.RelationConfidence" json:"confidence,omitempty"`
