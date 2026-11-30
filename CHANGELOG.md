@@ -21,7 +21,28 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
-## 2026-11-29 (a mesh node's neighbors are related to it)
+## 2026-11-30 (mesh links are single radio hops; a node's neighbors are related to it)
+
+### Changed: a mesh link is a hop the path pins down, never a 1-byte guess
+
+The links of `GET /api/v1/mesh/links`, `/mesh/path` and the `mesh_link` map
+layer come from the relay paths of received adverts: two nodes named one right
+after the other are one radio hop apart. Until now a hop was matched to a node
+whenever exactly one node the Grid knew carried its prefix, including 1-byte
+prefixes, which about five repeaters share; that drew links between Sierra
+nodes and valley or Bay Area repeaters that only share a first byte. A hop now
+resolves as relay credit already does: a 2- or 3-byte prefix carried by one
+relay-capable node, or a 1-byte prefix that fits exactly one node already
+heard next to the hop beside it (anchored at the advert's sender and at the
+radio that received it). A hop nothing pins down breaks the chain and makes no
+link. A direct-routed advert's path, which is the route still ahead of it, no
+longer makes links. No shape changes. Expect fewer, shorter links; links
+recorded under the old rule leave the default 72-hour window over the three
+days after the deploy and longer windows as they age out.
+
+`bestSnr` is documented for what it is: the receiving gateway's reading of an
+advert's last hop, attributed to every link that advert crossed, not a
+measurement of the link itself.
 
 ### Added: `mesh-neighbor` relations on `GET /api/v1/events/{id}/related`
 
@@ -29,8 +50,8 @@ A mesh node's related events now include its neighbors: every node the Grid
 observed a link with in the last 72 hours (the links of
 `GET /api/v1/mesh/links?node=` at its default window), rule `mesh-neighbor`,
 confidence `RELATION_MEDIUM`. They follow the node's gateway relations, the
-most observed link first, and the reason states the link: "Neighbor: link
-observed carrying 279 packets on 3 days of the last 3, best SNR 12.8 dB". Any
+most observed link first, and the reason states the link: "Neighbor: direct
+link observed carrying 279 packets on 3 days of the last 3". Any
 node can have neighbors, monitored or not. A link to a node with no stored
 event is not listed. A gateway that is also a neighbor is one
 `mesh-monitor-gateway` entry whose reason says both. A well-connected repeater

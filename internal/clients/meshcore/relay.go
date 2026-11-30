@@ -30,8 +30,10 @@ import (
 // The neighbour graph is learned ONLY from rule 1, never from rule 2, so an
 // inference cannot reinforce itself. That includes the boot seed: SeedPaths
 // replays the store's raw receptions through rule 1, rather than loading the
-// link rollup, whose edges were resolved by the older unique-prefix rule that
-// does match 1-byte hops (the "3c" -> San Benito misattribution below).
+// link rollup: its edges include rule 2 inferences (DrainObservations
+// resolves by both rules), and those written before 2026-11-30 came from the
+// older unique-prefix rule that matched 1-byte hops (the "3c" -> San Benito
+// misattribution below).
 //
 // Measured on a 2-hour, 3,000-packet capture: rule 2 agreed with CoreScope's
 // resolver on 97% of the hops both resolved, and in every disagreement

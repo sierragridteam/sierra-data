@@ -16,9 +16,11 @@ import (
 // the Grid has on record.
 //
 // Links: two nodes are neighbours when the Grid observed a link between them
-// in the last MeshNeighbourWindow (a packet's path named one right after the
-// other; the same links GET /api/v1/mesh/links serves). This is the mesh as
-// the radios see it, and any node can have neighbours.
+// in the last MeshNeighbourWindow: an advert's path named one right after the
+// other, so one transmitted and the other received it, a single radio hop (the
+// same links GET /api/v1/mesh/links serves; how a hop is pinned to a node is
+// in internal/clients/meshcore/relay.go). This is the mesh as the radios see
+// it, and any node can have neighbours.
 //
 // Reads: a monitor (a REPORTER source: the SIERRA relay, an operator's own
 // Pi) is not a node, so it has no event of its own. The relay listens through
@@ -223,9 +225,11 @@ func (e *Engine) meshRelated(ctx context.Context, subject *gridv1.Event) ([]Rela
 	return out, nil
 }
 
-// neighbourReason says what the link was: how often it was observed, over how
-// many days of the window, and the best signal. No "ago": the answer is
-// cached and read later; the link's times are in /api/v1/mesh/links?node=.
+// neighbourReason says what the link was: how often it was observed and over
+// how many days of the window. No SNR: a link's bestSnr is the receiving
+// gateway's reading of the packet's last hop, not of this link. No "ago": the
+// answer is cached and read later; the link's times are in
+// /api/v1/mesh/links?node=.
 func neighbourReason(l store.MeshLink) string {
 	n := "1 packet"
 	if l.Observations != 1 {
@@ -235,8 +239,8 @@ func neighbourReason(l store.MeshLink) string {
 	if l.DaysActive > 1 {
 		days = fmt.Sprintf("%d days", l.DaysActive)
 	}
-	return fmt.Sprintf("Neighbor: link observed carrying %s on %s of the last %d, best SNR %.1f dB",
-		n, days, int(MeshNeighbourWindow.Hours()/24), l.BestSNR)
+	return fmt.Sprintf("Neighbor: direct link observed carrying %s on %s of the last %d",
+		n, days, int(MeshNeighbourWindow.Hours()/24))
 }
 
 func meshName(ev *gridv1.Event) string {

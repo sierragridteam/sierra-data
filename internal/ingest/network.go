@@ -78,8 +78,9 @@ type MeshRegistry interface {
 	// registry has no brokers (fed only by push forwarders).
 	Brokers() []meshcore.BrokerHealth
 	// DrainObservations returns the receptions buffered since the last drain
-	// (cleared), for the append-only relay-observation store (Tier 0).
-	DrainObservations() []meshcore.Observation
+	// (cleared), for the append-only relay-observation store (Tier 0). Paths
+	// resolve by the same rules and catalog as DrainRelays, which runs first.
+	DrainObservations(known []meshcore.KnownNode) []meshcore.Observation
 	// DrainRelays returns, per full key, the latest reception of a flood packet
 	// the node relayed since the last drain (cleared). Hops resolve by unique
 	// prefix (2+ bytes) or against the learned neighbour graph, over the
@@ -292,11 +293,13 @@ func (n *NetworkNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult,
 	expired := n.expiredNodes(ctx)
 	prior = withExpired(prior, expired)
 	var relays map[string]time.Time
+	var known []meshcore.KnownNode
 	if n.registry != nil {
 		// A retired node is not offered as a candidate: it is gone, so a hop
 		// that fits it belongs to another node or to nobody, and any credit
 		// that still names it (the registry heard its advert) is dropped.
-		relays = n.registry.DrainRelays(n.withoutRetired(append(knownMeshNodes(prior), knownExpired(expired)...)))
+		known = n.withoutRetired(append(knownMeshNodes(prior), knownExpired(expired)...))
+		relays = n.registry.DrainRelays(known)
 		for key := range relays {
 			if n.retired[key] {
 				delete(relays, key)
@@ -430,7 +433,7 @@ func (n *NetworkNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult,
 		ForceWrite:            forceWrite,
 		Superseded:            supersededIDs(promotions),
 		Retired:               n.retiring(prior, now),
-		MeshObservations:      n.drainObservations(),
+		MeshObservations:      n.drainObservations(known),
 		MeshActivity:          n.meshActivity(merged, prior, relays),
 		MeshActivityUnwritten: n.forgetMeshActivity,
 		MeshTelemetry:         meshTelemetrySamples(events, now),
@@ -692,11 +695,11 @@ func brokerDelivery(brokers []meshcore.BrokerHealth) (delivering int, err error)
 // in-region nodes, and the raw path is retained for re-resolution; the
 // edge-build/projection step applies the located + in-region filter. These are
 // measurements, not events.
-func (n *NetworkNormalizer) drainObservations() []store.MeshObservation {
+func (n *NetworkNormalizer) drainObservations(known []meshcore.KnownNode) []store.MeshObservation {
 	if n.registry == nil {
 		return nil
 	}
-	obs := n.registry.DrainObservations()
+	obs := n.registry.DrainObservations(known)
 	if len(obs) == 0 {
 		return nil
 	}

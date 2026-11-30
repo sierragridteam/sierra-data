@@ -228,7 +228,7 @@ func TestRegistryDrainObservations(t *testing.T) {
 	r.ingestRaw(envelopeJSON(t, 4, payload, 4.5, -93, "gw-east", 0xc2, 0xe2), "broker-a")
 	r.ingestRaw(envelopeJSON(t, 4, payload, 6, -80, "gw-west", 0xc2, 0xe2), "broker-b")
 
-	obs := r.DrainObservations()
+	obs := r.DrainObservations(nil)
 	require.Len(t, obs, 2, "every reception captured, not collapsed like presence")
 	assert.Equal(t, "broker-a", obs[0].Broker)
 	assert.Equal(t, "gw-east", obs[0].Gateway)
@@ -236,9 +236,9 @@ func TestRegistryDrainObservations(t *testing.T) {
 	assert.EqualValues(t, -93, obs[0].RSSI)
 	assert.EqualValues(t, 2, obs[0].HopCount)
 	assert.Equal(t, []string{"c2", "e2"}, obs[0].Path)
-	assert.Len(t, obs[0].PathNodes, 2) // resolved parallel to Path (no catalog match here)
+	assert.Len(t, obs[0].PathNodes, 2) // parallel to Path; 1-byte hops with no known neighbour stay unresolved
 
-	assert.Empty(t, r.DrainObservations(), "drain clears the buffer")
+	assert.Empty(t, r.DrainObservations(nil), "drain clears the buffer")
 }
 
 func TestRegistrySpamFloor(t *testing.T) {
@@ -262,29 +262,8 @@ func TestRegistrySpamFloor(t *testing.T) {
 	r.now = func() time.Time { return base.Add(90 * time.Second) }
 	r.ingestRaw(envelopeJSON(t, 4, payload, 4, -93, "gw"), "broker-a")
 
-	obs := r.DrainObservations()
+	obs := r.DrainObservations(nil)
 	assert.Len(t, obs, 3, "floor drops only the same node+gateway within the window")
-}
-
-func TestResolvePath(t *testing.T) {
-	// abcdef00 and ab998877 share the 1-byte prefix "ab"; cd123456 is alone.
-	pubkeys := []string{"abcdef00", "ab998877", "cd123456"}
-	idx := map[string][]string{}
-	for _, pk := range pubkeys {
-		for _, n := range prefixLens {
-			if len(pk) >= n {
-				idx[pk[:n]] = append(idx[pk[:n]], pk)
-			}
-		}
-	}
-	got := resolvePath([]string{"ab", "abcd", "cd12", "9999"}, idx)
-	assert.Equal(t, []string{
-		"",         // "ab" (1-byte) matches two nodes → ambiguous, unresolved
-		"abcdef00", // "abcd" (2-byte) is unique
-		"cd123456", // "cd12" (2-byte) is unique
-		"",         // "9999" matches nothing
-	}, got)
-	assert.Nil(t, resolvePath(nil, idx))
 }
 
 func TestRegistryIgnoresNonAdvert(t *testing.T) {
@@ -420,7 +399,7 @@ func TestIngestEnvelopeOutcomes(t *testing.T) {
 		assert.True(t, nodes[0].HasLocation)
 		assert.Equal(t, []string{"e3635c65"}, nodes[0].Gateways)
 		assert.Equal(t, []string{"reporter:alan-pi"}, nodes[0].Brokers, "a forwarder occupies a broker's slot")
-		obs := r.DrainObservations()
+		obs := r.DrainObservations(nil)
 		require.Len(t, obs, 1)
 		assert.Equal(t, "reporter:alan-pi", obs[0].Broker)
 		assert.Equal(t, "e3635c65", obs[0].Gateway)

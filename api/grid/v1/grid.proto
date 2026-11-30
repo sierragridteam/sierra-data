@@ -2007,7 +2007,8 @@ service GridService {
   // the nodes' status, and in two ways. Neighbors (`mesh-neighbor`, MEDIUM):
   // a node lists every node the Grid observed a link with in the last 72
   // hours, the most observed link first, and the reason states how many
-  // packets the link carried, on how many days, and its best SNR. These are
+  // packets the link carried and on how many days. A link is one radio hop:
+  // an advert's path named the two nodes one right after the other. These are
   // the links of `GET /api/v1/mesh/links?node=` (default window), which also
   // gives each link's times; a link to a node with no stored event is not
   // listed. Monitor reads (`mesh.telemetry.readVia`): a gateway (a companion

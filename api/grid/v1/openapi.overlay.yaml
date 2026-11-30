@@ -893,7 +893,7 @@ spec:
           daysActive: {type: integer, description: "Distinct days the link was observed."}
           firstSeen: {type: string, format: date-time}
           lastSeen: {type: string, format: date-time}
-          bestSnr: {type: number, description: "Peak SNR of an advert over the link. Absent when 0."}
+          bestSnr: {type: number, description: "Peak SNR (dB) the receiving gateway measured on an advert that crossed the link: the reading of that advert's last hop, not of this link itself. Absent when 0."}
       MapCameraProps:
         type: object
         description: camera block - a Caltrans CCTV camera, same data as GET /api/v1/cameras?place=. Load the image and stream directly from Caltrans; they are not proxied.
@@ -941,7 +941,7 @@ spec:
           daysActive: {type: integer, description: "Distinct days observed; a reliability weight."}
           firstSeen: {type: string, format: date-time}
           lastSeen: {type: string, format: date-time, description: "Drive recency fade from this."}
-          bestSnr: {type: number, description: "Peak SNR (dB) of an advert seen traversing it; 0 when none was measured."}
+          bestSnr: {type: number, description: "Peak SNR (dB) the receiving gateway measured on an advert that crossed the link: the reading of that advert's last hop, not of this link itself; 0 when none was measured."}
 
       MeshNodeRef:
         type: object

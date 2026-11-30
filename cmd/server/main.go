@@ -378,8 +378,9 @@ func seedMeshRegistry(ctx context.Context, reg *meshcore.Registry, st *store.Sto
 // hops (meshcore/relay.go), so a restart does not stop crediting half the
 // traffic until it re-learns. Rebuilt from the raw receptions (Tier 0,
 // observationRetention) through the live rule, NOT from the link rollup: rollup
-// edges were resolved by the older rule that matches 1-byte hops on prefix,
-// which is exactly the misattribution the graph exists to avoid.
+// edges written before 2026-11-30 were resolved by the older rule that matched
+// 1-byte hops on prefix, and newer ones include neighbour inferences, which
+// must never teach the graph.
 //
 // It runs in the background, after the listener is up. That is safe because
 // SeedPaths and live learning share adjMu and an edge keeps its latest time,
