@@ -195,11 +195,11 @@ func TestMeshNeighboursAreRelated(t *testing.T) {
 	}
 	assert.Equal(t, []string{"meshcore:aa01", "meshcore:cc01", "meshcore:cc02"}, order, "gateway, then the busiest link")
 	got := rels(rs)
-	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 3 packets on 2 days of the last 3"}, got["meshcore:cc01"])
-	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 1 packet on 1 day of the last 3"}, got["meshcore:cc02"])
+	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 3 packets on 2 days in the last 72 hours"}, got["meshcore:cc01"])
+	assert.Equal(t, rel{RuleMeshNeighbour, Medium, "Neighbor: direct link observed carrying 1 packet on 1 day in the last 72 hours"}, got["meshcore:cc02"])
 	// A gateway that is also a neighbour is one entry that says both.
 	assert.Equal(t, rel{RuleMeshMonitorGateway, Medium,
-		"A gateway this node is read through. Neighbor: direct link observed carrying 1 packet on 1 day of the last 3"}, got["meshcore:aa01"])
+		"A gateway this node is read through. Neighbor: direct link observed carrying 1 packet on 1 day in the last 72 hours"}, got["meshcore:aa01"])
 
 	// The relation reads the same from the other end, for a node no monitor reads.
 	rs, err = e.Related(ctx, busy)

@@ -239,8 +239,10 @@ func neighbourReason(l store.MeshLink) string {
 	if l.DaysActive > 1 {
 		days = fmt.Sprintf("%d days", l.DaysActive)
 	}
-	return fmt.Sprintf("Neighbor: direct link observed carrying %s on %s of the last %d",
-		n, days, int(MeshNeighbourWindow.Hours()/24))
+	// DaysActive counts UTC calendar days, and 72 hours can touch four of them,
+	// so the days are not "of the last 3".
+	return fmt.Sprintf("Neighbor: direct link observed carrying %s on %s in the last %d hours",
+		n, days, int(MeshNeighbourWindow.Hours()))
 }
 
 func meshName(ev *gridv1.Event) string {
