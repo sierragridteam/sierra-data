@@ -51,7 +51,7 @@ observed a link with in the last 72 hours (the links of
 `GET /api/v1/mesh/links?node=` at its default window), rule `mesh-neighbor`,
 confidence `RELATION_MEDIUM`. They follow the node's gateway relations, the
 most observed link first, and the reason states the link: "Neighbor: direct
-link observed carrying 279 packets on 3 days of the last 3". Any
+link observed carrying 279 packets on 3 days in the last 72 hours". Any
 node can have neighbors, monitored or not. A link to a node with no stored
 event is not listed. A gateway that is also a neighbor is one
 `mesh-monitor-gateway` entry whose reason says both. A well-connected repeater
