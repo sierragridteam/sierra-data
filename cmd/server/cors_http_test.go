@@ -29,7 +29,24 @@ func TestConditionalGetFromAnotherOrigin(t *testing.T) {
 	dbURL := seededGridDB(t)
 	seedPlaceAndEvent(t, dbURL)
 	a, port := preparedGrid(t, dbURL)
+	// The writer term starts in the background (/readyz is the read
+	// path's), and its boot seed (places.Seed) bumps the places version
+	// that leads every validator: wait for it, or the two reads of a route
+	// can straddle it and the second is an honest 200. (Seen once on
+	// /api/v1/places.) TestConditionalGetThroughTheGateway waits the same
+	// way.
+	seeded := make(chan struct{})
+	a.activateHook = func(stage string) {
+		if stage == "seeded" {
+			close(seeded)
+		}
+	}
 	h := runGrid(t, a)
+	select {
+	case <-seeded:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the writer never finished seeding")
+	}
 	require.Equal(t, http.StatusOK, httpCode(t, port, "/readyz"))
 
 	const origin = "https://grid.sierragridteam.org"
@@ -77,18 +94,6 @@ func TestConditionalGetFromAnotherOrigin(t *testing.T) {
 		// The revalidation: a 304 the browser accepts, with the tag readable.
 		headers["If-None-Match"] = tag
 		again := send(t, http.MethodGet, port, path, headers)
-		// The writer term starts in the background (readyz is the read
-		// path's) and its place seeding moves the validators once, so a
-		// 200 here can be the data really changing between the two reads:
-		// take the new tag and ask again. (Seen as a rare 200 on
-		// /api/v1/places.) A route that never revalidates still fails.
-		for try := 0; try < 5 && again.code == http.StatusOK && again.header.Get("ETag") != tag; try++ {
-			tag = again.header.Get("ETag")
-			require.NotEmpty(t, tag, "%s: ETag", path)
-			headers["If-None-Match"] = tag
-			time.Sleep(100 * time.Millisecond)
-			again = send(t, http.MethodGet, port, path, headers)
-		}
 		require.Equal(t, http.StatusNotModified, again.code, "%s: If-None-Match", path)
 		assert.Empty(t, again.body, "%s: a 304 has no body", path)
 		assert.Equal(t, tag, again.header.Get("ETag"), "%s: the 304 repeats the tag", path)
