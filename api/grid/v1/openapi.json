@@ -8854,6 +8854,15 @@
             "example": "meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71",
             "type": "string"
           },
+          "senderEvidence": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshSenderEvidence"
+              }
+            ],
+            "description": "What says that this sender's checks are the packets being looked for.\n`EVIDENCE_NEVER` means `shareDelivered` is `null` on the row whatever its counts.",
+            "example": "EVIDENCE_CURRENT"
+          },
           "senderInScope": {
             "description": "Whether the sender is in the request's `place` scope. `true` without\n`place`.",
             "type": "boolean"
@@ -8862,12 +8871,8 @@
             "description": "Its node's advertised name. Never a gateway's name.",
             "type": "string"
           },
-          "senderUnverified": {
-            "description": "`true` when no radio has ever recorded any of this sender's checks,\nthe sender's own radio included (a repeat of its packet coming back),\nover at least 8 checks that some receiver was listening through in the\nlast 30 days. A check is looked for by a packet hash the relay works\nout; if the radio's firmware builds the packet differently, every\nreceiver reads as having missed every check, exactly as if nobody\ncould hear the radio. The two cannot be told apart, so `shareDelivered`\nis `null` on every row of such a sender and the counts are not a\nmeasurement of reach. One record by anyone clears it.",
-            "type": "boolean"
-          },
           "shareDelivered": {
-            "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderUnverified`: unknown, not zero.",
+            "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderEvidence` is `EVIDENCE_NEVER`: unknown,\nnot zero.",
             "example": 0.857,
             "format": "double",
             "nullable": true,
@@ -8891,9 +8896,9 @@
           "receiverInScope",
           "receiverName",
           "sender",
+          "senderEvidence",
           "senderInScope",
           "senderName",
-          "senderUnverified",
           "shareDelivered",
           "unknown"
         ],
@@ -9103,6 +9108,17 @@
           "MESH_REACHABILITY_UNSPECIFIED",
           "REACHABLE",
           "UNREACHABLE"
+        ],
+        "type": "string"
+      },
+      "v1MeshSenderEvidence": {
+        "default": "MESH_SENDER_EVIDENCE_UNSPECIFIED",
+        "description": "MeshSenderEvidence says whether any radio has recorded a radio check this\nsender sent, as of the window's end (`to`). A check is looked for by a\npacket hash the relay works out from what the radio's firmware should\ntransmit. If a firmware builds the packet differently, every receiver\nreads as having missed every check, exactly as if nobody could hear the\nradio. One record of one check by any radio, the sender's own included (a\nrepeat of its packet coming back), shows the hash is right.\n\n - MESH_SENDER_EVIDENCE_UNSPECIFIED: Never returned.\n - EVIDENCE_NEVER: No radio has ever recorded a check of this sender. Its misses cannot be\ntold from a wrongly worked-out hash, so `shareDelivered` is `null` from\nits first check on: unknown, not undelivered.\n - EVIDENCE_STALE: Its checks were recorded before, but none sent in the 30 days up to\n`to`. The hash was right then, so the share is given and the misses\ncount: this is what a radio that stopped being heard looks like. The\nother reading, a firmware change since, cannot be ruled out.\n - EVIDENCE_CURRENT: A check it sent in the 30 days up to `to` was recorded by some radio.",
+        "enum": [
+          "MESH_SENDER_EVIDENCE_UNSPECIFIED",
+          "EVIDENCE_NEVER",
+          "EVIDENCE_STALE",
+          "EVIDENCE_CURRENT"
         ],
         "type": "string"
       },

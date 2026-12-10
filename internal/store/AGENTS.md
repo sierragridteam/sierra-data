@@ -777,7 +777,7 @@ them: the bridge lets go of a message once the relay has it.
   events in one read. It relies on the rule above: a missing row is
   unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 
-### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 and 0012, `mesh_checks.go`)
+### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
 
 A check is a test message a gateway radio sent (the `mesh.check` ingest
 stream stages it, like `mesh.heard`): id, sending radio's key, send time
@@ -819,29 +819,37 @@ day per radio.
   per check and receiver: 14 s a tick at 30 radios and 24 a day (5,040
   checks), now about 50 ms with nothing new and under a second for the
   first run.
-- **`settled`**: a check no outcome of which can change is skipped. That is
-  one sent less than a minute above the prune floor (its raw record is no
-  longer whole), or one older than 10 minutes that every receiver heard. A
-  MISSED or UNKNOWN can still rise while the raw rows exist, so those
-  stay unsettled until the floor passes them. The one thing a settled
-  all-heard check cannot get is a row for a radio whose first record of
-  that time arrives later.
+- **`settled`**: a settled check is skipped. That is one sent less than a
+  minute above the prune floor (its raw record is no longer whole), or
+  more than 24 hours ago (`meshCheckSettleAfter`), settled in the run that
+  has just computed it. **Never settle on "every receiver heard it"**: the
+  receivers known at one tick are not all of them, and a bridge that hands
+  its record over a tick late then never got an outcome. The unsettled
+  list is a day of checks (perDay x radios), so the tick stays cheap. A
+  record that arrives more than a day late is not counted for the check.
 - **`echoed`: the sender's own radio recorded a repeat of its packet.**
   Never a result and never published as reach (it says nothing of a path),
   but kept: it is evidence that the hash the relay worked out is the hash
   of the packet that went out.
-- **A sender nobody has ever heard is unverified, not 0%**
-  (`MeshCheckUnverifiedSenders`). The check is looked for by a hash the
-  relay computes from what the firmware should build; a firmware that
-  builds the packet differently reads as every receiver missing every
-  check, exactly like a radio nobody can hear. So a sender with at least 8
-  checks in the last 30 days that some receiver was listening through
-  (`MeshCheckSenderMinChecks`), none recorded by anyone and none echoed, is
-  reported apart: the API gives its rows `senderUnverified` and no share,
-  the MCP says the misses are not evidence, and the maintenance tick warns
-  every time (`logUnverifiedCheckSenders`). One record by anyone clears
-  it. Under 8 such checks nothing is flagged (and a share needs 3 known
-  outcomes), so a new sender's first few checks can still read as 0%.
+- **`heard_any`** (0013): another radio recorded the check. Set by the
+  compute, with `echoed` it is what the evidence query reads, so the API
+  does not search the results on every request.
+- **A sender nobody has ever heard has no share, from its first check**
+  (`MeshCheckSenderEvidence`). The check is looked for by a hash the relay
+  computes from what the firmware should build; a firmware that builds the
+  packet differently reads as every receiver missing every check, exactly
+  like a radio nobody can hear. Evidence is a check of the sender that was
+  heard by another radio or echoed, read **as of the asked window's end**,
+  not the server's clock: NEVER (none ever: no share, the MCP says the
+  misses are not evidence), STALE (some, none sent in the 30 days before:
+  the share IS given, because a link that worked and stopped is the outage
+  case and must read as missed), CURRENT. There is no minimum number of
+  checks for NEVER; the 8 of `MeshCheckSenderMinChecks` is only when the
+  maintenance tick starts warning (`MeshCheckUnheardSenders`,
+  `logUnverifiedCheckSenders`).
+- **`mesh_heard (hash)` is indexed in 0010**, with the table, not in 0012:
+  0010 to 0013 ship together, and an index built later would block on a
+  populated table.
 - **A forgotten radio's checks go with its record**
   (`PurgeMeshHeardReceivers`): the checks it sent with every receiver's
   result of them, and its own results as a receiver. A retired radio keeps

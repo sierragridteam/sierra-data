@@ -46,6 +46,8 @@ CREATE TABLE mesh_heard (
 );
 CREATE INDEX mesh_heard_heard_at ON mesh_heard (heard_at);
 CREATE INDEX mesh_heard_received_at ON mesh_heard (received_at);
+-- Radio checks (0011) find a packet's copies by its hash.
+CREATE INDEX mesh_heard_hash ON mesh_heard (hash);
 
 CREATE TABLE mesh_heard_windows (
   receiver    text NOT NULL,

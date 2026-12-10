@@ -199,6 +199,13 @@ type MeshRelayChecksConfig struct {
 	// message is a fixed prefix and a random id. It is added to a node
 	// only into a free channel slot.
 	Channel string `koanf:"channel"`
+	// KeepChannel chooses what happens to the channel on a node that did
+	// not have it. false (transient): written for each send and taken off
+	// again, two rewrites of the node's channel file per check. true
+	// (resident): written once and left, and the node then takes in every
+	// other gateway's checks as channel messages. Either way it is removed
+	// when checks stop for that radio. prefab.yaml has both costs.
+	KeepChannel bool `koanf:"keepChannel"`
 	// PerDay is how many checks each radio sends a day (4 when 0; at most 24).
 	PerDay int `koanf:"perDay"`
 	// QuietStart and QuietEnd ("HH:MM", in TimeZone) bound a daily stretch

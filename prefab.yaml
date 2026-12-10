@@ -1086,23 +1086,38 @@ meshRelay:
     # take turns), and is never asked twice within half a period; the text
     # is "sierra check" and a random id, nothing naming a host (the node
     # puts its own advertised name in front, as on every channel message).
-    # What is written to a host's radio, and for how long: if the host's
-    # node does not have the channel, the relay writes it to an EMPTY slot,
-    # sends, and writes that slot back to empty, all under the one lease
-    # (a second or two). It is not left on: a node that keeps the channel
-    # decrypts every other gateway's check into its 16-message offline
-    # queue (pushing out the host's own unread channel messages when full)
-    # and tells the host's app each time. A slot in use is never written; a
-    # node with no empty slot sends nothing. That is 2 writes to the node's
-    # flash per check: 8 a day at perDay 4, 48 at the maximum of 24.
-    # A host whose node already has the channel (they added it) is used and
-    # left exactly as it is, and receives every other gateway's checks as
-    # channel messages: their own choice.
-    # If a removal fails (the lease is taken, the node stops answering) it
-    # is recorded in relay.db before the channel is written, logged, and
-    # made at the next lease before anything else; that radio sends nothing
-    # until then. Turning checks off, or excluding the gateway, does not
-    # cancel a removal owed.
+    # What is written to a host's radio: nothing, if the host's node already
+    # has the channel (they added it). That node is used and left exactly as
+    # it is, and receives every other gateway's checks as channel messages:
+    # their own choice. Otherwise the relay writes the channel to an EMPTY
+    # slot of the node (a slot in use is never written; a node with no empty
+    # slot sends nothing) and sends. What happens to the channel then is
+    # keepChannel, and BOTH answers cost the host something:
+    #   keepChannel: false (transient). The slot is written back to empty
+    #     under the same lease, a second or two later. Cost: two channel
+    #     writes per check, and the firmware answers every channel write by
+    #     deleting the node's channel file and writing all of it again. A
+    #     node that resets or loses power in the middle of one can come back
+    #     without its host's channels. That is 8 rewrites of the file a day
+    #     per node at perDay 4, 48 at the maximum of 24.
+    #   keepChannel: true (resident). The channel is written once and left.
+    #     Cost: one rewrite of the channel file, ever; but the node then
+    #     decrypts every check any OTHER gateway sends into its 16-entry
+    #     offline message queue and tells the host's app each time: (N-1) x
+    #     perDay messages a day with N gateways, 36 a day at 10 gateways and
+    #     perDay 4. A queue that fills pushes out the host's own unread
+    #     channel messages.
+    # Either way the relay records in relay.db, BEFORE it writes, that the
+    # channel is on that radio, and takes it off at the next lease, before
+    # anything else, when it should no longer be there: a transient removal
+    # that failed (the lease was taken, the node stopped answering), checks
+    # turned off, the gateway excluded, keepChannel switched to false, or
+    # the channel changed. A radio with a removal outstanding sends nothing
+    # until it is made. Two limits: a write the node never answered is only
+    # read afterwards, and if the channel is there it is LEFT (it cannot be
+    # told from one the host added) with a warning to tell the host; and a
+    # removal for a radio no gateway has had for 30 days is dropped with an
+    # error in the log.
     # Airtime, worked out from the LoRa formula and NOT measured: the
     # packet is about 55 bytes with a short node name, 0.2 s on the air at
     # SF7/62.5 kHz and 0.6 s at SF11/250 kHz (up to 85 bytes, about half as
@@ -1113,6 +1128,8 @@ meshRelay:
     checks:
       enabled: false
       channel: "#sierra-test"
+      # See above: false removes the channel after every send, true leaves it.
+      keepChannel: false
       perDay: 4
       # A daily stretch with no sends, "HH:MM" in timeZone; "" for none.
       quietStart: ""

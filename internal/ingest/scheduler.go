@@ -651,13 +651,13 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 
 // logUnverifiedCheckSenders warns, every tick while it lasts, of each radio
 // whose checks no radio has ever recorded, its own included
-// (store.MeshCheckUnverifiedSenders). That is what a hash worked out wrongly
+// (store.MeshCheckUnheardSenders). That is what a hash worked out wrongly
 // looks like (the relay builds the packet the firmware should; a firmware
 // that builds it differently is never matched), and nothing else would
 // notice: the API gives such a sender no share, and this is the line an
 // operator sees. It returns the radios it named.
 func (s *Scheduler) logUnverifiedCheckSenders(ctx context.Context, now time.Time) []string {
-	unverified, err := s.store.MeshCheckUnverifiedSenders(ctx, now)
+	unverified, err := s.store.MeshCheckUnheardSenders(ctx, now)
 	if err != nil {
 		logging.Warnw(ctx, "Mesh maintenance: reading the radio checks' senders failed", "error", err)
 		return nil
@@ -668,9 +668,9 @@ func (s *Scheduler) logUnverifiedCheckSenders(ctx context.Context, now time.Time
 	}
 	sort.Strings(radios)
 	for _, radio := range radios {
-		logging.Warnw(ctx, "Mesh maintenance: no radio has ever recorded a check this radio sent, its own included; "+
+		logging.Warnw(ctx, "Mesh maintenance: no radio has recorded a check this radio sent in the last 30 days, its own included; "+
 			"either nobody hears it or its checks are not the packets looked for (check one by hand against its firmware). "+
-			"Its reach is reported as unverified, not as 0%",
+			"If none was ever recorded its reach is reported with no share (senderEvidence EVIDENCE_NEVER), not as 0%",
 			"radio", radio[:min(len(radio), 8)], "checksListenedThrough", unverified[radio])
 	}
 	return radios

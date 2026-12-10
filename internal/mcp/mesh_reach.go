@@ -19,9 +19,11 @@ func reachBasis(minChecks int) string {
 		"go on, and one more check can move the share a lot. A check is 'missed' only when the receiver was listening through it "+
 		"and lost no record; otherwise it is 'unknown' (the gateway was in use or offline, its record is incomplete or has not "+
 		"arrived yet), which is never 'not delivered'. share_delivered is heard / (heard + missed) and is null under %d checks "+
-		"with a known outcome: unknown, not 0. It is also null, with sender_unverified, for a sender none of whose checks any "+
-		"radio has ever recorded (its own included): that reads the same whether nobody hears it or its checks are not the "+
-		"packets being looked for, so it is not reported as 0%%. Direction matters: A reaching B says nothing of B reaching A. Radios, not towns: "+
+		"with a known outcome: unknown, not 0. It is also null, with sender_evidence 'never', for a sender none of whose checks any "+
+		"radio has ever recorded (its own included), from its first check on: that reads the same whether nobody hears it or its "+
+		"checks are not the packets being looked for, so it is not reported as 0%%. sender_evidence 'stale' means its checks were "+
+		"recorded before but none sent in the 30 days up to the window's end: the share is given and the misses count (a radio "+
+		"that stopped being heard looks like this), with the caution that a firmware change since would look the same. Direction matters: A reaching B says nothing of B reaching A. Radios, not towns: "+
 		"a pair's result does not describe the places the radios are in.", minChecks)
 }
 
@@ -47,10 +49,18 @@ func reachRows(body map[string]interface{}, now time.Time) (rows []interface{}, 
 			"from": from, "from_short_id": fromID, "to": to, "to_short_id": toID,
 			"checks_sent": int(num(r["checks"])), "heard": heard, "missed": missed, "unknown": int(num(r["unknown"])),
 		}
-		if bad, _ := r["senderUnverified"].(bool); bad {
+		evidence := map[string]string{"EVIDENCE_NEVER": "never", "EVIDENCE_STALE": "stale", "EVIDENCE_CURRENT": "current"}[argStr(r, "senderEvidence")]
+		if evidence != "" {
+			row["sender_evidence"] = evidence
+		}
+		if evidence == "stale" {
+			row["sender_evidence_note"] = "this sender's checks were recorded by some radio before, but none sent in the 30 days up to the " +
+				"window's end. Its misses are counted: that is what a radio that stopped being heard looks like. A firmware change " +
+				"since (its checks no longer being the packets looked for) would look the same and cannot be ruled out."
+		}
+		if evidence == "never" {
 			unverified++
 			row["share_delivered"] = nil
-			row["sender_unverified"] = true
 			row["share_unknown_because"] = "no radio has ever recorded any of this sender's checks, its own radio included. " +
 				"Either nobody can hear it, or its checks are not the packets being looked for (the hash is worked out, and a " +
 				"firmware that builds the packet differently reads exactly like this). The two cannot be told apart, so the " +
@@ -101,7 +111,7 @@ func reachAnswer(pairs, withShare, unverified int) string {
 	const caveat = "Each is a handful of single messages between two radios, not a measure of the link or of the places."
 	note := ""
 	if unverified > 0 {
-		note = fmt.Sprintf(" %d pairs have a sender none of whose checks any radio has ever recorded (sender_unverified): "+
+		note = fmt.Sprintf(" %d pairs have a sender none of whose checks any radio has ever recorded (sender_evidence 'never'): "+
 			"unknown, not undelivered.", unverified)
 	}
 	switch {

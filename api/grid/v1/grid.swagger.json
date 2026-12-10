@@ -3328,7 +3328,7 @@
           "type": "number",
           "format": "double",
           "example": 0.857,
-          "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderUnverified`: unknown, not zero."
+          "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderEvidence` is `EVIDENCE_NEVER`: unknown,\nnot zero."
         },
         "medianHops": {
           "type": "number",
@@ -3355,9 +3355,10 @@
           "type": "boolean",
           "description": "Whether the receiver is in the request's `place` scope. `true` without\n`place`."
         },
-        "senderUnverified": {
-          "type": "boolean",
-          "description": "`true` when no radio has ever recorded any of this sender's checks,\nthe sender's own radio included (a repeat of its packet coming back),\nover at least 8 checks that some receiver was listening through in the\nlast 30 days. A check is looked for by a packet hash the relay works\nout; if the radio's firmware builds the packet differently, every\nreceiver reads as having missed every check, exactly as if nobody\ncould hear the radio. The two cannot be told apart, so `shareDelivered`\nis `null` on every row of such a sender and the counts are not a\nmeasurement of reach. One record by anyone clears it."
+        "senderEvidence": {
+          "$ref": "#/definitions/v1MeshSenderEvidence",
+          "example": "EVIDENCE_CURRENT",
+          "description": "What says that this sender's checks are the packets being looked for.\n`EVIDENCE_NEVER` means `shareDelivered` is `null` on the row whatever its counts."
         }
       },
       "description": "MeshDeliveryReach is what one gateway radio received of the radio checks\nanother sent: short test messages on a hashtag channel, a few a day, sent\nthrough the mesh like any channel message. Unlike `shareHeard`, this is a\nshare of what was SENT: the Grid knows each check went out.\n\nRead it narrowly. A check is one message, on whatever path the mesh gave\nit, at one moment; a missed check is that message not arriving, not a\nbroken link, and with a few checks a day a pair has few to go on.\nA check counts as `missed` only when the receiver was listening from the\nsend until a minute after it and lost no record then. Otherwise it is\n`unknown`: the receiver was not listening (someone was using the gateway,\nit was offline), its record of that time is incomplete, or its record has\nnot reached the Grid yet. Unknown is never \"not delivered\". The direction\nmatters: A reaching B says nothing of B reaching A.",
@@ -3527,6 +3528,17 @@
       ],
       "default": "MESH_REACHABILITY_UNSPECIFIED",
       "description": "MeshReachability is an operator monitor's verdict on a node's admin interface,\nsmoothed so a marginal link does not flap.\n\n - MESH_REACHABILITY_UNSPECIFIED: No monitor watches this node (most nodes). Says nothing about liveness.\n - REACHABLE: A monitor reached it recently.\n - UNREACHABLE: A monitor has been failing to reach it for longer than its window."
+    },
+    "v1MeshSenderEvidence": {
+      "type": "string",
+      "enum": [
+        "MESH_SENDER_EVIDENCE_UNSPECIFIED",
+        "EVIDENCE_NEVER",
+        "EVIDENCE_STALE",
+        "EVIDENCE_CURRENT"
+      ],
+      "default": "MESH_SENDER_EVIDENCE_UNSPECIFIED",
+      "description": "MeshSenderEvidence says whether any radio has recorded a radio check this\nsender sent, as of the window's end (`to`). A check is looked for by a\npacket hash the relay works out from what the radio's firmware should\ntransmit. If a firmware builds the packet differently, every receiver\nreads as having missed every check, exactly as if nobody could hear the\nradio. One record of one check by any radio, the sender's own included (a\nrepeat of its packet coming back), shows the hash is right.\n\n - MESH_SENDER_EVIDENCE_UNSPECIFIED: Never returned.\n - EVIDENCE_NEVER: No radio has ever recorded a check of this sender. Its misses cannot be\ntold from a wrongly worked-out hash, so `shareDelivered` is `null` from\nits first check on: unknown, not undelivered.\n - EVIDENCE_STALE: Its checks were recorded before, but none sent in the 30 days up to\n`to`. The hash was right then, so the share is given and the misses\ncount: this is what a radio that stopped being heard looks like. The\nother reading, a firmware change since, cannot be ruled out.\n - EVIDENCE_CURRENT: A check it sent in the 30 days up to `to` was recorded by some radio."
     },
     "v1MeshTelemetry": {
       "type": "object",

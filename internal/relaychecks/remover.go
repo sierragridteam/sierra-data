@@ -20,11 +20,20 @@ const StateKey = "sierra_checks"
 const (
 	// removeRetry is how often an owed removal is tried again.
 	removeRetry = time.Minute
-	// removeTimeout bounds one removal.
-	removeTimeout = 20 * time.Second
+	// removeTimeout bounds one removal, and removeBudget the removals of
+	// one pass: no new one is started once a pass has spent it, so a pass
+	// takes at most the two together, well inside the grace a send has
+	// (sendGrace). The rest are tried on the next pass, least recently
+	// tried first.
+	removeTimeout = 15 * time.Second
+	removeBudget  = 15 * time.Second
 	// removeWarnEvery is how often an owed removal that cannot be made is
 	// said again.
 	removeWarnEvery = time.Hour
+	// unpinnedGiveUp is how long a removal is kept for a radio that no
+	// gateway has: after it the debt is dropped, loudly. Nothing can reach
+	// that radio, and a list that only grows would be tried for ever.
+	unpinnedGiveUp = 30 * 24 * time.Hour
 )
 
 // Store is the part of the relay's store the checks need (satisfied by
@@ -36,17 +45,29 @@ type Store interface {
 	SetSetting(key string, value []byte) error
 }
 
-// Owed is a check channel still on a host's radio, or possibly on it, that
-// the relay put there and has not taken off: the send's own removal failed,
-// the lease ended first, or the process stopped in between. It is recorded
-// BEFORE the channel is written, so there is no moment at which the channel
-// is on a radio and nothing says so.
+// Owed is a check channel on a host's radio, or possibly on it, that the
+// relay put there: kept on purpose (keepChannel), or the send's own removal
+// failed, the lease ended first, or the process stopped in between. It is
+// recorded BEFORE the channel is written, so there is no moment at which
+// the channel is on a radio and nothing says so. It is dropped only when
+// the slot is known not to hold our channel any more: a clear the node
+// answered, or a read that shows something else there.
 type Owed struct {
 	Radio   string    `json:"radio"`   // the node's public key
 	Gateway string    `json:"gateway"` // the gateway it was written through
 	Channel string    `json:"channel"`
 	Slot    int       `json:"slot"`
-	Since   time.Time `json:"since"`
+	Since   time.Time `json:"since"` // when the write was about to be made
+	// Confirmed: the node answered OK to the write. Without it the channel
+	// may or may not be there, and if the slot holds it later nothing tells
+	// our write from one the host made since: such a slot is read, never
+	// cleared.
+	Confirmed bool `json:"confirmed,omitempty"`
+	// Kept: left on purpose (meshRelay.telemetry.checks.keepChannel). Not
+	// removed while that setting is on and the gateway is not excluded.
+	Kept bool `json:"kept,omitempty"`
+	// UnpinnedSince: since when no gateway has had this radio.
+	UnpinnedSince *time.Time `json:"unpinned_since,omitempty"`
 }
 
 type savedState struct {
@@ -63,12 +84,22 @@ type savedState struct {
 // what a relay with checks switched OFF runs, so that a channel left on a
 // radio is still taken off at the next lease: turning the setting off, or
 // excluding a gateway, cancels the sends, never a removal.
+//
+// Memory is the truth and the disk follows it. A debt is added to memory
+// only together with a successful save (the channel is not written
+// otherwise), and leaves memory only on a confirmed clear or read. A save
+// that fails leaves memory as it is and is tried again on every pass, so
+// the disk can lag behind but a failed write never loses a debt.
 type Remover struct {
 	relay Sender
 	store Store
 	now   func() time.Time
+	// keeps says a debt is a channel kept on purpose that is to stay for
+	// now. nil: nothing is kept (checks are off).
+	keeps func(Owed) bool
 
 	loaded bool
+	dirty  bool // memory has changes the disk does not
 	st     savedState
 	tried  map[string]time.Time // radio -> last removal attempt
 	warned map[string]time.Time // radio -> last warning
@@ -110,65 +141,107 @@ func (r *Remover) load() error {
 	return nil
 }
 
-func (r *Remover) save() error {
-	b, err := json.Marshal(r.st)
-	if err != nil {
-		return err
+// flush writes memory to the disk if they differ. A failure keeps the
+// difference for the next try.
+func (r *Remover) flush(ctx context.Context) {
+	if !r.loaded || !r.dirty {
+		return
 	}
-	return r.store.SetSetting(StateKey, b)
+	b, err := json.Marshal(r.st)
+	if err == nil {
+		err = r.store.SetSetting(StateKey, b)
+	}
+	if err != nil {
+		logging.Warnw(ctx, "Relay radio checks: saving the state failed; kept in memory and tried again on the next pass",
+			"owed", len(r.st.Owed), "error", err)
+		return
+	}
+	r.dirty = false
 }
 
-// Owed returns the removals owed.
+// Owed returns the removals owed, kept channels included.
 func (r *Remover) Owed() []Owed { return append([]Owed(nil), r.st.Owed...) }
 
-func (r *Remover) owes(radio string) bool {
+func (r *Remover) find(radio, channel string) int {
+	for i, o := range r.st.Owed {
+		if o.Radio == radio && o.Channel == channel {
+			return i
+		}
+	}
+	return -1
+}
+
+// blocks reports whether the radio has a removal to be made before it may
+// send: any debt that is not a channel kept on purpose.
+func (r *Remover) blocks(radio string) bool {
 	for _, o := range r.st.Owed {
-		if o.Radio == radio {
+		if o.Radio == radio && !(r.keeps != nil && r.keeps(o)) {
 			return true
 		}
 	}
 	return false
 }
 
-// record saves that a removal is owed, before the channel is written.
+// record saves that a removal is owed, BEFORE the channel is written: if
+// the save fails the debt is not kept and the caller must not write. A
+// debt the radio already has for the channel is replaced (the channel was
+// not on the node any more, or it would have been found).
 func (r *Remover) record(o Owed) error {
 	if err := r.load(); err != nil {
 		return err
 	}
-	r.st.Owed = append(r.st.Owed, o)
-	if err := r.save(); err != nil {
-		r.st.Owed = r.st.Owed[:len(r.st.Owed)-1]
+	before := append([]Owed(nil), r.st.Owed...)
+	if i := r.find(o.Radio, o.Channel); i >= 0 {
+		r.st.Owed[i] = o
+	} else {
+		r.st.Owed = append(r.st.Owed, o)
+	}
+	b, err := json.Marshal(r.st)
+	if err == nil {
+		err = r.store.SetSetting(StateKey, b)
+	}
+	if err != nil {
+		r.st.Owed = before // nothing will be written to the node
 		return err
 	}
+	r.dirty = false
 	return nil
 }
 
-// settle drops a radio's owed removals (the channel is known to be off it).
-func (r *Remover) settle(radio string) {
-	keep := r.st.Owed[:0:0]
-	for _, o := range r.st.Owed {
-		if o.Radio != radio {
-			keep = append(keep, o)
-		}
+// drop forgets a debt: only after a confirmed clear, or a read or refusal
+// that shows the channel is not in the slot.
+func (r *Remover) drop(radio, channel string) {
+	if i := r.find(radio, channel); i >= 0 {
+		r.st.Owed = append(r.st.Owed[:i:i], r.st.Owed[i+1:]...)
+		r.dirty = true
 	}
-	r.st.Owed = keep
 }
 
-// Step tries every owed removal that is due a try, on whichever gateway
-// has the radio now: excluded or stale, it makes no difference, a removal
-// is never skipped by a setting. Nothing is transmitted.
+// Step tries the owed removals that are due a try, least recently tried
+// first, on whichever gateway has the radio now: excluded or stale, it
+// makes no difference, a removal is never skipped by a setting. It stops
+// starting new ones once it has spent removeBudget. Nothing is transmitted.
 func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 	if err := r.load(); err != nil {
 		logging.Warnw(ctx, "Relay radio checks: reading the saved state failed; no channel is added to any radio until it is read", "error", err)
 		return
 	}
+	defer r.flush(ctx)
 	if len(r.st.Owed) == 0 {
 		return
 	}
-	now := r.now()
-	changed := false
-	for _, o := range r.Owed() {
-		if now.Sub(r.tried[o.Radio]) < removeRetry {
+	began := r.now()
+	due := r.Owed()
+	sort.SliceStable(due, func(i, j int) bool { return r.tried[due[i].Radio].Before(r.tried[due[j].Radio]) })
+	for _, o := range due {
+		if r.keeps != nil && r.keeps(o) {
+			continue
+		}
+		now := r.now()
+		if now.Sub(began) >= removeBudget {
+			return // the rest on the next pass
+		}
+		if !r.tried[o.Radio].IsZero() && now.Sub(r.tried[o.Radio]) < removeRetry {
 			continue
 		}
 		r.tried[o.Radio] = now
@@ -186,30 +259,55 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 				gws = append([]string{g.Name}, gws...)
 			}
 		}
-		why := "no gateway has this radio any more"
+		i := r.find(o.Radio, o.Channel)
+		if len(gws) == 0 {
+			switch {
+			case o.UnpinnedSince == nil:
+				at := now
+				r.st.Owed[i].UnpinnedSince, r.dirty = &at, true
+			case now.Sub(*o.UnpinnedSince) >= unpinnedGiveUp:
+				logging.Errorw(ctx, "Relay radio checks: GIVING UP a removal: no gateway has had this radio for 30 days. "+
+					"If the radio is still in use, the check channel may still be in the slot named; tell its host",
+					"radio", short(o.Radio), "gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
+					"owedSince", o.Since.UTC().Format(time.RFC3339), "confirmed", o.Confirmed)
+				r.drop(o.Radio, o.Channel)
+				continue
+			}
+		} else if o.UnpinnedSince != nil {
+			r.st.Owed[i].UnpinnedSince, r.dirty = nil, true
+		}
+		why := "no gateway has this radio"
 		done := false
 		for _, gw := range gws {
 			rctx, cancel := context.WithTimeout(ctx, removeTimeout)
 			res, err := r.relay.RemoveChannel(rctx, meshrelay.ChannelRemoveRequest{Gateway: gw, Client: ClientName,
-				Priority: meshrelay.PriorityBackground, Channel: o.Channel, Slot: o.Slot, Pubkey: o.Radio})
+				Priority: meshrelay.PriorityBackground, Channel: o.Channel, Slot: o.Slot, Pubkey: o.Radio, Confirmed: o.Confirmed})
 			cancel()
-			if err == nil {
-				if res.Removed {
-					logging.Infow(ctx, "Relay radio checks: took the check channel off a radio it had been left on",
-						"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "owedSince", o.Since.UTC().Format(time.RFC3339))
-				} else {
-					logging.Infow(ctx, "Relay radio checks: the check channel is not on the radio (the slot does not hold it); nothing owed",
-						"radio", short(o.Radio), "gateway", gw, "slot", o.Slot)
-				}
-				done = true
-				break
+			if err != nil {
+				why = err.Error()
+				continue
 			}
-			why = err.Error()
+			switch {
+			case res.Removed:
+				logging.Infow(ctx, "Relay radio checks: took the check channel off a radio",
+					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "owedSince", o.Since.UTC().Format(time.RFC3339), "wasKept", o.Kept)
+			case res.Present:
+				// Our write was never answered, and the channel is there:
+				// ours or the host's, nothing tells. It is left.
+				logging.Warnw(ctx, "Relay radio checks: a radio has the check channel in the slot a write of ours was never answered for; "+
+					"it may be ours or its host's own, so it is LEFT there and no longer tracked. Tell the host: with it the node "+
+					"takes in every other gateway's checks as channel messages",
+					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "channel", o.Channel, "writtenAt", o.Since.UTC().Format(time.RFC3339))
+			default:
+				logging.Infow(ctx, "Relay radio checks: the check channel is not on the radio (the slot does not hold it); nothing owed",
+					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot)
+			}
+			done = true
+			break
 		}
 		if done {
-			r.settle(o.Radio)
+			r.drop(o.Radio, o.Channel)
 			delete(r.warned, o.Radio)
-			changed = true
 			continue
 		}
 		if now.Sub(r.warned[o.Radio]) >= removeWarnEvery {
@@ -220,15 +318,11 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 				"owedSince", o.Since.UTC().Format(time.RFC3339), "why", why)
 		}
 	}
-	if changed {
-		if err := r.save(); err != nil {
-			logging.Warnw(ctx, "Relay radio checks: saving the state failed; a removal already made will be looked for again", "error", err)
-		}
-	}
 }
 
-// Run pays the removals owed and returns once none is left, or when ctx
-// ends. For a relay whose checks are off: nothing new can become owed.
+// Run pays the removals owed and returns once none is left and the disk
+// says so, or when ctx ends. For a relay whose checks are off: nothing new
+// can become owed.
 func (r *Remover) Run(ctx context.Context) {
 	step := func() bool {
 		recs, err := r.store.Gateways()
@@ -237,7 +331,7 @@ func (r *Remover) Run(ctx context.Context) {
 			return false
 		}
 		r.Step(ctx, recs)
-		return r.loaded && len(r.st.Owed) == 0
+		return r.loaded && len(r.st.Owed) == 0 && !r.dirty
 	}
 	if step() {
 		return

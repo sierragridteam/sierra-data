@@ -2493,6 +2493,29 @@ enum MeshDeliveryBucketSize {
   WINDOW = 3;
 }
 
+// MeshSenderEvidence says whether any radio has recorded a radio check this
+// sender sent, as of the window's end (`to`). A check is looked for by a
+// packet hash the relay works out from what the radio's firmware should
+// transmit. If a firmware builds the packet differently, every receiver
+// reads as having missed every check, exactly as if nobody could hear the
+// radio. One record of one check by any radio, the sender's own included (a
+// repeat of its packet coming back), shows the hash is right.
+enum MeshSenderEvidence {
+  // Never returned.
+  MESH_SENDER_EVIDENCE_UNSPECIFIED = 0;
+  // No radio has ever recorded a check of this sender. Its misses cannot be
+  // told from a wrongly worked-out hash, so `shareDelivered` is `null` from
+  // its first check on: unknown, not undelivered.
+  EVIDENCE_NEVER = 1;
+  // Its checks were recorded before, but none sent in the 30 days up to
+  // `to`. The hash was right then, so the share is given and the misses
+  // count: this is what a radio that stopped being heard looks like. The
+  // other reading, a firmware change since, cannot be ruled out.
+  EVIDENCE_STALE = 2;
+  // A check it sent in the 30 days up to `to` was recorded by some radio.
+  EVIDENCE_CURRENT = 3;
+}
+
 // MeshDeliveryScopeKind is how receivers were chosen for a request.
 enum MeshDeliveryScopeKind {
   // Never returned.
@@ -2617,7 +2640,8 @@ message MeshDeliveryReach {
   // Checks with no known outcome. Not misses.
   int32 unknown = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1"}];
   // `heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is
-  // under `minReachChecks`, and when `senderUnverified`: unknown, not zero.
+  // under `minReachChecks`, and when `senderEvidence` is `EVIDENCE_NEVER`: unknown,
+  // not zero.
   google.protobuf.DoubleValue share_delivered = 9 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.857"}];
   // The median number of repeaters the first copy received had crossed,
   // over the heard checks (0 is heard directly). `null` when none was heard.
@@ -2635,16 +2659,9 @@ message MeshDeliveryReach {
   // Whether the receiver is in the request's `place` scope. `true` without
   // `place`.
   bool receiver_in_scope = 14;
-  // `true` when no radio has ever recorded any of this sender's checks,
-  // the sender's own radio included (a repeat of its packet coming back),
-  // over at least 8 checks that some receiver was listening through in the
-  // last 30 days. A check is looked for by a packet hash the relay works
-  // out; if the radio's firmware builds the packet differently, every
-  // receiver reads as having missed every check, exactly as if nobody
-  // could hear the radio. The two cannot be told apart, so `shareDelivered`
-  // is `null` on every row of such a sender and the counts are not a
-  // measurement of reach. One record by anyone clears it.
-  bool sender_unverified = 15;
+  // What says that this sender's checks are the packets being looked for.
+  // `EVIDENCE_NEVER` means `shareDelivered` is `null` on the row whatever its counts.
+  MeshSenderEvidence sender_evidence = 15 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"EVIDENCE_CURRENT\""}];
 }
 
 // MeshDeliveryScope says which receivers a request's `place` kept.

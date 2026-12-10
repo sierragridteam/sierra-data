@@ -128,9 +128,11 @@ its data that it is not one.
   API's `minReachChecks`; direction matters; it is about two radios, not
   their towns. No pairs is `UNKNOWN` (checks may be off), never "nothing
   gets through". The route test asserts those words. A row with the API's
-  `senderUnverified` has no share and says its misses are NOT evidence
-  (nobody has ever recorded that sender, so "unheard" and "not the packet
-  looked for" cannot be told apart); the answer counts such pairs apart.
+  `senderEvidence` `EVIDENCE_NEVER` has no share and says its misses are
+  NOT evidence (nobody has ever recorded that sender, so "unheard" and "not
+  the packet looked for" cannot be told apart); the answer counts such
+  pairs apart. `EVIDENCE_STALE` keeps its share and gets a note: recorded
+  before, not in the last 30 days, which is what an outage looks like.
   With a location, the reach view widens only when the place has neither a
   receiver nor a pair: a place whose pair has one end there is answered as
   asked.

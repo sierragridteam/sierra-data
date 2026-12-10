@@ -108,6 +108,10 @@ type Sender interface {
 type Config struct {
 	// Channel is the hashtag channel, "#" included. Empty: DefaultChannel.
 	Channel string
+	// KeepChannel leaves the check channel on a node once written
+	// (resident) instead of taking it off after every send (transient).
+	// See the package comment for what each costs a host.
+	KeepChannel bool
 	// PerDay is the checks each radio sends a day. 0: DefaultPerDay.
 	PerDay int
 	// QuietStart and QuietEnd, minutes after midnight in Location, bound a
@@ -133,6 +137,8 @@ type Scheduler struct {
 	cfg      Config
 	relay    Sender
 	gateways Store
+	// excludedRadio is the radios excluded as of the last gateway list.
+	excludedRadio map[string]bool
 	// rem holds the durable state (removals owed, slots, last sends) and
 	// pays the removals before each round of sends.
 	rem *Remover
@@ -213,8 +219,15 @@ func New(cfg Config, relay Sender, gateways Store) *Scheduler {
 			return hex.EncodeToString(b)
 		}
 	}
-	return &Scheduler{cfg: cfg, relay: relay, gateways: gateways, rem: NewRemover(relay, gateways, cfg.Now),
+	s := &Scheduler{cfg: cfg, relay: relay, gateways: gateways, rem: NewRemover(relay, gateways, cfg.Now),
 		done: map[string]time.Time{}, seen: map[string]time.Time{}, warned: map[string]bool{}}
+	// A channel kept on purpose stays while keepChannel is on, the channel
+	// is the one in use and the radio is not excluded. Anything else is a
+	// removal to make.
+	s.rem.keeps = func(o Owed) bool {
+		return s.cfg.KeepChannel && o.Kept && o.Confirmed && o.Channel == s.cfg.Channel && !s.excludedRadio[o.Radio]
+	}
+	return s
 }
 
 // Period is the time between one radio's sends.
@@ -255,7 +268,8 @@ func (s *Scheduler) Step(ctx context.Context) {
 		return
 	}
 	// Removals owed come before anything else, for every radio, whatever
-	// the exclusions say.
+	// the exclusions say (an excluded gateway's kept channel is one).
+	_, s.excludedRadio = relaytelemetry.Excluded(s.cfg.ExcludeGateways, recs)
 	s.rem.Step(ctx, recs)
 	radios := s.radios(recs, now)
 	period := s.Period()
@@ -290,7 +304,7 @@ func (s *Scheduler) Step(ctx context.Context) {
 		case now.Sub(s.rem.st.Last[radio]) < period/2:
 			logging.Warnw(ctx, "Relay radio checks: this radio was asked to send less than half a period ago; skipped",
 				"radio", short(radio), "last", s.rem.st.Last[radio].UTC().Format(time.RFC3339))
-		case s.rem.owes(radio):
+		case s.rem.blocks(radio):
 			logging.Infow(ctx, "Relay radio checks: the check channel is still to be taken off this radio; it sends nothing until then",
 				"radio", short(radio))
 		default:
@@ -377,13 +391,21 @@ func Offsets(radios []string, period time.Duration) map[string]time.Duration {
 }
 
 // turn is whose turn a shared place is at the send time due, among n
-// radios in key order: the cycles are counted from the Unix epoch, so the
-// answer is the same for every radio and across restarts.
+// radios in key order: the send's number within its UTC day plus the day's
+// number, so the turn moves on with each send AND from one day to the
+// next. Counting sends alone, two radios at 4 a day would each have the
+// same hours every day, and quiet hours covering one radio's hours would
+// silence it for good. The answer is the same for every radio and across
+// restarts.
 func turn(due time.Time, period time.Duration, n int) int {
 	if n <= 1 {
 		return 0
 	}
-	return int((due.UnixNano() / int64(period)) % int64(n))
+	u := due.UTC()
+	start := u.Truncate(24 * time.Hour)
+	day := start.Unix() / 86400
+	inDay := int64(u.Sub(start) / period)
+	return int((day + inDay) % int64(n))
 }
 
 // lastDue is the latest send time at or before now for a radio at offset:
@@ -419,7 +441,7 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 	for _, gw := range gateways {
 		recorded := false
 		req := meshrelay.ChannelCheckRequest{Gateway: gw, Client: ClientName, Priority: meshrelay.PriorityBackground,
-			Channel: s.cfg.Channel, Text: meshcheck.Text(id), Now: s.cfg.Now,
+			Channel: s.cfg.Channel, Text: meshcheck.Text(id), Now: s.cfg.Now, KeepChannel: s.cfg.KeepChannel,
 			// Before the channel is written to a radio that doesn't have
 			// it, the removal that will be owed is on disk. If it can't be
 			// saved, nothing is written.
@@ -444,19 +466,32 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		if node == "" {
 			node = radio
 		}
-		switch {
+		switch i := s.rem.find(radio, s.cfg.Channel); {
 		case res.ChannelLeft:
-			// WillAdd recorded it under the pinned radio; it is owed on
-			// the node that was written.
-			s.rem.settle(radio)
-			if err := s.rem.record(Owed{Radio: node, Gateway: gw, Channel: s.cfg.Channel, Slot: res.Slot, Since: now}); err != nil {
-				logging.Errorw(ctx, "Relay radio checks: a removal is owed and could NOT be saved", "radio", short(node), "gateway", gw,
-					"slot", res.Slot, "error", err)
+			// Still on the node, or may be. The debt WillAdd saved is
+			// brought up to date IN PLACE (never dropped and re-added: a
+			// failed save in between lost it): on which node, whether the
+			// write was answered, whether it was kept on purpose.
+			o := Owed{Radio: node, Gateway: gw, Channel: s.cfg.Channel, Slot: res.Slot, Since: now,
+				Confirmed: res.ChannelAdded, Kept: res.ChannelKept}
+			if i >= 0 {
+				s.rem.st.Owed[i] = o
+			} else {
+				s.rem.st.Owed = append(s.rem.st.Owed, o)
 			}
-			logging.Warnw(ctx, "Relay radio checks: the check channel was written to a radio and could not be taken off again; "+
-				"a removal is owed and is tried before anything else", "radio", short(node), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
-		case recorded:
-			s.rem.settle(radio) // written and taken off again, or never written
+			s.rem.dirty = true
+			if res.ChannelKept {
+				logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot and left it there (keepChannel); "+
+					"it is taken off when checks stop for this radio", "radio", short(node), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
+			} else {
+				logging.Warnw(ctx, "Relay radio checks: the check channel was written to a radio and could not be taken off again; "+
+					"a removal is owed and is tried before anything else", "radio", short(node), "gateway", gw, "slot", res.Slot,
+					"channel", s.cfg.Channel, "writeAnswered", res.ChannelAdded)
+			}
+		case recorded && i >= 0:
+			// The node answered the clear, or refused the write: the slot
+			// does not hold our channel.
+			s.rem.drop(radio, s.cfg.Channel)
 		}
 		if node != radio {
 			logging.Warnw(ctx, "Relay radio checks: the gateway's node is not the radio it pins; nothing reported", "radio", short(radio), "gateway", gw)
@@ -466,9 +501,9 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		if res.SlotKnown {
 			s.rem.st.Slots[radio] = res.Slot
 		}
-		if res.ChannelAdded {
-			logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot for one send",
-				"radio", short(radio), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel, "removed", !res.ChannelLeft)
+		if res.ChannelAdded && !res.ChannelLeft {
+			logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot for one send and took it off again",
+				"radio", short(radio), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
 		}
 		if err == nil || res.MaybeSent {
 			s.rem.st.Last[radio] = now
@@ -525,9 +560,8 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 }
 
 func (s *Scheduler) saveState(ctx context.Context) {
-	if err := s.rem.save(); err != nil {
-		logging.Warnw(ctx, "Relay radio checks: saving the state failed", "error", err)
-	}
+	s.rem.dirty = true
+	s.rem.flush(ctx)
 }
 
 // Owed returns the removals owed.

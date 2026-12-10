@@ -157,9 +157,11 @@ func TestMeshDeliveryReach(t *testing.T) {
 }
 
 // A sender none of whose checks any radio has ever recorded has no share on
-// any of its rows, however many "misses" it has, and the row says why. One
-// record of one check by anyone clears it, and the misses count again.
-func TestMeshDeliveryReachSenderUnverified(t *testing.T) {
+// any of its rows, from its first check and however many "misses" it has,
+// and the row says why. One record of one check by anyone makes the
+// evidence current, and the misses count again. Thirty days on with nothing
+// recorded since it is stale: the share stays, and the misses still count.
+func TestMeshDeliveryReachSenderEvidence(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 	s.Cfg.Grid.Meshcore.Enabled = true
@@ -172,36 +174,85 @@ func TestMeshDeliveryReachSenderUnverified(t *testing.T) {
 		return store.MeshHeardWindow{Receiver: rx, Boot: boot, Seq: 1, From: h, To: h.Add(time.Hour), ReceivedAt: base, Packets: pk}
 	}
 	dlvRoll(t, s, base, win(dlvA, "b"), win(dlvB, "b"), win(dlvE, "b"))
+	const never, stale, current = gridv1.MeshSenderEvidence_EVIDENCE_NEVER, gridv1.MeshSenderEvidence_EVIDENCE_STALE, gridv1.MeshSenderEvidence_EVIDENCE_CURRENT
 	var checks []store.MeshCheck
-	for n := 0; n < store.MeshCheckSenderMinChecks; n++ {
+	for n := 0; n < 8; n++ {
 		checks = append(checks, store.MeshCheck{ID: "000000f" + string(rune('0'+n)), Sender: dlvA, SentAt: h.Add(time.Duration(5*n+5) * time.Minute),
 			Hash: hash(n), Channel: "#sierra-test", ReceivedAt: base})
 	}
-	_, err := s.Store.InsertMeshChecks(ctx, checks)
-	require.NoError(t, err)
-	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
-	require.NoError(t, err)
 	g := NewGridServer(s)
-	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
-	require.NoError(t, err)
-	for _, rx := range []string{dlvB, dlvE} {
-		r := reachPair(t, d, dlvA, rx)
-		assert.True(t, r.GetSenderUnverified())
-		assert.EqualValues(t, 8, r.GetMissed(), "the counts stand")
-		assert.Nil(t, r.ShareDelivered, "eight misses from a sender nobody has ever heard are not 0% delivered")
+	// From the third check (the first at which a share could be given) to
+	// the eighth: never a share.
+	for _, upTo := range []int{3, 8} {
+		_, err := s.Store.InsertMeshChecks(ctx, checks[:upTo])
+		require.NoError(t, err)
+		_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+		require.NoError(t, err)
+		d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
+		require.NoError(t, err)
+		for _, rx := range []string{dlvB, dlvE} {
+			r := reachPair(t, d, dlvA, rx)
+			assert.Equal(t, never, r.GetSenderEvidence())
+			assert.EqualValues(t, upTo, r.GetMissed(), "the counts stand")
+			assert.Nil(t, r.ShareDelivered, "misses from a sender nobody has ever heard are not 0%% delivered (%d checks)", upTo)
+		}
 	}
 
 	// E's record of one check arrives.
-	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(dlvE, "other",
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(dlvE, "other",
 		store.MeshHeardPacket{HeardAt: checks[3].SentAt.Add(time.Second), Hash: hash(3), Kind: 5, Route: 1, Hops: 2, SNR: 5, RSSI: -90})})
 	require.NoError(t, err)
 	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
 	require.NoError(t, err)
-	d, err = g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
+	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
 	require.NoError(t, err)
 	ab := reachPair(t, d, dlvA, dlvB)
-	assert.False(t, ab.GetSenderUnverified())
+	assert.Equal(t, current, ab.GetSenderEvidence())
 	require.NotNil(t, ab.ShareDelivered, "its packets are the ones looked for: B's misses are misses")
 	assert.Zero(t, ab.GetShareDelivered().GetValue())
 	assert.InDelta(t, 0.125, reachPair(t, d, dlvA, dlvE).GetShareDelivered().GetValue(), 1e-9)
+
+	// The evidence is read as of the window's end, not the server's clock.
+	// A check A sent the day before, through which B listened and recorded
+	// nothing: asked about that day, nothing of A's had been recorded yet.
+	yh := h.Add(-24 * time.Hour)
+	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvB, Boot: "before", Seq: 1, From: yh, To: yh.Add(time.Hour), ReceivedAt: base}})
+	require.NoError(t, err)
+	_, err = s.Store.InsertMeshChecks(ctx, []store.MeshCheck{{ID: "000000c0", Sender: dlvA, SentAt: yh.Add(5 * time.Minute),
+		Hash: "c000000000000000", Channel: "#sierra-test", ReceivedAt: base}})
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
+	early, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow,
+		From: timestamppb.New(yh), To: timestamppb.New(yh.Add(time.Hour))})
+	require.NoError(t, err)
+	eb := reachPair(t, early, dlvA, dlvB)
+	assert.Equal(t, never, eb.GetSenderEvidence())
+	assert.EqualValues(t, 1, eb.GetMissed())
+	assert.Nil(t, eb.ShareDelivered)
+
+	// Forty days later A is still sending and nobody records it: the
+	// outage case. The share is given, 0, and the row says the evidence is
+	// old.
+	later := base.Add(40 * 24 * time.Hour)
+	lh := later.Add(-3 * time.Hour)
+	s.Now = func() time.Time { return later }
+	dlvRoll(t, s, later, store.MeshHeardWindow{Receiver: dlvB, Boot: "later", Seq: 1, From: lh, To: lh.Add(time.Hour), ReceivedAt: later})
+	var late []store.MeshCheck
+	for n := 0; n < 3; n++ {
+		late = append(late, store.MeshCheck{ID: "000000a" + string(rune('0'+n)), Sender: dlvA, SentAt: lh.Add(time.Duration(5*n+5) * time.Minute),
+			Hash: "a" + string(rune('0'+n)) + "00000000000000", Channel: "#sierra-test", ReceivedAt: later})
+	}
+	_, err = s.Store.InsertMeshChecks(ctx, late)
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, later)
+	require.NoError(t, err)
+	out, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow,
+		From: timestamppb.New(lh), To: timestamppb.New(later)})
+	require.NoError(t, err)
+	ob := reachPair(t, out, dlvA, dlvB)
+	assert.Equal(t, stale, ob.GetSenderEvidence())
+	require.NotNil(t, ob.ShareDelivered, "a link that worked and stopped reads as missed, not hidden")
+	assert.Zero(t, ob.GetShareDelivered().GetValue())
+	assert.EqualValues(t, 3, ob.GetMissed())
 }

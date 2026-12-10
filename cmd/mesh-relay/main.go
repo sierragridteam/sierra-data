@@ -274,7 +274,7 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 // settings: the quiet hours parsed, the time zone loaded.
 func checksConfigFrom(t config.MeshRelayTelemetryConfig) (relaychecks.Config, error) {
 	c := t.Checks
-	out := relaychecks.Config{Channel: c.Channel, PerDay: c.PerDay, ExcludeGateways: t.ExcludeGateways,
+	out := relaychecks.Config{Channel: c.Channel, KeepChannel: c.KeepChannel, PerDay: c.PerDay, ExcludeGateways: t.ExcludeGateways,
 		GatewayStaleAfter: t.GatewayStaleAfter, GridURL: t.GridURL, IngestToken: t.IngestToken}
 	zone := c.TimeZone
 	if zone == "" {

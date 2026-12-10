@@ -32,16 +32,21 @@ the sender sent in the window: `sender`, `senderName`, `receiver`,
 `receiverName`, `checks`, `heard`, `missed`, `unknown`, `shareDelivered`
 (`heard / (heard + missed)`, `null` under `minReachChecks` known outcomes),
 `medianHops`, `medianDelayMs` (both `null` when none was heard),
-`lastSentAt`, `senderInScope`, `receiverInScope`, `senderUnverified`. Not
+`lastSentAt`, `senderInScope`, `receiverInScope`, `senderEvidence`. Not
 bucketed.
 
-- **`senderUnverified`**: `true` when no radio has ever recorded any of the
-  sender's checks, its own radio included, over at least 8 checks in the
-  last 30 days that some receiver was listening through. A check is found
-  by a packet hash the relay works out; if a radio's firmware builds the
-  packet differently, every receiver reads as having missed everything,
-  exactly as if nobody could hear it. `shareDelivered` is `null` on such
-  rows: show them as unknown, never as 0%.
+- **`senderEvidence`** (`EVIDENCE_NEVER`, `EVIDENCE_STALE`,
+  `EVIDENCE_CURRENT`): whether any radio has recorded a check the sender
+  sent, its own radio included, as of the window's end (`to`), not of the
+  time of the request. A check is found by a packet hash the relay works
+  out; if a radio's firmware builds the packet differently, every receiver
+  reads as having missed everything, exactly as if nobody could hear it.
+  `EVIDENCE_NEVER`: none ever was, and `shareDelivered` is `null` from the
+  sender's first check on: show it as unknown, never as 0%.
+  `EVIDENCE_STALE`: some were, none sent in the 30 days up to `to`; the
+  share is given and the misses count (this is what a radio that stopped
+  being heard looks like), with the caution that a firmware change since
+  would read the same. `EVIDENCE_CURRENT`: one sent in those 30 days was.
 
 - **The list is empty today**: checks are off on SIERRA's relay until
   gateway hosts have agreed to their radios transmitting.

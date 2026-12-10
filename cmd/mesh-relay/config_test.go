@@ -250,6 +250,7 @@ func TestShippedConfigKeepsRadioChecksOff(t *testing.T) {
 				Heard  *bool `yaml:"heard"`
 				Checks struct {
 					Enabled *bool  `yaml:"enabled"`
+					Keep    *bool  `yaml:"keepChannel"`
 					Channel string `yaml:"channel"`
 					PerDay  int    `yaml:"perDay"`
 				} `yaml:"checks"`
@@ -262,4 +263,10 @@ func TestShippedConfigKeepsRadioChecksOff(t *testing.T) {
 	assert.False(t, *c.Enabled, "radio checks ship off: they transmit from hosts' radios")
 	assert.Equal(t, "#sierra-test", c.Channel)
 	assert.Equal(t, 4, c.PerDay)
+	require.NotNil(t, c.Keep, "meshRelay.telemetry.checks.keepChannel is written out: it is a choice")
+	assert.False(t, *c.Keep, "the channel is taken off after each send unless someone chooses otherwise")
+	on := config.MeshRelayTelemetryConfig{Heard: true, Checks: config.MeshRelayChecksConfig{Enabled: true, KeepChannel: true}}
+	cc, err := checksConfigFrom(on)
+	require.NoError(t, err)
+	assert.True(t, cc.KeepChannel)
 }

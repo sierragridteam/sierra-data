@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Radio checks (the mesh.check ingest stream; migrations 0011 and 0012). The relay
+// Radio checks (the mesh.check ingest stream; migrations 0011 to 0013). The relay
 // has a gateway's radio send a short test message on a hashtag channel and
 // reports the packet's hash; the maintenance tick then looks the hash up in
 // what every other gateway radio recorded (mesh_heard) and writes one
@@ -41,6 +41,12 @@ const (
 	// meshCheckLate is how long after the send a record of the packet
 	// still counts as the check being heard.
 	meshCheckLate = 10 * time.Minute
+	// meshCheckSettleAfter is how long a check goes on being recomputed
+	// while its raw record exists. Bridges hand their records over late
+	// (a host offline for hours), so a check is not closed on what the
+	// first receivers said; past this it is, and a record that arrives
+	// later still is not counted for it.
+	meshCheckSettleAfter = 24 * time.Hour
 	// meshCheckEarly allows a record stamped just before the send: the send
 	// time is cut to the second, and both are the relay's clock.
 	meshCheckEarly = 2 * time.Second
@@ -55,12 +61,13 @@ type MeshCheck struct {
 	Hash       string // the packet's hash, 16 hex
 	Channel    string // the hashtag channel's name
 	ReceivedAt time.Time
-	// Echoed and Settled are set by ComputeMeshCheckResults, never by a
-	// report. Echoed: the sender's own radio recorded a repeat of the
-	// packet (evidence the hash is right; not reach). Settled: no outcome of
-	// the check can change any more.
-	Echoed  bool
-	Settled bool
+	// Echoed, HeardAny and Settled are set by ComputeMeshCheckResults,
+	// never by a report. Echoed: the sender's own radio recorded a repeat
+	// of the packet (evidence the hash is right; not reach). HeardAny:
+	// another radio recorded it. Settled: it is no longer recomputed.
+	Echoed   bool
+	HeardAny bool
+	Settled  bool
 }
 
 // MeshCheckResult is one receiver's outcome for one check.
@@ -138,12 +145,13 @@ func (s *Store) InsertMeshChecks(ctx context.Context, checks []MeshCheck) (out M
 // (That repeat is kept apart, as mesh_checks.echoed: evidence that the
 // packet with this hash went out.)
 //
-// A check is settled, and skipped from then on, once no outcome of it can
-// change: it was sent less than a minute after the heard-packet prune floor
-// (its raw record is no longer whole), or it is older than meshCheckLate
-// and every receiver heard it. The one thing a settled check can miss is a
-// row for a radio whose first record of that time arrives after everyone
-// else had heard it.
+// A check is settled, and skipped from then on, when it was sent less than
+// a minute after the heard-packet prune floor (its raw record is no longer
+// whole) or more than meshCheckSettleAfter ago. It is NOT settled because
+// every receiver known so far heard it: a receiver whose record arrives a
+// tick later would then never get an outcome. A check above the floor is
+// computed at least once before it is settled, however old it is when
+// first seen. The unsettled list is a day of checks: perDay x radios.
 //
 // It is idempotent, and an outcome only moves up (unknown, missed, heard):
 // a stretch that arrives late turns unknown into missed or heard, a late
@@ -165,7 +173,7 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 				return fmt.Errorf("store: settling mesh checks below the prune floor: %w", err)
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, sender, sent_at, echoed FROM mesh_checks WHERE NOT settled ORDER BY sent_at, id`)
+		rows, err := tx.QueryContext(ctx, `SELECT id, sender, sent_at, echoed, heard_any FROM mesh_checks WHERE NOT settled ORDER BY sent_at, id`)
 		if err != nil {
 			return fmt.Errorf("store: reading mesh checks: %w", err)
 		}
@@ -173,11 +181,12 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 			id, sender string
 			sent       int64
 			echoed     bool
+			heardAny   bool
 		}
 		var list []check
 		for rows.Next() {
 			var c check
-			if err := rows.Scan(&c.id, &c.sender, &c.sent, &c.echoed); err != nil {
+			if err := rows.Scan(&c.id, &c.sender, &c.sent, &c.echoed, &c.heardAny); err != nil {
 				rows.Close()
 				return fmt.Errorf("store: scanning a mesh check: %w", err)
 			}
@@ -293,6 +302,7 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 			heardSNR             []float64
 			heardDelay           []int64
 			echoed, settled      []string
+			heardAny             []string
 			nowMs                = now.UnixMilli()
 		)
 		for _, c := range list {
@@ -307,12 +317,11 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 				}
 			}
 			end := c.sent + meshCheckListen.Milliseconds()
-			others, allHeard := 0, true
+			anyHeard := false
 			for _, rx := range rxs {
 				if rx == c.sender {
 					continue
 				}
-				others++
 				outcome := MeshCheckUnknown
 				cp, heard := copies[rx]
 				if heard {
@@ -321,9 +330,7 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 					outcome = MeshCheckMissed
 				}
 				old, exists := have[c.id][rx]
-				if max(outcome, old) != MeshCheckHeard {
-					allHeard = false
-				}
+				anyHeard = anyHeard || max(outcome, old) == MeshCheckHeard
 				if exists && outcome <= old {
 					continue
 				}
@@ -335,7 +342,11 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 					plainID, plainRx, plainOutcome = append(plainID, c.id), append(plainRx, rx), append(plainOutcome, int64(outcome))
 				}
 			}
-			if others > 0 && allHeard && nowMs-c.sent > meshCheckLate.Milliseconds() {
+			if anyHeard && !c.heardAny {
+				heardAny = append(heardAny, c.id)
+			}
+			// Computed just now, so closing it loses nothing it had.
+			if nowMs-c.sent > meshCheckSettleAfter.Milliseconds() {
 				settled = append(settled, c.id)
 			}
 		}
@@ -372,6 +383,11 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 				return fmt.Errorf("store: marking echoed mesh checks: %w", err)
 			}
 		}
+		if len(heardAny) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE mesh_checks SET heard_any = true WHERE id = ANY($1)`, heardAny); err != nil {
+				return fmt.Errorf("store: marking heard mesh checks: %w", err)
+			}
+		}
 		if len(settled) > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE mesh_checks SET settled = true WHERE id = ANY($1)`, settled); err != nil {
 				return fmt.Errorf("store: settling mesh checks: %w", err)
@@ -382,31 +398,79 @@ func (s *Store) ComputeMeshCheckResults(ctx context.Context, now time.Time) (che
 	return checks, written, err
 }
 
-// MeshCheckSenderMinChecks is how many of a sender's checks at least one
-// receiver must have been listening through, with none heard by anyone,
-// before the sender is called unverified.
-const MeshCheckSenderMinChecks = 8
+// MeshCheckEvidence says whether any radio has recorded a check a sender
+// sent: the only sign that the hash the relay reports for its checks is the
+// hash of the packets that went out. The relay works the hash out from what
+// the firmware should build; a firmware that builds the packet differently
+// reads as every receiver missing every check, exactly like a radio nobody
+// can hear.
+type MeshCheckEvidence int
 
-// meshCheckEvidenceWindow is how far back a sender's checks are read for
-// MeshCheckUnverifiedSenders: the hash is worked out afresh for every
-// check, so old successes say little of a radio whose firmware has changed.
+const (
+	// MeshCheckEvidenceNever: no check of the sender was ever recorded by
+	// any radio, its own included. Its misses are not a measurement.
+	MeshCheckEvidenceNever MeshCheckEvidence = iota
+	// MeshCheckEvidenceStale: recorded before, but none sent in the last
+	// meshCheckEvidenceWindow. The hash was right then, so misses count: a
+	// link that worked and stopped must read as missed, not be hidden.
+	MeshCheckEvidenceStale
+	// MeshCheckEvidenceCurrent: a check sent in the window was recorded.
+	MeshCheckEvidenceCurrent
+)
+
+// meshCheckEvidenceWindow is how recent a recorded check must be for a
+// sender's evidence to be current.
 const meshCheckEvidenceWindow = 30 * 24 * time.Hour
 
-// MeshCheckUnverifiedSenders returns the sending radios whose checks give
-// no evidence that the hash the relay reports is the hash of the packet
-// that went out: over the 30 days before now, at least
-// MeshCheckSenderMinChecks of its checks had a receiver listening through
-// them, and not one check was recorded by any radio, its own included (a
-// repeat of the packet coming back, mesh_checks.echoed). Such a sender's
-// results read as "nobody hears it", which a wrongly worked-out hash (a
-// firmware that builds the packet differently) produces just as well, so
-// its reach is not a measurement. The value is the number of its checks a
-// receiver was listening through.
-func (s *Store) MeshCheckUnverifiedSenders(ctx context.Context, now time.Time) (map[string]int, error) {
+// MeshCheckSenderEvidence returns, for every sender with a recorded check
+// (heard by another radio, mesh_checks.heard_any, or repeated back to its
+// own, mesh_checks.echoed) sent before asOf, whether one was sent in the 30
+// days before asOf. A sender not in the map has none: Never. asOf is the
+// end of the window being answered for, not the server's clock, so the
+// later history of a radio does not turn up in an answer about an earlier
+// time. (The marks themselves are set by the maintenance tick, so a check
+// sent before asOf and heard counts whenever its record came in.)
+func (s *Store) MeshCheckSenderEvidence(ctx context.Context, asOf time.Time) (map[string]MeshCheckEvidence, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sender, bool_or(sent_at >= $2) FROM mesh_checks
+		WHERE sent_at < $1 AND (echoed OR heard_any) GROUP BY sender`,
+		asOf.UnixMilli(), asOf.Add(-meshCheckEvidenceWindow).UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("store: reading the mesh checks' evidence: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]MeshCheckEvidence{}
+	for rows.Next() {
+		var sender string
+		var recent bool
+		if err := rows.Scan(&sender, &recent); err != nil {
+			return nil, fmt.Errorf("store: scanning a mesh check sender: %w", err)
+		}
+		out[sender] = MeshCheckEvidenceStale
+		if recent {
+			out[sender] = MeshCheckEvidenceCurrent
+		}
+	}
+	return out, rows.Err()
+}
+
+// MeshCheckSenderMinChecks is how many of a sender's checks at least one
+// receiver must have been listening through, with none recorded by anyone,
+// before the maintenance tick warns about it.
+const MeshCheckSenderMinChecks = 8
+
+// MeshCheckUnheardSenders returns the sending radios an operator should
+// look at: over the 30 days before now, at least MeshCheckSenderMinChecks
+// of its checks had a receiver listening through them, and not one check
+// was recorded by any radio, its own included. Either nobody hears the
+// radio or its checks are not the packets looked for. The value is the
+// number of its checks a receiver was listening through. (The API does not
+// wait for eight: see MeshCheckSenderEvidence.)
+func (s *Store) MeshCheckUnheardSenders(ctx context.Context, now time.Time) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT c.sender,
 		       COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM mesh_check_results r WHERE r.check_id = c.id AND r.outcome >= 1)),
-		       bool_or(c.echoed OR EXISTS (SELECT 1 FROM mesh_check_results r WHERE r.check_id = c.id AND r.outcome = 2))
+		       bool_or(c.echoed OR c.heard_any)
 		FROM mesh_checks c WHERE c.sent_at >= $1 GROUP BY c.sender`, now.Add(-meshCheckEvidenceWindow).UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("store: reading the mesh checks' senders: %w", err)
@@ -437,7 +501,7 @@ func spanCovers(spans [][2]int64, from, to int64) bool {
 // MeshChecksBetween returns the checks sent in [from, to), oldest first.
 func (s *Store) MeshChecksBetween(ctx context.Context, from, to time.Time) ([]MeshCheck, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, sender, sent_at, hash, channel, received_at, echoed, settled FROM mesh_checks
+		SELECT id, sender, sent_at, hash, channel, received_at, echoed, heard_any, settled FROM mesh_checks
 		WHERE sent_at >= $1 AND sent_at < $2 ORDER BY sent_at, id`, from.UnixMilli(), to.UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("store: reading mesh checks: %w", err)
@@ -447,7 +511,7 @@ func (s *Store) MeshChecksBetween(ctx context.Context, from, to time.Time) ([]Me
 	for rows.Next() {
 		var c MeshCheck
 		var sent, received int64
-		if err := rows.Scan(&c.ID, &c.Sender, &sent, &c.Hash, &c.Channel, &received, &c.Echoed, &c.Settled); err != nil {
+		if err := rows.Scan(&c.ID, &c.Sender, &sent, &c.Hash, &c.Channel, &received, &c.Echoed, &c.HeardAny, &c.Settled); err != nil {
 			return nil, fmt.Errorf("store: scanning a mesh check: %w", err)
 		}
 		c.SentAt, c.ReceivedAt = time.UnixMilli(sent).UTC(), time.Unix(received, 0).UTC()

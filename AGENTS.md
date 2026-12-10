@@ -1059,28 +1059,52 @@ the send). Enabled without `heard` is a startup error. The rules:
   bits). The node puts its own advertised name in front, as on any channel
   message; the hashtag channel's key derives from its name, so anyone can
   read it.
-- **The channel is on a host's radio only for its own send.** Under the one
-  lease: the channel is found (a host that has it, by key, is used and left
-  alone) or written to an EMPTY slot, the message is sent, and the slot is
-  written back to empty if and only if this call wrote it. A slot in use is
-  never written; a node with no empty slot sends no checks (logged once).
-  Do NOT go back to leaving the channel on: the firmware decrypts every
-  other gateway's check into the host's 16-message offline queue (evicting
-  the host's own unread channel messages when full) and pushes
-  `MSG_WAITING` to their app. A host who added the channel themselves gets
-  exactly that, by their own choice. Cost: 2 flash writes per check.
-- **A removal that fails is owed, never dropped** (`Remover`,
-  `remover.go`). The debt (radio, gateway, slot) is saved in relay.db
+- **What is left on a host's radio is a setting, `checks.keepChannel`, and
+  both answers cost the host something.** Under the one lease the channel
+  is found (a host that has it, by key, is used and never written) or
+  written to an EMPTY slot, and the message is sent. A slot in use is never
+  written; a node with no empty slot sends no checks (logged once). Then:
+  `false` (transient, the default) writes the slot back to empty: two
+  channel writes per check, and the firmware answers every
+  `CMD_SET_CHANNEL` by deleting and rewriting the node's whole channel file
+  (`saveChannels`), so a reset mid-write can lose the host's channels.
+  `true` (resident) leaves it: one rewrite ever, but the firmware then
+  decrypts every other gateway's check into the host's 16-entry offline
+  queue ((N-1) x perDay a day, evicting the host's own unread channel
+  messages when full) and pushes `MSG_WAITING` to their app. Which is the
+  lesser harm is the user's call; do not change the default without it.
+  `prefab.yaml` states both costs.
+- **A channel we put on a radio is owed a removal, never forgotten**
+  (`Remover`, `remover.go`). The debt (radio, gateway, slot, whether the
+  write was answered, whether it was kept on purpose) is saved in relay.db
   (settings key `sierra_checks`) BEFORE the channel is written, via
   `ChannelCheckRequest.WillAdd`; if it cannot be saved nothing is written
-  or sent. It is paid before anything else on every step, retried every
-  minute, on whichever gateway has that radio now (`RemoveChannel` refuses
-  another node: there the same channel in the same slot would be the
-  host's own), and the radio sends nothing meanwhile. The add and the debt
-  are logged when they happen. **Turning checks off or excluding the
-  gateway does not cancel a debt**: with checks off `cmd/mesh-relay` builds
-  no scheduler at all (`buildChecks`) and runs only the `Remover`, which
-  returns once nothing is owed.
+  or sent. Rules the tests hold:
+  - **Memory is the truth, the disk follows.** A debt leaves memory only
+    on a clear the node answered or a read showing the slot does not hold
+    the channel. A debt is updated in place, never dropped and re-added. A
+    failed save keeps memory as it is and is retried every pass
+    (`TestOwedRemovalSurvivesAnyOneFailedWrite` fails each write in turn).
+  - A debt that is not a kept channel is paid before anything else on every
+    step, retried every minute, on whichever gateway has that radio now
+    (`RemoveChannel` refuses another node), and the radio sends nothing
+    meanwhile. A kept channel's debt stays, and is paid when it stops
+    applying: `keepChannel` false, the gateway excluded, another channel,
+    or checks off. **Turning checks off or excluding the gateway cancels
+    sends, never a removal**: with checks off `cmd/mesh-relay` builds no
+    scheduler (`buildChecks`) and runs only the `Remover`, which returns
+    once nothing is owed and the disk says so.
+  - **A write the node never answered is only read, never cleared.** If the
+    slot then holds the channel, nothing tells our write from one the host
+    made since: it is left, the debt is dropped, and a warning says to tell
+    the host. Only the node's "no such slot" answer counts as "not there".
+  - A pass of removals is time-boxed (`removeBudget` 15 s, each removal 15
+    s, least recently tried first) so the sends after it keep inside
+    `sendGrace`. A debt for a radio no gateway has had for 30 days is
+    dropped with an error log.
+- **Radios on one place take turns by send and by day** (`turn`): the
+  send's number within its UTC day plus the day number, so quiet hours over
+  fixed hours cannot silence one radio for good.
 - **Only a send the node answered is reported.** The packet hash is worked
   out by the relay (the node answers a send with OK only) from the node
   name's RAW bytes (`SelfInfo.RawName`; the cleaned-up name gave a hash no
@@ -1093,9 +1117,10 @@ the send). Enabled without `heard` is a startup error. The rules:
   It is logged as "may have been sent" with its id and hash, and counts as
   a send for the half-period rule.
 - **A wrong hash would read as 0% delivered, so the Grid watches for it.**
-  A sender none of whose checks any radio has ever recorded, its own
-  included, is `senderUnverified` on the API and warned about on every
-  maintenance tick (see `internal/store/AGENTS.md`).
+  Every reach row has `senderEvidence`: a sender none of whose checks any
+  radio has ever recorded, its own included, has no share from its first
+  check, and the maintenance tick warns about one with 8 such checks (see
+  `internal/store/AGENTS.md`).
 - **Airtime** (from the LoRa formula, not measured): about 55 bytes with a
   short node name (up to 85 with a 31-byte one), 0.2 s
   at SF7/62.5 kHz to 0.6 s at SF11/250 kHz, so 1 to 2.5 s a day per

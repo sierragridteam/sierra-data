@@ -96,8 +96,9 @@ func TestMeshCheckOutcomes(t *testing.T) {
 	assert.Equal(t, got, checkResults(t, s, sent.Add(-time.Hour), sent.Add(time.Hour)))
 }
 
-// A check every receiver heard is settled once late copies no longer
-// count, and skipped from then on; one below the prune floor too.
+// A check is settled by age alone: a day after it was sent (or below the
+// prune floor), never because every receiver known so far heard it. Until
+// then a receiver whose record arrives late still gets its outcome.
 func TestMeshCheckSettles(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -110,36 +111,94 @@ func TestMeshCheckSettles(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
 		heardWin(heardRxB, "b", 1, sent.Add(-time.Hour), sent.Add(4*time.Minute), rec, 0, heardPkt(0, sent.Add(time.Second), checkHash, 1, 5)),
-		heardWin(checkRxC, "b", 1, sent.Add(-time.Hour), sent.Add(4*time.Minute), rec, 0, heardPkt(0, sent.Add(2*time.Second), checkHash, 1, 5)),
 	})
 	require.NoError(t, err)
-	// Five minutes on: both heard the first, but a check that young is
-	// never settled (the list of receivers is still filling).
 	checks, written, err := s.ComputeMeshCheckResults(ctx, rec)
 	require.NoError(t, err)
 	assert.Equal(t, 2, checks)
-	assert.EqualValues(t, 4, written)
-	// Past the late limit the first is settled on this run, the second
-	// (missed by both) is not.
-	checks, written, err = s.ComputeMeshCheckResults(ctx, sent.Add(15*time.Minute))
+	assert.EqualValues(t, 2, written)
+	// Hours on, the only receiver known heard the first: still open.
+	checks, written, err = s.ComputeMeshCheckResults(ctx, sent.Add(23*time.Hour))
 	require.NoError(t, err)
 	assert.Equal(t, 2, checks)
 	assert.Zero(t, written)
 	held, err := s.MeshChecksBetween(ctx, sent.Add(-time.Hour), sent.Add(time.Hour))
 	require.NoError(t, err)
 	require.Len(t, held, 2)
-	assert.True(t, held[0].Settled)
-	assert.False(t, held[1].Settled)
-	checks, _, err = s.ComputeMeshCheckResults(ctx, sent.Add(30*time.Minute))
-	require.NoError(t, err)
-	assert.Equal(t, 1, checks, "a settled check is not looked at again")
-	// A late record of the second check still raises it.
-	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxB, "other", 1, sent, sent.Add(3*time.Minute), rec.Add(time.Hour), 0,
+	assert.False(t, held[0].Settled, "every receiver known so far heard it; another may still report")
+	assert.True(t, held[0].HeardAny)
+	assert.False(t, held[1].HeardAny)
+	// C's record arrives 23 hours late: C gets its outcome for both.
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(checkRxC, "c", 1, sent.Add(-time.Hour), sent.Add(time.Hour), sent.Add(23*time.Hour), 0,
 		heardPkt(0, sent.Add(61*time.Second), "2222222222222222", 1, 5))})
 	require.NoError(t, err)
-	_, written, err = s.ComputeMeshCheckResults(ctx, sent.Add(2*time.Hour))
+	_, written, err = s.ComputeMeshCheckResults(ctx, sent.Add(23*time.Hour+30*time.Minute))
 	require.NoError(t, err)
+	assert.EqualValues(t, 2, written)
+	got := checkResults(t, s, sent.Add(-time.Hour), sent.Add(time.Hour))
+	assert.Equal(t, MeshCheckMissed, got["dd000001>cc"].Outcome)
+	assert.Equal(t, MeshCheckHeard, got["dd000002>cc"].Outcome)
+	// A day after the send both are computed once more and closed.
+	checks, _, err = s.ComputeMeshCheckResults(ctx, sent.Add(24*time.Hour+2*time.Minute))
+	require.NoError(t, err)
+	assert.Equal(t, 2, checks)
+	held, err = s.MeshChecksBetween(ctx, sent.Add(-time.Hour), sent.Add(time.Hour))
+	require.NoError(t, err)
+	assert.True(t, held[0].Settled && held[1].Settled)
+	checks, _, err = s.ComputeMeshCheckResults(ctx, sent.Add(25*time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, checks, "a settled check is not looked at again")
+}
+
+// The reviewed case: B heard the check and reported at once; C's bridge was
+// away and hands its record over two hours late. C gets a result, heard or
+// missed, whatever B's said.
+func TestMeshCheckLateReceiverStillGetsAnOutcome(t *testing.T) {
+	for _, cHeard := range []bool{true, false} {
+		s := newTestStore(t)
+		ctx := context.Background()
+		sent := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+		_, err := s.InsertMeshChecks(ctx, []MeshCheck{{ID: "bb00000000000001", Sender: heardRxA, SentAt: sent, Hash: checkHash, Channel: "#sierra-test", ReceivedAt: sent}})
+		require.NoError(t, err)
+		_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxB, "b", 1, sent.Add(-time.Hour), sent.Add(20*time.Minute), sent.Add(20*time.Minute), 0,
+			heardPkt(0, sent.Add(time.Second), checkHash, 1, 5))})
+		require.NoError(t, err)
+		_, _, err = s.ComputeMeshCheckResults(ctx, sent.Add(30*time.Minute))
+		require.NoError(t, err)
+		var pk []MeshHeardPacket
+		want := MeshCheckMissed
+		if cHeard {
+			pk, want = append(pk, heardPkt(0, sent.Add(2*time.Second), checkHash, 1, 5)), MeshCheckHeard
+		}
+		_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(checkRxC, "c", 1, sent.Add(-time.Hour), sent.Add(time.Hour), sent.Add(2*time.Hour), 0, pk...)})
+		require.NoError(t, err)
+		_, _, err = s.ComputeMeshCheckResults(ctx, sent.Add(150*time.Minute))
+		require.NoError(t, err)
+		r, has := checkResults(t, s, sent.Add(-time.Hour), sent.Add(time.Hour))["bb00000000000001>cc"]
+		require.True(t, has, "C listened through the check (heard=%v) and has no result", cHeard)
+		assert.Equal(t, want, r.Outcome)
+	}
+}
+
+// A check first seen when it is already more than a day old (the Grid was
+// down, the relay's report was held) is computed once before it is closed.
+func TestMeshCheckOldWhenFirstSeenIsComputedOnce(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sent := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	rec := sent.Add(30 * time.Hour)
+	_, err := s.InsertMeshChecks(ctx, []MeshCheck{{ID: "cc000001", Sender: heardRxA, SentAt: sent, Hash: checkHash, Channel: "#sierra-test", ReceivedAt: rec}})
+	require.NoError(t, err)
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxB, "b", 1, sent.Add(-time.Hour), sent.Add(time.Hour), rec, 0,
+		heardPkt(0, sent.Add(time.Second), checkHash, 1, 5))})
+	require.NoError(t, err)
+	n, written, err := s.ComputeMeshCheckResults(ctx, rec)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
 	assert.EqualValues(t, 1, written)
+	held, err := s.MeshChecksBetween(ctx, sent.Add(-time.Hour), sent.Add(time.Hour))
+	require.NoError(t, err)
+	assert.True(t, held[0].Settled && held[0].HeardAny)
 }
 
 func manyChecks(sender string, prefix string, n int, from time.Time, every time.Duration, rec time.Time) []MeshCheck {
@@ -151,11 +210,13 @@ func manyChecks(sender string, prefix string, n int, from time.Time, every time.
 	return out
 }
 
-// A sender whose checks nobody has ever recorded, its own radio included,
-// over at least eight checks someone was listening through, is unverified:
-// a hash worked out wrongly reads exactly like that. One record by anyone,
-// or one repeat on its own radio, verifies it.
-func TestMeshCheckUnverifiedSenders(t *testing.T) {
+// The senders the tick warns about: nobody has recorded any of its checks,
+// its own radio included, over at least eight checks someone was listening
+// through. A hash worked out wrongly reads exactly like that. And the
+// evidence the API reads, which does not wait for eight: never, current,
+// and stale once the last recorded check is 30 days before the time asked
+// about.
+func TestMeshCheckSenderEvidence(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
@@ -179,9 +240,27 @@ func TestMeshCheckUnverifiedSenders(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = s.ComputeMeshCheckResults(ctx, rec)
 	require.NoError(t, err)
-	got, err := s.MeshCheckUnverifiedSenders(ctx, rec)
+	got, err := s.MeshCheckUnheardSenders(ctx, rec)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{heardRxA: 8}, got, "B was heard once, D heard its own repeat, C has only 7 checks")
+
+	// The API's reading. C has only 7 checks and is "never" all the same.
+	ev, err := s.MeshCheckSenderEvidence(ctx, rec)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]MeshCheckEvidence{heardRxB: MeshCheckEvidenceCurrent, heardRetiredRx: MeshCheckEvidenceCurrent}, ev,
+		"B was heard by C, D by its own radio; A and C by nobody")
+	assert.Equal(t, MeshCheckEvidenceNever, ev[heardRxA])
+	// As of a time before B's heard check was sent, B had none either.
+	ev, err = s.MeshCheckSenderEvidence(ctx, all[8+3].SentAt)
+	require.NoError(t, err)
+	assert.NotContains(t, ev, heardRxB)
+	// Exactly 30 days after it, it is still inside the window; later, stale.
+	ev, err = s.MeshCheckSenderEvidence(ctx, all[8+3].SentAt.Add(30*24*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, MeshCheckEvidenceCurrent, ev[heardRxB])
+	ev, err = s.MeshCheckSenderEvidence(ctx, all[8+3].SentAt.Add(30*24*time.Hour+time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, MeshCheckEvidenceStale, ev[heardRxB])
 
 	// With nobody listening through them, eight checks say nothing.
 	s2 := newTestStore(t)
@@ -191,7 +270,7 @@ func TestMeshCheckUnverifiedSenders(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = s2.ComputeMeshCheckResults(ctx, rec)
 	require.NoError(t, err)
-	got, err = s2.MeshCheckUnverifiedSenders(ctx, rec)
+	got, err = s2.MeshCheckUnheardSenders(ctx, rec)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }

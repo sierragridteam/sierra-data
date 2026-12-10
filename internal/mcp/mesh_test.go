@@ -1592,26 +1592,48 @@ func TestMeshDelivery_ReachWidensOnlyWithNoPairs(t *testing.T) {
 
 // A sender nobody has ever recorded: the row has no share and says the
 // misses are not evidence, and the answer counts it apart.
-func TestMeshDelivery_ReachSenderUnverified(t *testing.T) {
+func TestMeshDelivery_ReachSenderEvidenceNever(t *testing.T) {
 	g := newMeshGrid()
 	b := deliveryBody(ago(5*time.Minute), []interface{}{}, []interface{}{}, []interface{}{})
 	b["minReachChecks"] = 3.0
 	b["reach"] = []interface{}{map[string]interface{}{"sender": "meshcore:" + k("aa01"), "senderName": "Quiet Gateway",
 		"receiver": "meshcore:" + k("bb02"), "receiverName": "Far Gateway", "checks": 9.0, "heard": 0.0, "missed": 9.0, "unknown": 0.0,
-		"shareDelivered": nil, "senderUnverified": true, "lastSentAt": ago(time.Hour), "senderInScope": true, "receiverInScope": true}}
+		"shareDelivered": nil, "senderEvidence": "EVIDENCE_NEVER", "lastSentAt": ago(time.Hour), "senderInScope": true, "receiverInScope": true}}
 	g.delivery = b
 	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"view":"reach"}`)
 	honest(t, res)
 	row := res["reach"].([]interface{})[0].(map[string]interface{})
 	why, _ := row["share_unknown_because"].(string)
-	if row["share_delivered"] != nil || row["sender_unverified"] != true || !strings.Contains(why, "NOT evidence") || !strings.Contains(why, "its own radio included") {
+	if row["share_delivered"] != nil || row["sender_evidence"] != "never" || !strings.Contains(why, "NOT evidence") || !strings.Contains(why, "its own radio included") {
 		t.Errorf("row = %v", row)
 	}
-	if ans, _ := res["answer"].(string); !strings.HasPrefix(ans, "UNKNOWN") || !strings.Contains(ans, "sender_unverified") || !strings.Contains(ans, "not undelivered") {
+	if ans, _ := res["answer"].(string); !strings.HasPrefix(ans, "UNKNOWN") || !strings.Contains(ans, "sender_evidence 'never'") || !strings.Contains(ans, "not undelivered") {
 		t.Errorf("answer = %q", ans)
 	}
-	if basis, _ := res["basis"].(string); !strings.Contains(basis, "sender_unverified") {
+	if basis, _ := res["basis"].(string); !strings.Contains(basis, "sender_evidence 'never'") || !strings.Contains(basis, "'stale'") {
 		t.Errorf("basis = %q", basis)
+	}
+}
+
+// A sender recorded before and not lately: the share is shown, with the
+// caution, and it is not counted among the unknown.
+func TestMeshDelivery_ReachSenderEvidenceStale(t *testing.T) {
+	g := newMeshGrid()
+	b := deliveryBody(ago(5*time.Minute), []interface{}{}, []interface{}{}, []interface{}{})
+	b["minReachChecks"] = 3.0
+	b["reach"] = []interface{}{map[string]interface{}{"sender": "meshcore:" + k("aa01"), "senderName": "Quiet Gateway",
+		"receiver": "meshcore:" + k("bb02"), "receiverName": "Far Gateway", "checks": 9.0, "heard": 0.0, "missed": 9.0, "unknown": 0.0,
+		"shareDelivered": 0.0, "senderEvidence": "EVIDENCE_STALE", "lastSentAt": ago(time.Hour), "senderInScope": true, "receiverInScope": true}}
+	g.delivery = b
+	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"view":"reach"}`)
+	honest(t, res)
+	row := res["reach"].([]interface{})[0].(map[string]interface{})
+	note, _ := row["sender_evidence_note"].(string)
+	if row["share_delivered"] != 0.0 || row["sender_evidence"] != "stale" || !strings.Contains(note, "stopped being heard") || row["share_unknown_because"] != nil {
+		t.Errorf("row = %v", row)
+	}
+	if ans, _ := res["answer"].(string); strings.HasPrefix(ans, "UNKNOWN") || strings.Contains(ans, "'never'") {
+		t.Errorf("answer = %q", ans)
 	}
 }
 

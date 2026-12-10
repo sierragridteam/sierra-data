@@ -27,10 +27,13 @@ const deliveryMinReachChecks = 3
 // retired, not forgotten) and need not be a receiver. With scoped set, a
 // pair is kept when either radio is inScope.
 //
-// A sender none of whose checks was ever recorded by any radio, its own
-// included (store.MeshCheckUnverifiedSenders), has senderUnverified on its
-// rows and no share: its counts stand, but 0 of N heard is not offered as
-// a measurement.
+// Every row carries its sender's evidence as of the window's end
+// (store.MeshCheckSenderEvidence at to, not the server's clock). A sender
+// none of whose checks was ever recorded by any radio, its own included,
+// has no share from its first check on: its counts stand, but 0 of N heard
+// is not offered as a measurement. A sender recorded before and not in the
+// last 30 days keeps its share and is flagged stale: a link that worked
+// and stopped must read as missed.
 func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers map[string]deliveryNode, inScope func(deliveryNode) bool, scoped bool) ([]*gridv1.MeshDeliveryReach, error) {
 	out := []*gridv1.MeshDeliveryReach{}
 	if !from.Before(to) {
@@ -47,9 +50,9 @@ func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers m
 	if err != nil {
 		return nil, err
 	}
-	// Senders whose checks nobody has ever recorded: their pairs get no
-	// share (see MeshDeliveryReach.sender_unverified).
-	unverified, err := s.Store.MeshCheckUnverifiedSenders(ctx, s.Now())
+	// What says each sender's checks are the packets looked for, as of the
+	// window's end (see MeshSenderEvidence).
+	evidence, err := s.Store.MeshCheckSenderEvidence(ctx, to)
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +163,17 @@ func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers m
 				Unknown:    int32(sent[sk] - t.heard - t.missed),
 				LastSentAt: timestamppb.New(last[sk]), SenderInScope: sIn, ReceiverInScope: rIn,
 			}
-			if _, bad := unverified[sk]; bad {
-				// "Nobody hears it" and "the packet is not the one looked
-				// for" read the same: no share, and the row says why.
-				row.SenderUnverified = true
-			} else if known := t.heard + t.missed; known >= deliveryMinReachChecks {
+			switch evidence[sk] {
+			case store.MeshCheckEvidenceCurrent:
+				row.SenderEvidence = gridv1.MeshSenderEvidence_EVIDENCE_CURRENT
+			case store.MeshCheckEvidenceStale:
+				row.SenderEvidence = gridv1.MeshSenderEvidence_EVIDENCE_STALE
+			default:
+				row.SenderEvidence = gridv1.MeshSenderEvidence_EVIDENCE_NEVER
+			}
+			// Never: "nobody hears it" and "the packet is not the one
+			// looked for" read the same, so no share, and the row says why.
+			if known := t.heard + t.missed; known >= deliveryMinReachChecks && row.SenderEvidence != gridv1.MeshSenderEvidence_EVIDENCE_NEVER {
 				row.ShareDelivered = wrapperspb.Double(float64(t.heard) / float64(known))
 			}
 			if t.heard > 0 {
