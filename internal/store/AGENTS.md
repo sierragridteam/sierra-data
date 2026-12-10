@@ -608,18 +608,17 @@ Two details that look optional and are not:
   the provisional event, and without the rename the samples are orphaned under a
   key nothing refers to any more: silently, once per node, with no way to notice.
 
-- **`how`** (migration 0009): `''` for a read, `'push'` for a reading the
-  node sent by itself (MeshCore 1.19; the relay's push mode,
-  `internal/relaytelemetry/push.go`). A pushed row is the exception to "the
-  columns mirror the message": it holds battery and temperature only, its
-  other gauges are NULL and its counters are 0 because they were not read.
-  So every reader of counters must leave those rows out: the cached-reading
-  check compares a read with the previous READ (`telemetryPrev.haveRead`),
-  `MeshTelemetryCoverage` counts reads, and `gridapi` serves pushed rows in
-  their own list (`pushed`) and computes reboots and cadence from reads
-  alone. A reading the node only answered for (`how: alive` in a report) is
-  never a row. `TestMeshTelemetryBatchMatchesSequentialReference` generates
-  pushed rows too.
+- **Pushed readings are not rows here.** What a node sends its monitor by
+  itself (MeshCore 1.19 telemetry push: battery and temperature, no uptime,
+  no counters) lives in `mesh_pushed_readings` (migration 0009,
+  `mesh_pushed.go`), keyed `(pubkey, at, reporter)` with `at` the monitor's
+  receive time. Putting them in this table with a marker column was tried
+  and rejected in review: every reader here compares consecutive rows (the
+  cached-reading check, reboots, cadence, read-path changes), the previous
+  release's readers and writer would have taken a pushed row for a read
+  with its counters at zero, and the 20,000-row window limit would have
+  been shared. A report whose last success was not a read (`how`) adds no
+  row to either table by itself.
 
 - **`via`** (migration 0005) — the gateway node the read was taken through,
   `''` when the monitor states none. It is the only history of a node's read

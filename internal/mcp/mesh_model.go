@@ -194,7 +194,11 @@ func (n meshNode) monitorReadNote(now time.Time) string {
 		return ""
 	}
 	read := parseTime(n.Admin["lastSuccessAt"])
-	return fmt.Sprintf(" A monitor read it %s ago, so it is powered and answering; this is about what reaches the Grid.", ageText(now.Sub(read)))
+	verb := "read"
+	if how, _ := n.Admin["how"].(string); how != "" {
+		verb = "reached"
+	}
+	return fmt.Sprintf(" A monitor %s it %s ago, so it is powered and answering; this is about what reaches the Grid.", verb, ageText(now.Sub(read)))
 }
 
 func (n meshNode) activityState(now time.Time) string {
@@ -393,7 +397,19 @@ func (n meshNode) reading(now time.Time) map[string]interface{} {
 	if at.IsZero() {
 		at = parseTime(n.Admin["reportedAt"])
 	}
-	if !at.IsZero() {
+	how, _ := n.Admin["how"].(string)
+	switch {
+	case at.IsZero():
+	case how != "":
+		// The monitor reached the node then without reading its status: the
+		// values below are older, by an amount the Grid does not know.
+		out["reached_at"] = stamp(at)
+		out["reached_ago"] = ageText(now.Sub(at))
+		out["is_current"] = false
+		out["note"] = "The monitor last reached the node " + ageText(now.Sub(at)) + " ago without reading its status " +
+			"(the node " + map[string]string{"push": "sent its battery and temperature by itself", "alive": "answered a request"}[how] +
+			"). The other values are from the monitor's last full read, which is older; when is not known here."
+	default:
 		out["read_at"] = stamp(at)
 		out["read_ago"] = ageText(now.Sub(at))
 		out["is_current"] = now.Sub(at) <= readingCurrentWithin

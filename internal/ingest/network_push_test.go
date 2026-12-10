@@ -709,31 +709,47 @@ func TestPollProjectsTelemetrySamples(t *testing.T) {
 	// A gauge the monitor did not read stays nil all the way into the archive.
 	assert.Nil(t, s.Humidity)
 
-	// What the node sent by itself is a row of its battery and temperature
-	// alone: the rest of the reading is the last read's, already archived.
-	// A node that only answered contributes none.
-	for how, rows := range map[string]int{pushingest.HowPush: 1, pushingest.HowAlive: 0} {
+	// A report whose last success was not a read (the node sent telemetry by
+	// itself, or only answered) is no sample. What the node sent goes to its
+	// own archive, from the report's list, once per push.
+	for _, how := range []string{pushingest.HowPush, pushingest.HowAlive} {
 		np := pushNormalizer(t, &fakeMeshRegistry{connected: 1, nodes: reg.nodes}, pushingest.MeshSnapshot{
 			Live: 1,
-			Reports: []pushingest.MeshNodeReport{report(keyPrefix, "SIERRA Arnold Summit", pollNow, func(r *pushingest.MeshNodeReport) {
+			Reports: []pushingest.MeshNodeReport{report(fullKey, "SIERRA Arnold Summit", pollNow, func(r *pushingest.MeshNodeReport) {
 				r.Telemetry.How = how
-				r.Telemetry.NoiseFloorDbm = wrapperspb.Int32(-110)
+				v := 3.9
+				r.Pushed = []pushingest.PushedReading{{At: pollNow.Add(-3 * time.Minute), BatteryVolts: &v}}
 			})},
 		})
 		resp, err := np.Poll(testCtx(), &fakePrior{})
 		require.NoError(t, err)
-		require.Len(t, resp.MeshTelemetry, rows, how)
-		if rows == 1 {
-			row := resp.MeshTelemetry[0]
-			assert.Equal(t, store.TelemetryPush, row.How)
-			assert.InDelta(t, 4.14, *row.BatteryVolts, 0.001)
-			assert.Zero(t, row.PacketsSent)
-			assert.Nil(t, row.NoiseFloorDBm)
-		}
+		assert.Empty(t, resp.MeshTelemetry, how)
+		require.Len(t, resp.MeshPushed, 1, how)
+		assert.Equal(t, store.MeshPushedReading{PubKey: fullKey, Reporter: "alan-pi", At: pollNow.Add(-3 * time.Minute),
+			ReceivedAt: resp.MeshPushed[0].ReceivedAt, BatteryVolts: resp.MeshPushed[0].BatteryVolts}, resp.MeshPushed[0])
+		assert.InDelta(t, 3.9, *resp.MeshPushed[0].BatteryVolts, 1e-9)
 		// The event keeps the whole reading, and says what the success was.
 		assert.Equal(t, how, resp.Events[0].GetMesh().GetTelemetry().GetAdmin().GetHow())
 		assert.Equal(t, int64(150305), resp.Events[0].GetMesh().GetTelemetry().GetAdmin().GetPacketsSent())
 	}
+
+	// Two monitors: one's read is not displaced by the other's newer answer
+	// that read nothing. The read is on the event and in the archive.
+	both := pushNormalizer(t, &fakeMeshRegistry{connected: 1, nodes: reg.nodes}, pushingest.MeshSnapshot{
+		Live: 2,
+		Reports: []pushingest.MeshNodeReport{
+			report(fullKey, "SIERRA Arnold Summit", pollNow.Add(-time.Minute)),
+			report(fullKey, "SIERRA Arnold Summit", pollNow, func(r *pushingest.MeshNodeReport) {
+				r.ReporterID, r.Telemetry.ReporterId, r.Telemetry.How, r.Telemetry.PacketsSent = "relay", "relay", pushingest.HowAlive, 7
+			}),
+		},
+	})
+	resb, err := both.Poll(testCtx(), &fakePrior{})
+	require.NoError(t, err)
+	require.Len(t, resb.MeshTelemetry, 1)
+	assert.Equal(t, "alan-pi", resb.MeshTelemetry[0].Reporter)
+	assert.Equal(t, "", resb.Events[0].GetMesh().GetTelemetry().GetAdmin().GetHow())
+	assert.Equal(t, gridv1.MeshReachability_REACHABLE, resb.Events[0].GetMesh().GetReachability())
 
 	// A node with no monitor contributes no row — an archive of nothing is not
 	// a row of zeros.

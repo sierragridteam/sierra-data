@@ -74,9 +74,20 @@ type ReportEntry struct {
 	// Via is the one that took this entry's reading, under the same rule.
 	Via string `json:"via,omitempty"`
 	// How says what last_success was when it wasn't a read: "push" (the
-	// repeater sent its voltage and temperature by itself; the other values
-	// are from the read before) or "alive" (it answered, nothing was read).
+	// repeater sent telemetry by itself) or "alive" (it answered, nothing was
+	// read). The values are then the latest known, not a read at that time.
 	How string `json:"how,omitempty"`
+	// Pushes is what the repeater sent by itself in the last hour (the
+	// newest reportedPushes). Every report repeats them, so one that doesn't
+	// reach the Grid loses nothing; the Grid stores each once.
+	Pushes []ReportPush `json:"pushes,omitempty"`
+}
+
+// ReportPush is one telemetry push: when it arrived and what it carried.
+type ReportPush struct {
+	At             int64    `json:"at"`
+	BatteryVoltage *float64 `json:"battery_voltage,omitempty"`
+	TemperatureC   *float64 `json:"temperature_c,omitempty"`
 }
 
 // Report builds the complete current set. A node never reached carries no
@@ -110,6 +121,12 @@ func (p *Poller) Report() Report {
 		}
 		e := ReportEntry{ID: st.pubkey, Name: st.name, LastAttempt: unix(st.lastAttempt),
 			LastSuccess: unix(st.lastSuccess), Online: st.outcome == outcomeOK, How: st.how}
+		now := p.cfg.Now()
+		for i, ps := range st.pushes {
+			if now.Sub(ps.at) < time.Hour && len(st.pushes)-i <= reportedPushes && (ps.volts != nil || ps.celsius != nil) {
+				e.Pushes = append(e.Pushes, ReportPush{At: ps.at.Unix(), BatteryVoltage: ps.volts, TemperatureC: ps.celsius})
+			}
+		}
 		for _, gw := range st.readVia {
 			if p.nodes[gw] != nil && !p.nodes[gw].lastAttempt.IsZero() {
 				e.ReadVia = append(e.ReadVia, gw)

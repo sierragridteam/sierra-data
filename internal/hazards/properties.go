@@ -383,9 +383,12 @@ type MeshProps struct {
 // so a metric the device did not report stays absent rather than rendering as a
 // plausible zero — a 0% battery and an unknown battery must not look alike.
 type MeshAdminProps struct {
-	ReporterID           string   `json:"reporterId"`
-	ReportedAt           string   `json:"reportedAt,omitempty"`
-	LastSuccessAt        string   `json:"lastSuccessAt,omitempty"`
+	ReporterID    string `json:"reporterId"`
+	ReportedAt    string `json:"reportedAt,omitempty"`
+	LastSuccessAt string `json:"lastSuccessAt,omitempty"`
+	// How is set when LastSuccessAt was not a read: "push" or "alive"
+	// (grid.v1.MeshAdminTelemetry.how). The values are then older than it.
+	How                  string   `json:"how,omitempty"`
 	BatteryVolts         *float64 `json:"batteryVolts,omitempty"`
 	BatteryPercent       *float64 `json:"batteryPercent,omitempty"`
 	BatteryPercentSource string   `json:"batteryPercentSource,omitempty"`

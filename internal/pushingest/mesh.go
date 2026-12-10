@@ -70,6 +70,18 @@ type MeshNodeReport struct {
 	// ReadVia is the gateway nodes (lowercased hex keys or prefixes) the
 	// monitor says it has read this node through. Empty when it states none.
 	ReadVia []string
+
+	// Pushed is what the node sent the monitor by itself lately (the report
+	// repeats them for a while; the archive stores each once).
+	Pushed []PushedReading
+}
+
+// PushedReading is one telemetry push from a node, as its monitor received
+// it. A value is nil when that push did not carry it.
+type PushedReading struct {
+	At           time.Time
+	BatteryVolts *float64
+	TemperatureC *float64
 }
 
 // MeshSnapshot is what the normalizer reads each tick.
@@ -165,12 +177,25 @@ type meshRepeaterIn struct {
 	// last_success). Optional, like read_via.
 	Via string `json:"via"`
 	// How says what last_success was when it was not a read of the node's
-	// status: "push", the node sent its battery and temperature by itself
-	// (the other values are the last read's), or "alive", the node answered
-	// the monitor without being read (every value is the last read's).
+	// status: "push", the node sent telemetry by itself, or "alive", the
+	// node answered the monitor without being read. Either way the entry's
+	// values are the latest the monitor has, not a read at last_success.
 	// Optional; absent or empty is a read.
 	How string `json:"how"`
+	// Pushes is what the node sent by itself lately. Optional. Repeating one
+	// in later reports is harmless and expected: the next report may be the
+	// first to get through.
+	Pushes []meshPushIn `json:"pushes"`
 }
+
+type meshPushIn struct {
+	At             *int64   `json:"at"`
+	BatteryVoltage *float64 `json:"battery_voltage"`
+	TemperatureC   *float64 `json:"temperature_c"`
+}
+
+// maxPushes bounds the pushed readings one entry may carry.
+const maxPushes = 32
 
 // ingestMesh parses, validates and buffers one mesh.repeater report. It returns
 // the number of accepted and rejected nodes plus per-node warnings; a malformed
@@ -238,6 +263,19 @@ func (r *Registry) ingestMesh(_ context.Context, rep *reporter, body []byte, max
 			default:
 				warnings = append(warnings, fmt.Sprintf("repeaters[%d]: how %q is not \"push\" or \"alive\"; taken as a read", i, in.How))
 			}
+		}
+		badPushes := 0
+		for _, pi := range in.Pushes {
+			at := clampPast(unixOrZero(pi.At), now)
+			if at.IsZero() || (pi.BatteryVoltage == nil && pi.TemperatureC == nil) || len(nr.Pushed) >= maxPushes {
+				badPushes++
+				continue
+			}
+			nr.Pushed = append(nr.Pushed, PushedReading{At: at, BatteryVolts: pi.BatteryVoltage, TemperatureC: pi.TemperatureC})
+		}
+		if badPushes > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"repeaters[%d]: %d pushes entries have no at, no value, or exceed the limit of %d; ignored", i, badPushes, maxPushes))
 		}
 		all := in.ReadVia
 		if last != "" {

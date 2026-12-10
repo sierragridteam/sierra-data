@@ -923,8 +923,8 @@ renewal every 55 minutes with no login, the status with every second one,
 and every 30 minutes only a check that the subscribing gateway is still
 there (`Relay.GatewayUsable`, nothing sent). Anything else is polled as
 before. The report says what each success was (`how`: a read, `push`,
-`alive`); the Grid archives a push as a gauge-only row
-(`internal/store/AGENTS.md`, `how`). The setting also makes the relay keep
+`alive`) and lists the last hour's pushes (`pushes`), which the Grid
+archives once each in `mesh_pushed_readings` (`internal/store/AGENTS.md`). The setting also makes the relay keep
 what gateways' radios hear while unleased (`Listen: ["pushes"]`), which is
 how a push arrives.
 The key must stay stable across deploys: a new one makes every stored

@@ -1174,11 +1174,13 @@ message MeshAdminTelemetry {
   string via = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"6f1c0d4a9b7e2c35a8d0f4e1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5\""}];
   // What `lastSuccessAt` was, when it was not a read of the node's status.
   // Empty string: a read, and every value below is from it. `push`: the node
-  // sent its battery and temperature by itself (MeshCore 1.19 and later);
-  // every other value is from the last read, which is older than
-  // `lastSuccessAt`. `alive`: the node answered the monitor and nothing was
-  // read; every value is from the last read. Either way the node was reached
-  // at `lastSuccessAt`.
+  // sent telemetry by itself (MeshCore 1.19 and later). `alive`: the node
+  // answered the monitor and nothing was read. For `push` and `alive` the
+  // node was reached at `lastSuccessAt`, but the values below are the latest
+  // the monitor has, not a reading taken then: the counters and most gauges
+  // are from its last read, which is older, and the battery and temperature
+  // may be from a later push. A monitor's read is preferred here over
+  // another monitor's `push` or `alive`, whichever is newer.
   string how = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
     example: "\"\""
     enum: ["", "push", "alive"]
@@ -2647,19 +2649,34 @@ message MeshTelemetryArchive {
   // the series ends early. Narrow the window to see the rest.
   bool truncated = 7;
 
-  // Samples in the window, oldest first: the monitor's reads of the node.
+  // Samples in the window, oldest first.
   repeated MeshTelemetrySample samples = 8;
 
-  // Readings the node sent by itself in the window (`reading.how` is `push`),
-  // oldest first; empty list for a node that sends none. Each carries
-  // `batteryVolts`, `batteryPercent` and `temperatureC` only: every other
-  // gauge is `null` and the counters are `"0"` because they were not read, so
-  // never compute a rate or a reboot from this list. `reading.lastSuccessAt`
-  // is when the node sent it. A node sends one when its battery or
-  // temperature has moved, so the list has no cadence, and these readings are
-  // not counted in `coverage`, `cadenceSeconds` or `reboots`. Draw them as
-  // extra points on a battery or temperature line.
-  repeated MeshTelemetrySample pushed = 9;
+  // What the node sent its monitor by itself in the window (MeshCore 1.19
+  // telemetry push), oldest first; empty list for a node that sends none. A
+  // node sends one when its battery or temperature has moved, so the list has
+  // no cadence. These are not reads: they are never in `samples`, and
+  // `coverage`, `cadenceSeconds` and `reboots` do not count them. Draw them
+  // as extra points on a battery or temperature line.
+  repeated MeshPushedReading pushed = 9;
+  // True when the window held more pushed readings than the 20,000 one
+  // response carries; the list ends early.
+  bool pushed_truncated = 10;
+}
+
+// MeshPushedReading is telemetry a mesh node sent its monitor by itself.
+message MeshPushedReading {
+  // When the monitor received it. (-- Not the node's own clock: repeaters'
+  // clocks are often wrong. --)
+  google.protobuf.Timestamp at = 1 [(google.api.field_behavior) = REQUIRED];
+  // The monitor it was sent to (its registry id).
+  string reporter_id = 2 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"relay\""}];
+  // Battery voltage in volts. `null` when this push did not carry it.
+  google.protobuf.DoubleValue battery_volts = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "3.97"}];
+  // Temperature in degrees Celsius. `null` when this push did not carry it.
+  google.protobuf.DoubleValue temperature_c = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "13.5"}];
+  // When the Grid first stored it.
+  google.protobuf.Timestamp received_at = 5 [(google.api.field_behavior) = REQUIRED];
 }
 
 // MeshTelemetryCoverage is the span of the whole archive for one node.

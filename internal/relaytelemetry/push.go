@@ -308,6 +308,16 @@ func (p *Poller) setTag(pubkey, tag string) {
 	p.tags[[4]byte(b)] = pubkey
 }
 
+// pushed is one telemetry push: when it arrived, and what it carried.
+type pushed struct {
+	at      time.Time
+	volts   *float64
+	celsius *float64
+}
+
+// reportedPushes bounds the pushes one report entry repeats: the newest.
+const reportedPushes = 16
+
 func (p *Poller) pushesLastHour(pubkey string, now time.Time) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -317,7 +327,7 @@ func (p *Poller) pushesLastHour(pubkey string, now time.Time) int {
 	}
 	keep := ns.pushes[:0]
 	for _, t := range ns.pushes {
-		if now.Sub(t) < time.Hour {
+		if now.Sub(t.at) < time.Hour {
 			keep = append(keep, t)
 		}
 	}
@@ -354,6 +364,6 @@ func (p *Poller) Push(push meshrelay.Push) {
 	}
 	ns.outcome = outcomeOK
 	if len(ns.pushes) < 64 {
-		ns.pushes = append(ns.pushes, now)
+		ns.pushes = append(ns.pushes, pushed{at: now, volts: reading.Voltage, celsius: reading.TemperatureC})
 	}
 }

@@ -297,6 +297,7 @@ func meshAdminProps(a *gridv1.MeshAdminTelemetry) *hazards.MeshAdminProps {
 		ReporterID:           a.GetReporterId(),
 		ReportedAt:           rfc3339(a.GetReportedAt()),
 		LastSuccessAt:        rfc3339(a.GetLastSuccessAt()),
+		How:                  a.GetHow(),
 		BatteryVolts:         doublePtr(a.BatteryVolts),
 		BatteryPercent:       doublePtr(a.BatteryPercent),
 		BatteryPercentSource: a.GetBatteryPercentSource(),

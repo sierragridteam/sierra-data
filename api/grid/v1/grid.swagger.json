@@ -2763,7 +2763,7 @@
             "push",
             "alive"
           ],
-          "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent its battery and temperature by itself (MeshCore 1.19 and later);\nevery other value is from the last read, which is older than\n`lastSuccessAt`. `alive`: the node answered the monitor and nothing was\nread; every value is from the last read. Either way the node was reached\nat `lastSuccessAt`."
+          "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent telemetry by itself (MeshCore 1.19 and later). `alive`: the node\nanswered the monitor and nothing was read. For `push` and `alive` the\nnode was reached at `lastSuccessAt`, but the values below are the latest\nthe monitor has, not a reading taken then: the counters and most gauges\nare from its last read, which is older, and the battery and temperature\nmay be from a later push. A monitor's read is preferred here over\nanother monitor's `push` or `alive`, whichever is newer."
         },
         "batteryVolts": {
           "type": "number",
@@ -2937,6 +2937,43 @@
       },
       "description": "MeshDetail is the MESH detail block, for one MeshCore radio node, keyed by its\nEd25519 public key.\n\nIdentity, location and reachability changes write a revision. The volatile\nsignal readings in `telemetry` change constantly without one.\n"
     },
+    "v1MeshPushedReading": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the monitor received it."
+        },
+        "reporterId": {
+          "type": "string",
+          "example": "relay",
+          "description": "The monitor it was sent to (its registry id)."
+        },
+        "batteryVolts": {
+          "type": "number",
+          "format": "double",
+          "example": 3.97,
+          "description": "Battery voltage in volts. `null` when this push did not carry it."
+        },
+        "temperatureC": {
+          "type": "number",
+          "format": "double",
+          "example": 13.5,
+          "description": "Temperature in degrees Celsius. `null` when this push did not carry it."
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the Grid first stored it."
+        }
+      },
+      "description": "MeshPushedReading is telemetry a mesh node sent its monitor by itself.",
+      "required": [
+        "at",
+        "receivedAt"
+      ]
+    },
     "v1MeshReachability": {
       "type": "string",
       "enum": [
@@ -3052,15 +3089,19 @@
             "type": "object",
             "$ref": "#/definitions/v1MeshTelemetrySample"
           },
-          "description": "Samples in the window, oldest first: the monitor's reads of the node."
+          "description": "Samples in the window, oldest first."
         },
         "pushed": {
           "type": "array",
           "items": {
             "type": "object",
-            "$ref": "#/definitions/v1MeshTelemetrySample"
+            "$ref": "#/definitions/v1MeshPushedReading"
           },
-          "description": "Readings the node sent by itself in the window (`reading.how` is `push`),\noldest first; empty list for a node that sends none. Each carries\n`batteryVolts`, `batteryPercent` and `temperatureC` only: every other\ngauge is `null` and the counters are `\"0\"` because they were not read, so\nnever compute a rate or a reboot from this list. `reading.lastSuccessAt`\nis when the node sent it. A node sends one when its battery or\ntemperature has moved, so the list has no cadence, and these readings are\nnot counted in `coverage`, `cadenceSeconds` or `reboots`. Draw them as\nextra points on a battery or temperature line."
+          "description": "What the node sent its monitor by itself in the window (MeshCore 1.19\ntelemetry push), oldest first; empty list for a node that sends none. A\nnode sends one when its battery or temperature has moved, so the list has\nno cadence. These are not reads: they are never in `samples`, and\n`coverage`, `cadenceSeconds` and `reboots` do not count them. Draw them\nas extra points on a battery or temperature line."
+        },
+        "pushedTruncated": {
+          "type": "boolean",
+          "description": "True when the window held more pushed readings than the 20,000 one\nresponse carries; the list ends early."
         }
       },
       "description": "MeshTelemetryArchive is one node's samples over a window, with what a chart\nneeds in order not to lie about them.",

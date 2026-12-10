@@ -84,28 +84,29 @@ func (g *GridServer) GetMeshTelemetry(ctx context.Context, req *gridv1.GetMeshTe
 			To:      tsOrNil(covTo),
 			Samples: int32(covN),
 		},
+		Reboots: rebootTimes(samples),
 		Samples: make([]*gridv1.MeshTelemetrySample, 0, len(samples)),
-		Pushed:  []*gridv1.MeshTelemetrySample{},
+		Pushed:  []*gridv1.MeshPushedReading{},
 	}
-	// Reboots and cadence are properties of the reads: a pushed row has no
-	// uptime, and comes when the node's battery or temperature moves.
-	reads := make([]store.MeshTelemetrySample, 0, len(samples))
-	for _, t := range samples {
-		if t.How != store.TelemetryPush {
-			reads = append(reads, t)
-		}
-	}
-	out.Reboots = rebootTimes(reads)
-	if c := medianCadence(reads); c > 0 {
+	if c := medianCadence(samples); c > 0 {
 		out.CadenceSeconds = wrapperspb.Int64(c)
 	}
 	for _, t := range samples {
-		s := &gridv1.MeshTelemetrySample{ReceivedAt: tsOrNil(t.ReceivedAt), Reading: adminReading(t)}
-		if t.How == store.TelemetryPush {
-			out.Pushed = append(out.Pushed, s)
-			continue
-		}
-		out.Samples = append(out.Samples, s)
+		out.Samples = append(out.Samples, &gridv1.MeshTelemetrySample{
+			ReceivedAt: tsOrNil(t.ReceivedAt),
+			Reading:    adminReading(t),
+		})
+	}
+	pushed, pushedTruncated, err := g.svc.Store.MeshPushed(ctx, node, from, to)
+	if err != nil {
+		return nil, internalErr(ctx, err)
+	}
+	out.PushedTruncated = pushedTruncated
+	for _, p := range pushed {
+		out.Pushed = append(out.Pushed, &gridv1.MeshPushedReading{
+			At: timestamppb.New(p.At), ReceivedAt: timestamppb.New(p.ReceivedAt), ReporterId: p.Reporter,
+			BatteryVolts: doubleOrNil(p.BatteryVolts), TemperatureC: doubleOrNil(p.TemperatureC),
+		})
 	}
 	return out, nil
 }
@@ -120,7 +121,6 @@ func adminReading(t store.MeshTelemetrySample) *gridv1.MeshAdminTelemetry {
 		LastSuccessAt: tsOrNil(t.LastSuccessAt),
 		LastAttemptAt: tsOrNil(t.LastAttemptAt),
 		Via:           t.Via,
-		How:           t.How,
 
 		BatteryVolts:         doubleOrNil(t.BatteryVolts),
 		BatteryPercent:       doubleOrNil(t.BatteryPct),

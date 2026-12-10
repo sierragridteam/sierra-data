@@ -488,7 +488,8 @@ func TestReadViaIsNormalizedAndBadEntriesWarn(t *testing.T) {
 func TestMeshReportHow(t *testing.T) {
 	r := testRegistry(t)
 	w := post(r, testToken, MeshStream, `{"schema_version":1,"generated_at":"2026-09-15T00:23:32+00:00","repeaters":[
-	  {"id":"de0715314cfa9b5e","last_attempt":1789431672,"last_success":1789431672,"battery_voltage":3.9,"how":"push"},
+	  {"id":"de0715314cfa9b5e","last_attempt":1789431672,"last_success":1789431672,"battery_voltage":3.9,"how":"push",
+	   "pushes":[{"at":1789431600,"battery_voltage":3.9},{"at":1789431660,"temperature_c":-2.5},{"battery_voltage":3.8},{"at":1789431661}]},
 	  {"id":"aa00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5,"how":"Alive"},
 	  {"id":"bb00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5},
 	  {"id":"cc00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5,"how":"guess"}
@@ -500,4 +501,16 @@ func TestMeshReportHow(t *testing.T) {
 		got[nr.NodeID] = nr.Telemetry.GetHow()
 	}
 	assert.Equal(t, map[string]string{"de0715314cfa9b5e": "push", "aa00aa11cc22dd33": "alive", "bb00aa11cc22dd33": "", "cc00aa11cc22dd33": ""}, got)
+	assert.Contains(t, w.Body.String(), "2 pushes entries")
+	for _, nr := range r.MeshReports().Reports {
+		if nr.NodeID != "de0715314cfa9b5e" {
+			assert.Empty(t, nr.Pushed)
+			continue
+		}
+		require.Len(t, nr.Pushed, 2)
+		assert.Equal(t, int64(1789431600), nr.Pushed[0].At.Unix())
+		assert.InDelta(t, 3.9, *nr.Pushed[0].BatteryVolts, 1e-9)
+		assert.Nil(t, nr.Pushed[1].BatteryVolts)
+		assert.InDelta(t, -2.5, *nr.Pushed[1].TemperatureC, 1e-9)
+	}
 }

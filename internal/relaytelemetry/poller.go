@@ -171,8 +171,8 @@ type nodeState struct {
 	lastVia string
 	// how is how the last success came about: "" a read, howPush, howAlive.
 	how string
-	// pushes is when it pushed, within the last hour or so.
-	pushes []time.Time
+	// pushes is what it pushed, within the last hour or so.
+	pushes []pushed
 }
 
 // New returns a Poller. reps, when not nil, adds the relay's shared

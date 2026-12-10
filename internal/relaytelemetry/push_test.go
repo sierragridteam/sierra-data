@@ -145,6 +145,16 @@ func TestPushUpdatesTheReading(t *testing.T) {
 	assert.Equal(t, h.now.Unix(), *e.LastSuccess)
 	assert.InDelta(t, 3.71, *e.BatteryVoltage, 1e-9)
 	assert.InDelta(t, -4.5, *e.TemperatureC, 1e-9)
+	// The report lists the push itself, and goes on listing it for an hour
+	// whatever happens next, so the Grid gets it from whichever report
+	// arrives.
+	require.Len(t, e.Pushes, 1)
+	assert.Equal(t, t0.Add(20*time.Minute).Unix(), e.Pushes[0].At)
+	assert.InDelta(t, 3.71, *e.Pushes[0].BatteryVoltage, 1e-9)
+	h.run(56 * time.Minute) // a renewal: the entry is "alive" now
+	e = h.entry()
+	assert.Equal(t, "alive", e.How)
+	require.Len(t, e.Pushes, 1)
 
 	// The next status read is a read again.
 	h.reps.mv = 3650

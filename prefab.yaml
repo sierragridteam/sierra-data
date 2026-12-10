@@ -1039,7 +1039,7 @@ meshRelay:
     # poll those less: a renewal an hour and a status read every two,
     # instead of a login and two reads every repeaterInterval. Everything
     # else is polled as before (internal/relaytelemetry/push.go). The Grid
-    # archives what a repeater sends as a pushed reading (mesh_telemetry.how).
+    # archives what a repeater sends in mesh_pushed_readings.
     # Off until it has been tried against a 1.19 repeater.
     repeaterPush: false
     gridUrl: "https://data.sierragridteam.org"

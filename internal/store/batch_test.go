@@ -127,42 +127,29 @@ func sequentialTelemetry(ctx context.Context, tx *sql.Tx, samples []MeshTelemetr
 		if t.PubKey == "" || t.ReportedAt.IsZero() {
 			continue
 		}
-		// The previous row of any kind, for a reading reported again; the
-		// previous read, for a cached reading re-sent as new (a pushed row
-		// has no uptime or counters).
 		var last sql.NullInt64
+		var uptime, sent, recv int64
 		err := tx.QueryRowContext(ctx, `
-			SELECT last_success_at FROM mesh_telemetry
+			SELECT last_success_at, uptime_s, packets_sent, packets_recv FROM mesh_telemetry
 			WHERE pubkey = $1 AND reporter = $2 AND reported_at < $3
-			ORDER BY reported_at DESC LIMIT 1`, t.PubKey, t.Reporter, t.ReportedAt.Unix()).Scan(&last)
-		if err != nil && err != sql.ErrNoRows {
+			ORDER BY reported_at DESC LIMIT 1`, t.PubKey, t.Reporter, t.ReportedAt.Unix()).Scan(&last, &uptime, &sent, &recv)
+		switch {
+		case err == nil && !t.LastSuccessAt.IsZero() && last.Valid && last.Int64 == t.LastSuccessAt.Unix():
+			continue
+		case err == nil && t.UptimeS > 0 && t.UptimeS == uptime && t.PacketsSent == sent && t.PacketsRecv == recv:
+			continue
+		case err != nil && err != sql.ErrNoRows:
 			return err
 		}
-		if err == nil && !t.LastSuccessAt.IsZero() && last.Valid && last.Int64 == t.LastSuccessAt.Unix() {
-			continue
-		}
-		if t.How == "" {
-			var uptime, sent, recv int64
-			err := tx.QueryRowContext(ctx, `
-				SELECT uptime_s, packets_sent, packets_recv FROM mesh_telemetry
-				WHERE pubkey = $1 AND reporter = $2 AND reported_at < $3 AND how = ''
-				ORDER BY reported_at DESC LIMIT 1`, t.PubKey, t.Reporter, t.ReportedAt.Unix()).Scan(&uptime, &sent, &recv)
-			if err != nil && err != sql.ErrNoRows {
-				return err
-			}
-			if err == nil && t.UptimeS > 0 && t.UptimeS == uptime && t.PacketsSent == sent && t.PacketsRecv == recv {
-				continue
-			}
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO mesh_telemetry (`+telemetryColumns+`)
-			VALUES (`+params(1, telemetryParams)+`) ON CONFLICT (pubkey, reported_at) DO NOTHING`,
+			VALUES (`+params(1, 30)+`) ON CONFLICT (pubkey, reported_at) DO NOTHING`,
 			t.PubKey, t.ReportedAt.Unix(), t.ReceivedAt.Unix(), t.Reporter,
 			unixTimeOrNil(t.LastSuccessAt), unixTimeOrNil(t.LastAttemptAt),
 			t.BatteryVolts, t.BatteryPct, t.BatteryPctSource, t.TemperatureC, t.Humidity, t.Pressure,
 			t.NoiseFloorDBm, t.LastSNRdB, t.LastRSSIdBm, t.TxQueueLen,
 			t.UptimeS, t.AirtimeMs, t.RxAirtimeMs, t.PacketsSent, t.PacketsRecv,
 			t.SentFlood, t.SentDirect, t.RecvFlood, t.RecvDirect,
-			t.DirectDups, t.FloodDups, t.FullEvts, t.RecvErrors, t.Via, t.How); err != nil {
+			t.DirectDups, t.FloodDups, t.FullEvts, t.RecvErrors, t.Via); err != nil {
 			return err
 		}
 	}
@@ -172,17 +159,17 @@ func sequentialTelemetry(ctx context.Context, tx *sql.Tx, samples []MeshTelemetr
 func dumpTelemetry(t *testing.T, s *Store) []string {
 	t.Helper()
 	rows, err := s.db.Query(`SELECT pubkey, reporter, reported_at, received_at, last_success_at, uptime_s,
-		packets_sent, packets_recv, battery_volts, how FROM mesh_telemetry ORDER BY pubkey, reporter, reported_at`)
+		packets_sent, packets_recv, battery_volts FROM mesh_telemetry ORDER BY pubkey, reporter, reported_at`)
 	require.NoError(t, err)
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
-		var pk, rep, how string
+		var pk, rep string
 		var rpt, rcv, up, sent, recv int64
 		var ls sql.NullInt64
 		var bv sql.NullFloat64
-		require.NoError(t, rows.Scan(&pk, &rep, &rpt, &rcv, &ls, &up, &sent, &recv, &bv, &how))
-		out = append(out, fmt.Sprintf("%s/%s rep=%d rcv=%d ls=%v up=%d s=%d r=%d bv=%v how=%s", pk, rep, rpt, rcv, ls, up, sent, recv, bv, how))
+		require.NoError(t, rows.Scan(&pk, &rep, &rpt, &rcv, &ls, &up, &sent, &recv, &bv))
+		out = append(out, fmt.Sprintf("%s/%s rep=%d rcv=%d ls=%v up=%d s=%d r=%d bv=%v", pk, rep, rpt, rcv, ls, up, sent, recv, bv))
 	}
 	require.NoError(t, rows.Err())
 	return out
@@ -212,9 +199,6 @@ func TestMeshTelemetryBatchMatchesSequentialReference(t *testing.T) {
 				}
 				if rng.Intn(2) == 0 {
 					s.BatteryVolts = f64(3.5 + float64(rng.Intn(10))/10)
-				}
-				if rng.Intn(5) == 0 { // sent by the node itself: no uptime, no counters
-					s.How, s.UptimeS, s.PacketsSent, s.PacketsRecv = TelemetryPush, 0, 0, 0
 				}
 				if rng.Intn(15) == 0 {
 					s.PubKey = ""

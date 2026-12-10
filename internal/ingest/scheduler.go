@@ -519,7 +519,11 @@ func (s *Scheduler) safeMeshMaintenance(ctx context.Context) {
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning telemetry failed", "error", err)
 	}
-	logging.Infow(ctx, "Mesh maintenance tick", "compacted", compacted,
+	prunedPushed, err := s.store.PruneMeshPushed(ctx, now.Add(-s.meshMaint.TelemetryRetention))
+	if err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: pruning pushed readings failed", "error", err)
+	}
+	logging.Infow(ctx, "Mesh maintenance tick", "compacted", compacted, "prunedPushed", prunedPushed,
 		"prunedObservations", prunedObs, "prunedRollup", prunedRollup,
 		"prunedTelemetry", prunedTelem)
 }
@@ -805,6 +809,12 @@ func (s *Scheduler) tick(ctx context.Context, spec PollerSpec, st *pollerState) 
 		if err := s.store.InsertMeshTelemetry(ctx, result.MeshTelemetry); err != nil {
 			logging.Errorw(ctx, "Ingest tick: mesh telemetry insert failed",
 				"count", len(result.MeshTelemetry), "error", err)
+		}
+	}
+	if len(result.MeshPushed) > 0 {
+		if err := s.store.InsertMeshPushed(ctx, result.MeshPushed); err != nil {
+			logging.Errorw(ctx, "Ingest tick: pushed mesh readings insert failed",
+				"count", len(result.MeshPushed), "error", err)
 		}
 	}
 	obsDur := time.Since(obsStart)

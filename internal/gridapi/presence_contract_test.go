@@ -276,6 +276,9 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 		telemetryAt(presenceMeshNode, base.Add(-time.Hour), 97, 1000),
 		telemetryAt(presenceMeshNode, base.Add(-45*time.Minute), 96, 1900),
 	}))
+	require.NoError(t, s.Store.InsertMeshPushed(ctx, []store.MeshPushedReading{
+		{PubKey: presenceMeshNode, Reporter: "relay", At: base.Add(-50 * time.Minute), ReceivedAt: base.Add(-48 * time.Minute), BatteryVolts: f64(4.0)},
+	}))
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}
 	s.Census = &fakeCensus{lat: 38.2552, lng: -120.3512, matched: "1 MAIN ST, ARNOLD, CA, 95223"}

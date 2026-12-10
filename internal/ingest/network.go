@@ -437,6 +437,7 @@ func (n *NetworkNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult,
 		MeshActivity:          n.meshActivity(merged, prior, relays),
 		MeshActivityUnwritten: n.forgetMeshActivity,
 		MeshTelemetry:         meshTelemetrySamples(events, now),
+		MeshPushed:            meshPushedReadings(merged, now),
 		MeshTelemetryRenames:  promotions,
 		PerSource:             perSource,
 	}
@@ -1005,7 +1006,12 @@ func meshTelemetry(mqtt *meshcore.NodeState, reports []pushingest.MeshNodeReport
 		if r.Telemetry == nil {
 			continue
 		}
-		if best == nil || r.LastSuccess.After(best.LastSuccess) {
+		// A read beats a report whose last success was not one (the node
+		// only answered, or sent its telemetry by itself): that report's
+		// values are from an older read, and taking it would keep this
+		// monitor's read off the event and out of the archive.
+		read, bestRead := r.Telemetry.GetHow() == "", best != nil && best.Telemetry.GetHow() == ""
+		if best == nil || (read && !bestRead) || (read == bestRead && r.LastSuccess.After(best.LastSuccess)) {
 			best = r
 		}
 	}
@@ -1114,6 +1120,32 @@ func supersededIDs(promotions []MeshKeyRename) []string {
 	return out
 }
 
+// meshPushedReadings is what the tick's nodes sent their monitors by
+// themselves, for the archive. From every monitor's report, whichever one's
+// reading the event carries; only for a node known by its full key (a
+// monitor that takes pushes knows the node it subscribed to).
+func meshPushedReadings(merged map[string]*mergedNode, now time.Time) []store.MeshPushedReading {
+	var out []store.MeshPushedReading
+	for key, m := range merged {
+		if len(key) != 64 {
+			continue
+		}
+		for _, r := range m.pushed {
+			for _, p := range r.Pushed {
+				out = append(out, store.MeshPushedReading{PubKey: key, Reporter: r.ReporterID, At: p.At,
+					ReceivedAt: now, BatteryVolts: p.BatteryVolts, TemperatureC: p.TemperatureC})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PubKey != out[j].PubKey {
+			return out[i].PubKey < out[j].PubKey
+		}
+		return out[i].At.Before(out[j].At)
+	})
+	return out
+}
+
 // meshTelemetrySamples projects this tick's events into archive rows — one per
 // node that carries a monitor sample.
 //
@@ -1133,22 +1165,10 @@ func meshTelemetrySamples(events []*gridv1.Event, now time.Time) []store.MeshTel
 		if admin == nil || d.GetPublicKey() == "" || admin.GetReportedAt() == nil {
 			continue
 		}
-		switch admin.GetHow() {
-		case pushingest.HowAlive:
-			// The node answered and nothing was read: there is no sample.
-			continue
-		case pushingest.HowPush:
-			// The node sent its battery and temperature; everything else on
-			// the reading is the last read's, which the archive already has.
-			out = append(out, store.MeshTelemetrySample{
-				PubKey: d.GetPublicKey(), ReportedAt: admin.GetReportedAt().AsTime(), ReceivedAt: now,
-				Reporter: admin.GetReporterId(), Via: admin.GetVia(), How: store.TelemetryPush,
-				LastSuccessAt: tsTime(admin.GetLastSuccessAt()), LastAttemptAt: tsTime(admin.GetLastAttemptAt()),
-				BatteryVolts:     wrapperFloat(admin.GetBatteryVolts()),
-				BatteryPct:       wrapperFloat(admin.GetBatteryPercent()),
-				BatteryPctSource: admin.GetBatteryPercentSource(),
-				TemperatureC:     wrapperFloat(admin.GetTemperatureC()),
-			})
+		if admin.GetHow() != "" {
+			// The monitor's last success was not a read (the node sent its
+			// telemetry by itself, or only answered): the values are ones the
+			// archive has, or pushed readings, which have their own table.
 			continue
 		}
 		out = append(out, store.MeshTelemetrySample{
