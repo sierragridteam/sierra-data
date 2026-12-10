@@ -107,10 +107,14 @@ its data that it is not one.
   listed. The window shown is the API's `from`/`to`. `record.stale` is the
   tool's own line (two hours, `deliveryStaleAfter`) over the API's `stream`
   times, and says so. When the place asked for has no receiver in scope the
-  tool asks `/places:resolve` for the places containing it and reads the
-  first that has one (`containingPlaces`, at most three tried);
-  `location_widened` says which, and that the figures are not the place
-  asked for. `mesh_delivery_route_test.go` runs the tool against
+  tool asks `/places:resolve` for the places at its centre and reads the
+  first area, county or corridor that has one (`containingPlaces`: at most
+  three of those are tried; towns, sites and evacuation zones use up no
+  try). Such a place includes the centre and may only overlap the place
+  asked for, so the wording is "includes its centre", never "contains it".
+  `location_widened`, `answer` and `scope` each name the place read and say
+  the figures are not the place asked for: any one of them may be quoted
+  alone. `mesh_delivery_route_test.go` runs the tool against
   the real route (a store, the Grid server and the gateway mux in process):
   keep it, the hand-written bodies in `mesh_test.go` go on passing after an
   API field is renamed. The tool computes nothing but wording: every figure is the

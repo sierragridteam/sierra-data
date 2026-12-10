@@ -62,7 +62,11 @@ refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
 - `places[]`: no single share. Per bucket `receivers` (those with a share),
   `shareHeardBest`, `shareHeardWorst`, `hoursCounted`, `hoursCompared`,
   `otherReceivers` and `packetsCompared` (the fewest receivers and the
-  fewest packets any of the shares rests on).
+  fewest packets any of the shares rests on); `hoursCompared` is likewise
+  the fewest hours any of them rests on.
+- The 20-packet minimum applies to each bucket by itself: on a quiet mesh
+  an hourly series can be all `null` while the day has a share. To combine
+  buckets, sum `sharedPackets` and `otherPackets` and divide.
 - `scope`: how `place` chose receivers. `ATTACHED` for an area, county or
   highway (the radios whose mesh node attaches to it), `RADIUS` with
   `radiusKm` for a town (the radios whose shared position is within it),
@@ -93,8 +97,8 @@ started in the area or passed through, are not published. Until
 place has a share over the last 24 whole hours: `{best, worst, receivers,
 hoursCounted, hoursCompared, comparedWith, packetsCompared, asOf}`. A range,
 not one number: `best` and `worst` are the highest and lowest share among
-the place's radios, `comparedWith` and `packetsCompared` the fewest other
-receivers and packets any was measured against, `asOf` the end of the newest
+the place's radios, `comparedWith`, `packetsCompared` and `hoursCompared`
+the fewest other receivers, packets and hours any was measured against, `asOf` the end of the newest
 hour in which one of them was compared with another (a radio can go on
 listening after the others stop). A share is of what OTHER receivers heard:
 a low one with a small `comparedWith` can mean they hear traffic this radio

@@ -46,7 +46,7 @@ func (s *Server) deliveryTool() tool {
 			"null share with the reason; 0 is only said of a radio that listened and heard none of what the others did. A low share with " +
 			"few others can mean they hear traffic this radio is not placed to hear, not a fault. A place has no " +
 			"single share: it gets the best and the worst of its radios. A town takes the radios within 10 km; when a place has no " +
-			"gateway radio the place containing it is read instead, and location_widened says so. Also the network's " +
+			"gateway radio a wider place that includes its centre is read instead, and location_widened, answer and scope say so. Also the network's " +
 			"distinct packet counts (flooded, channel text, direct text; direct is a count only). Whether a packet sent from one place " +
 			"reaches another, and whether traffic started in the area or passed through, are not published. Use grid_mesh_status for " +
 			"which nodes were heard from and grid_mesh_path for an observed route.",
@@ -82,8 +82,9 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	}
 	// No gateway radio in the place asked for: the places that contain it
 	// may have some. Which one was read is said in the answer.
-	var widened string
-	if asked := q.Get("place"); asked != "" && len(asArray(body["receivers"])) == 0 {
+	var widened, readName, readSlug string
+	q0 := q.Get("place")
+	if asked := q0; asked != "" && len(asArray(body["receivers"])) == 0 {
 		for _, p := range s.containingPlaces(ctx, asked) {
 			q.Set("place", argStr(p, "slug"))
 			wider, err := s.callAPIJSON(ctx, "/api/v1/mesh/delivery?"+q.Encode())
@@ -95,8 +96,9 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			if name == "" {
 				name = argStr(p, "slug")
 			}
-			widened = fmt.Sprintf("No gateway radio is in scope for %q, so this is %s (%s), which contains it. The figures describe the wider place, not %q itself.",
-				asked, name, argStr(p, "slug"), asked)
+			readName, readSlug = name, argStr(p, "slug")
+			widened = fmt.Sprintf("No gateway radio is in scope for %q, so this is %s (%s), a wider place that includes its centre. The figures describe the wider place, not %q itself.",
+				asked, name, readSlug, asked)
 			break
 		}
 	}
@@ -117,7 +119,10 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			"It is a share of what OTHER receivers heard, so a low share with few others (compared_with_receivers) can mean they "+
 			"hear traffic this radio is not placed to hear, not a fault. "+
 			"These are packets (mostly adverts), not chat messages, and it is not a share of what was sent. null means unknown "+
-			"(not listening, or the others heard fewer than %d packets meanwhile), never 0 and never 100%%.", minListen/60, minCompared),
+			"(not listening, or the others heard fewer than %d packets meanwhile), never 0 and never 100%%. "+
+			"This is one figure for the whole window; the API's hourly series (bucket=HOUR) applies the same minimum to each hour, "+
+			"so on a quiet mesh it can be all null while the window has a share (sum sharedPackets and otherPackets to combine buckets).",
+			minListen/60, minCompared),
 		"not_published": "Whether a packet sent from one place reaches another, and whether traffic started in the area or passed through.",
 	}
 	if widened != "" {
@@ -131,6 +136,11 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		out["scope"] = "gateway radios whose shared position is inside the place"
 	default:
 		out["scope"] = "every listed gateway radio"
+	}
+	if widened != "" {
+		// The place read, in the scope itself: a quoted scope must not pass
+		// the wider place's radios off as the asked place's.
+		out["scope"] = fmt.Sprintf("%s of %s (%s), read in place of %q", strings.Replace(out["scope"].(string), "the place", "the place read", 1), readName, readSlug, q0)
 	}
 	if t, _ := body["truncated"].(bool); t {
 		out["truncated"] = fmt.Sprintf("The window held more than one answer carries: this one stops at %s. Ask for fewer hours.", stamp(to))
@@ -275,6 +285,9 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		out["answer"] = fmt.Sprintf("%d of %d gateway radios that listened in the window have a share heard. Read each as relative to the other "+
 			"receivers; %s", withShare, onRecord, sampleCaveat(thinnest))
 	}
+	if widened != "" {
+		out["answer"] = fmt.Sprintf("For %s (%s), NOT for %q, which has no gateway radio of its own in scope: %s", readName, readSlug, q0, out["answer"])
+	}
 	return out, nil
 }
 
@@ -331,8 +344,9 @@ func shareUnknown(b map[string]interface{}, minListen, minCompared int) string {
 		int(num(b["otherPackets"])), minCompared)
 }
 
-// containingPlaces lists the places that contain the given one, nearest
-// first as /places:resolve orders them, without the place itself. A failed
+// containingPlaces lists up to deliveryMaxWider areas, counties and corridors
+// that include the given place's centre (they may only overlap the place), in
+// the order /places:resolve gives them, without the place itself. A failed
 // lookup is no places: the caller keeps the answer it has.
 func (s *Server) containingPlaces(ctx context.Context, slug string) []map[string]interface{} {
 	place, code, err := s.callAPI(ctx, "/api/v1/places/"+url.PathEscape(slug))
@@ -352,6 +366,13 @@ func (s *Server) containingPlaces(ctx context.Context, slug string) []map[string
 	var out []map[string]interface{}
 	for _, v := range asArray(body["places"]) {
 		p, _ := v.(map[string]interface{})
+		// Only places a radio attaches to by position: a town, a site or
+		// an evacuation zone would use up a try and answer nothing new.
+		switch argStr(p, "kind") {
+		case "AREA", "COUNTY", "CORRIDOR":
+		default:
+			continue
+		}
 		if sl := argStr(p, "slug"); sl != "" && sl != slug && len(out) < deliveryMaxWider {
 			out = append(out, p)
 		}

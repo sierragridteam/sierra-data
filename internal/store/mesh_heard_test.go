@@ -234,13 +234,14 @@ func TestMeshHeardPruneKeepsTheHourlyRecord(t *testing.T) {
 	assert.EqualValues(t, 1, windows)
 	assert.Equal(t, before, heardHours(t, s, "", h12, h14))
 
-	// A full rollup with the same floor recomputes 13:00 and not 12:00,
-	// whose rows are gone.
+	// A full rollup with the same floor recomputes neither 12:00, whose
+	// rows are gone, nor 13:00, the hour at the floor (its neighbour's rows
+	// are gone): both stay as they were.
 	n, err := s.RollupMeshHeard(ctx, time.Time{}, h13.Add(20*time.Minute), rec.Add(time.Hour))
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 0, n)
 	after := heardHours(t, s, "", h12, h14)
-	assert.Equal(t, before["aa@12"], after["aa@12"])
+	assert.Equal(t, before, after)
 	assert.Equal(t, 1, after["aa@13"].Messages)
 	assert.Equal(t, 600, after["aa@13"].ListeningSeconds)
 
@@ -292,10 +293,10 @@ func TestMeshHeardRollupNeverGoesBelowAPrune(t *testing.T) {
 	// recomputes from its floor, a week further back.
 	n, err := s.RollupMeshHeard(ctx, time.Time{}, now.Add(-14*24*time.Hour), now)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n, "13:00 only; 12:00 is below the prune's floor")
+	assert.Equal(t, 0, n, "12:00 is below the prune's floor, and 13:00, the hour at it, is frozen too")
 	after := heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))
 	assert.Equal(t, before["aa@12"], after["aa@12"])
-	assert.Equal(t, 1, after["aa@13"].Packets)
+	assert.Equal(t, before["aa@13"], after["aa@13"])
 
 	// A later prune with an EARLIER cutoff (the longer retention) does not
 	// lower the floor.
@@ -303,8 +304,38 @@ func TestMeshHeardRollupNeverGoesBelowAPrune(t *testing.T) {
 	require.NoError(t, err)
 	n, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 0, n)
 	assert.Equal(t, before["aa@12"], heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))["aa@12"])
+}
+
+// A packet one receiver heard five seconds before the hour and another ten
+// seconds after it is the same packet, heard by both. Once the earlier hour
+// is pruned, the later one can no longer see the first receiver's copy:
+// recomputed, it would call the packet missed. The hour at the floor is
+// therefore left as it was computed while its neighbour was still raw.
+func TestMeshHeardHourAtTheFloorIsNotRecomputed(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h9 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	rec := h9.Add(3 * time.Hour)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h9.Add(-time.Hour), h9.Add(time.Hour), rec, 0, heardPkt(0, h9.Add(-5*time.Second), "f1f1f1f1f1f1f1f1", 1, 5)),
+		heardWin(heardRxB, "b", 1, h9.Add(-time.Hour), h9.Add(time.Hour), rec, 0, heardPkt(0, h9.Add(10*time.Second), "f1f1f1f1f1f1f1f1", 1, 5)),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	before := heardHours(t, s, heardRxA, h9, h9.Add(time.Hour))["aa@09"]
+	require.Equal(t, 1, before.OthersPackets)
+	require.Equal(t, 1, before.SharedPackets, "A heard it too, five seconds before the hour")
+
+	_, _, _, err = s.PruneMeshHeard(ctx, h9)
+	require.NoError(t, err)
+	// A new writer term's first tick recomputes everything it may.
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	assert.Equal(t, before, heardHours(t, s, heardRxA, h9, h9.Add(time.Hour))["aa@09"], "09:00 must not be recomputed without 08:59's rows")
 }
 
 // A bridge ends a stretch on its last packet. When that is on the hour the

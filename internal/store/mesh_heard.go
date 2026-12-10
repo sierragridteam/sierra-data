@@ -412,9 +412,9 @@ func compareHeardSpan(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64
 //
 // floor (truncated to the hour) should be the cutoff PruneMeshHeard is
 // about to run with. An hour below it is not recomputed, and neither is an
-// hour below any cutoff the prune has EVER run with (mesh_heard_state): raw
-// rows of such an hour may be gone, and recomputing it would shrink a row
-// that was right. So a retention that is raised later, or a clock set back,
+// hour below any cutoff the prune has EVER run with (mesh_heard_state), nor
+// the first hour above that cutoff (heardFrozenBelow): raw rows such an hour
+// needs may be gone, and recomputing it would shrink a row that was right. So a retention that is raised later, or a clock set back,
 // leaves the hours already pruned as they were. Pass the zero time to since
 // for everything from the floor on. It returns the hours recomputed.
 func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time) (int, error) {
@@ -432,7 +432,11 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 		if err != nil {
 			return err
 		}
-		touched, err = heardTouchedHours(ctx, tx, sinceSec, max(floorHour, pruned/3600))
+		frozen, err := heardFrozenBelow(ctx, tx, pruned)
+		if err != nil {
+			return err
+		}
+		touched, err = heardTouchedHours(ctx, tx, sinceSec, max(floorHour, frozen))
 		return err
 	})
 	if err != nil {
@@ -454,7 +458,11 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 			if err != nil {
 				return err
 			}
-			for len(chunk) > 0 && chunk[0] < pruned/3600 {
+			frozen, err := heardFrozenBelow(ctx, tx, pruned)
+			if err != nil {
+				return err
+			}
+			for len(chunk) > 0 && chunk[0] < frozen {
 				chunk = chunk[1:]
 			}
 			if err := rollupHeardHours(ctx, tx, chunk, now); err != nil {
@@ -478,6 +486,31 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 		recomputed += len(chunk)
 	}
 	return recomputed, nil
+}
+
+// heardFrozenBelow is the first hour the rollup may recompute, given the
+// prune floor (unix seconds; 0 before any prune). It is the hour AFTER the
+// one the floor stands at, once that hour has been computed. The hour at
+// the floor still has its own raw rows, but not its neighbour's: a
+// receiver's copy of a packet from the last minute of the pruned hour is
+// gone, so recomputing would turn a packet it heard into one it missed. It
+// is left as it was computed while the hour before it was still raw, which
+// every hour is on the tick before the prune reaches it. Only an hour at
+// the floor that has no row at all yet (a prune that ran ahead of the
+// rollup: a wrong clock) is still computed, once, from what is left.
+func heardFrozenBelow(ctx context.Context, tx *sql.Tx, prunedBefore int64) (int64, error) {
+	if prunedBefore <= 0 {
+		return 0, nil
+	}
+	hour := prunedBefore / 3600
+	var computed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE hour = $1)`, hour*3600).Scan(&computed); err != nil {
+		return 0, fmt.Errorf("store: reading the hour at the heard prune floor: %w", err)
+	}
+	if computed {
+		return hour + 1, nil
+	}
+	return hour, nil
 }
 
 // heardRollupChunk is how many hours RollupMeshHeard recomputes in one

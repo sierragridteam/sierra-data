@@ -715,6 +715,16 @@ them: the bridge lets go of a message once the relay has it.
   past it); and one that arrives between the tick that last rolled its hour
   up and the tick that prunes it is counted only if that tick's rollup
   succeeds. The prune never deletes an hourly row.
+- **The hour AT the floor is frozen too, once it has a row**
+  (`heardFrozenBelow`). It still has its own raw rows but not its
+  neighbour's, and a share counts a receiver's copy of a packet up to 60 s
+  into the next or the previous hour: recomputed without the pruned hour's
+  last minute, a packet heard at 08:59:55 here and 09:00:10 there turned
+  into a miss at 09:00. So the first hour above a prune is left as it was
+  last computed while the hour before it was raw (every tick rolls up
+  before it prunes). Only when that hour has no row at all (a prune that
+  ran ahead of the rollup, i.e. a wrong clock) is it computed, once, from
+  what is left. A record that arrives for it later is not counted.
 - **The floor cannot run far ahead, and nothing lowers it.** A prune given a
   cutoff past all the data (one tick with the clock weeks ahead) deletes the
   data, which is accepted, but caps the cutoff at an hour past the newest

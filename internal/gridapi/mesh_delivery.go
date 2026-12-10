@@ -486,15 +486,15 @@ func receiverBuckets(rows []store.MeshHeardHour, start func(time.Time) time.Time
 // nothing to how recent the comparison is.
 func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buckets map[string][]*gridv1.MeshDeliveryBucket, start func(time.Time) time.Time) ([]*gridv1.MeshDeliveryPlaceBucket, time.Time) {
 	type agg struct {
-		b               *gridv1.MeshDeliveryPlaceBucket
-		hours, compared map[int64]bool
+		b     *gridv1.MeshDeliveryPlaceBucket
+		hours map[int64]bool
 	}
 	byStart := map[int64]*agg{}
 	var order []int64
 	get := func(at time.Time) *agg {
 		a := byStart[at.Unix()]
 		if a == nil {
-			a = &agg{b: &gridv1.MeshDeliveryPlaceBucket{Start: timestamppb.New(at)}, hours: map[int64]bool{}, compared: map[int64]bool{}}
+			a = &agg{b: &gridv1.MeshDeliveryPlaceBucket{Start: timestamppb.New(at)}, hours: map[int64]bool{}}
 			byStart[at.Unix()] = a
 			order = append(order, at.Unix())
 		}
@@ -522,6 +522,11 @@ func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buc
 			if a.b.Receivers == 0 || rb.GetOtherPackets() < a.b.PacketsCompared {
 				a.b.PacketsCompared = rb.GetOtherPackets()
 			}
+			// The fewest, like the two above: the hours the thinnest share
+			// rests on, not the hours any of them was compared in.
+			if a.b.Receivers == 0 || rb.GetHoursCompared() < a.b.HoursCompared {
+				a.b.HoursCompared = rb.GetHoursCompared()
+			}
 			a.b.Receivers++
 		}
 		for _, r := range rows[k] {
@@ -534,7 +539,6 @@ func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buc
 			if !shared[at.Unix()] || !compared(r) {
 				continue
 			}
-			a.compared[r.Hour.Unix()] = true
 			if end := r.Hour.Add(time.Hour); end.After(newest) {
 				newest = end
 			}
@@ -545,7 +549,6 @@ func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buc
 	for _, k := range order {
 		a := byStart[k]
 		a.b.HoursCounted = int32(len(a.hours))
-		a.b.HoursCompared = int32(len(a.compared))
 		out = append(out, a.b)
 	}
 	return out, newest.UTC()

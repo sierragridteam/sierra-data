@@ -6577,8 +6577,8 @@ type MeshDeliveryPlaceBucket struct {
 	// The smallest `otherReceivers` among those receivers: the fewest radios
 	// any of the shares was measured against. 0 when `receivers` is 0.
 	OtherReceivers int32 `protobuf:"varint,6,opt,name=other_receivers,json=otherReceivers,proto3" json:"other_receivers,omitempty"`
-	// Hours of the bucket in which at least one of those receivers was
-	// compared with another (see the receiver bucket's `hoursCompared`).
+	// The smallest `hoursCompared` among those receivers: the fewest hours
+	// any of the shares rests on. 0 when `receivers` is 0.
 	HoursCompared int32 `protobuf:"varint,7,opt,name=hours_compared,json=hoursCompared,proto3" json:"hours_compared,omitempty"`
 	// The smallest `otherPackets` among those receivers: the fewest packets
 	// any of the shares rests on. 0 when `receivers` is 0.
@@ -8751,8 +8751,9 @@ type SummaryMeshHeard struct {
 	// listening after the others stop, so older than a few hours means the
 	// figures describe the past, not that the place's radios are silent.
 	AsOf *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
-	// Hours, of the 24, in which one of those receivers was compared with
-	// another: the hours `best` and `worst` rest on.
+	// The fewest hours, of the 24, that any of the shares rests on: the
+	// smallest count of hours in which one of those receivers was compared
+	// with another.
 	HoursCompared int32 `protobuf:"varint,7,opt,name=hours_compared,json=hoursCompared,proto3" json:"hours_compared,omitempty"`
 	// The fewest packets from other receivers that any of the shares rests
 	// on (at least 20).

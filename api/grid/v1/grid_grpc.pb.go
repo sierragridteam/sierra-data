@@ -358,6 +358,12 @@ type GridServiceClient interface {
 	// `otherReceivers` says how many it was compared with, `hoursCompared` in
 	// how many hours.
 	//
+	// The `minComparedPackets` minimum applies to each bucket by itself. On a
+	// quiet mesh an hourly series can therefore be all `null` while the day,
+	// or the whole window, has a share. To combine buckets yourself, sum
+	// their `sharedPackets` and their `otherPackets` and divide; do not
+	// average the shares.
+	//
 	// A place has no single share. Its receivers are not added up (two radios
 	// hear overlapping packets): `places` gives the best and the worst of
 	// them, how many there were and what they were compared with.
@@ -911,6 +917,12 @@ type GridServiceServer interface {
 	// radio that listened and heard none of what the others heard meanwhile.
 	// `otherReceivers` says how many it was compared with, `hoursCompared` in
 	// how many hours.
+	//
+	// The `minComparedPackets` minimum applies to each bucket by itself. On a
+	// quiet mesh an hourly series can therefore be all `null` while the day,
+	// or the whole window, has a share. To combine buckets yourself, sum
+	// their `sharedPackets` and their `otherPackets` and divide; do not
+	// average the shares.
 	//
 	// A place has no single share. Its receivers are not added up (two radios
 	// hear overlapping packets): `places` gives the best and the worst of

@@ -1573,6 +1573,44 @@ func TestMeshDelivery_WidensToTheContainingPlace(t *testing.T) {
 	if !strings.Contains(res["scope"].(string), "inside the place") {
 		t.Errorf("the scope is the wider place's: %v", res["scope"])
 	}
+	// The minimum is per bucket: the reader is told an hourly series can be
+	// all null while this window has a share, and how to combine buckets.
+	if b, _ := res["basis"].(string); !strings.Contains(b, "all null") || !strings.Contains(b, "sum sharedPackets and otherPackets") {
+		t.Errorf("basis = %q", b)
+	}
+	// The answer and the scope name the place read themselves: quoted alone,
+	// neither passes the wider place's figures off as Arnold's.
+	for _, f := range []string{"answer", "scope"} {
+		if v, _ := res[f].(string); !strings.Contains(v, "Ebbetts Pass Corridor (ebbetts-pass)") || !strings.Contains(v, `"arnold"`) {
+			t.Errorf("%s does not name the place read: %q", f, v)
+		}
+	}
+	if strings.Contains(w, "contains it") {
+		t.Errorf("the wider place is found by the centre, and may only overlap: %q", w)
+	}
+	// Places no radio attaches to do not use up the tries: the area is
+	// still reached behind three of them.
+	saved := g.resolvePlaces
+	g.resolvePlaces = []interface{}{
+		map[string]interface{}{"slug": "arnold", "kind": "TOWN", "name": "Arnold, CA"},
+		map[string]interface{}{"slug": "a-site", "kind": "SITE", "name": "A Site"},
+		map[string]interface{}{"slug": "a-zone", "kind": "EVAC_ZONE", "name": "A Zone"},
+		map[string]interface{}{"slug": "dorrington", "kind": "TOWN", "name": "Dorrington"},
+		map[string]interface{}{"slug": "white-pines", "kind": "TOWN", "name": "White Pines"},
+		map[string]interface{}{"slug": "ebbetts-pass", "kind": "AREA", "name": "Ebbetts Pass Corridor"},
+	}
+	g.deliveryByPlace["a-site"], g.deliveryByPlace["a-zone"] = empty, empty
+	g.deliveryByPlace["dorrington"], g.deliveryByPlace["white-pines"] = empty, empty
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold"}`)
+	if w, _ := res["location_widened"].(string); !strings.Contains(w, "ebbetts-pass") {
+		t.Errorf("the area behind towns and sites was not tried: %v", res["answer"])
+	}
+	for _, r := range g.requests {
+		if strings.Contains(r, "place=a-site") || strings.Contains(r, "place=dorrington") {
+			t.Errorf("a place no radio attaches to was read: %s", r)
+		}
+	}
+	g.resolvePlaces = saved
 
 	// Nothing wider has one either: the answer stays the place asked for.
 	g.deliveryByPlace["ebbetts-pass"] = empty

@@ -3,6 +3,7 @@ package gridapi
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -263,7 +264,7 @@ func TestGetMeshDeliveryWindowAndPlace(t *testing.T) {
 	pb := p.GetBuckets()[0]
 	assert.EqualValues(t, 2, pb.GetReceivers())
 	assert.EqualValues(t, 3, pb.GetHoursCounted())
-	assert.EqualValues(t, 2, pb.GetHoursCompared())
+	assert.EqualValues(t, 1, pb.GetHoursCompared(), "the fewest: B's share rests on one hour, A's on two")
 	assert.InDelta(t, 0.5, pb.GetShareHeardBest().GetValue(), 1e-9)
 	assert.InDelta(t, 0.4, pb.GetShareHeardWorst().GetValue(), 1e-9)
 	assert.EqualValues(t, 1, pb.GetOtherReceivers())
@@ -386,7 +387,7 @@ func TestMeshDeliveryPlaceIsARange(t *testing.T) {
 	assert.EqualValues(t, 2, mh.GetReceivers())
 	assert.EqualValues(t, 4, mh.GetHoursCounted())
 	assert.EqualValues(t, 1, mh.GetComparedWith())
-	assert.EqualValues(t, 4, mh.GetHoursCompared())
+	assert.EqualValues(t, 2, mh.GetHoursCompared(), "the fewest hours a share rests on, not the hours any radio was compared in")
 	assert.EqualValues(t, 40, mh.GetPacketsCompared(), "the good radio's two hours")
 	assert.Equal(t, base.Add(-6*time.Hour), mh.GetAsOf().AsTime(), "the end of the newest compared hour")
 }
@@ -595,7 +596,7 @@ func TestSummaryCommsMeshHeard(t *testing.T) {
 	assert.InDelta(t, 0.4, mh.GetWorst(), 1e-9)
 	assert.EqualValues(t, 2, mh.GetReceivers())
 	assert.EqualValues(t, 3, mh.GetHoursCounted())
-	assert.EqualValues(t, 2, mh.GetHoursCompared())
+	assert.EqualValues(t, 1, mh.GetHoursCompared(), "the fewest, like packetsCompared")
 	assert.EqualValues(t, 40, mh.GetPacketsCompared())
 	assert.EqualValues(t, 1, mh.GetComparedWith())
 	assert.Equal(t, h[5].Add(time.Hour), mh.GetAsOf().AsTime())
@@ -854,4 +855,14 @@ func TestSummaryMeshHeardCacheIsBounded(t *testing.T) {
 	none.put("x", base, v)
 	_, ok = none.get("x", base)
 	assert.False(t, ok)
+}
+
+// The route's description says what the per-bucket minimum does to an hourly
+// series on a quiet mesh, and how a client combines buckets.
+func TestMeshDeliveryDescriptionExplainsTheMinimum(t *testing.T) {
+	spec, err := os.ReadFile("../../api/grid/v1/openapi.json")
+	require.NoError(t, err)
+	for _, want := range []string{"hourly series can therefore be all `null`", "`sharedPackets` and their `otherPackets` and divide", "The smallest `hoursCompared` among those receivers"} {
+		assert.Contains(t, string(spec), want)
+	}
 }

@@ -180,7 +180,7 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	// contains it, and the answer says which.
 	res = structured(t, srv, "grid_mesh_delivery", `{"location":"bearvalley"}`)
 	honest(t, res)
-	if w, _ := res["location_widened"].(string); !strings.Contains(w, `"bearvalley"`) || !strings.Contains(w, "which contains it") {
+	if w, _ := res["location_widened"].(string); !strings.Contains(w, `"bearvalley"`) || !strings.Contains(w, "includes its centre") || strings.Contains(w, "contains it") {
 		t.Errorf("location_widened = %q", w)
 	}
 	if rows = rowsByName(t, res["receivers"]); len(rows) == 0 {
