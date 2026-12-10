@@ -137,10 +137,17 @@ func TestMeshHeardRollup(t *testing.T) {
 		assert.Equal(t, 2, r.NetworkChannelMessages)
 		assert.Equal(t, 2, r.NetworkDirectMessages)
 	}
-	lastReceived, lastRollup, err := s.MeshHeardStream(ctx)
+	// Each against what the other heard while it listened: A missed B's
+	// 4444, B missed A's two floods (the direct 3333 is no flood).
+	assert.Equal(t, [3]int{1, 0, 1}, [3]int{a12.OthersPackets, a12.SharedPackets, a12.OtherReceivers})
+	assert.Equal(t, [3]int{2, 0, 1}, [3]int{b12.OthersPackets, b12.SharedPackets, b12.OtherReceivers})
+	lastReceived, through, err := s.MeshHeardStream(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, rec.Unix(), lastReceived.Unix())
-	assert.Equal(t, rec.Unix(), lastRollup.Unix())
+	assert.Equal(t, h15, through, "the hour the rollup ran in: every hour before it is computed")
+	last, err := s.MeshHeardReceivers(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]time.Time{heardRxA: h14, heardRxB: h12}, last)
 
 	// Listened and heard nothing: a row of zeros, not no row.
 	a13, ok := got["aa@13"]
@@ -175,6 +182,7 @@ func TestMeshHeardRollup(t *testing.T) {
 	assert.Equal(t, 3600, got["bb@12"].ListeningSeconds)
 	assert.Equal(t, 4, got["aa@12"].NetworkMessages)
 	assert.Equal(t, 2, got["aa@12"].FloodMessages)
+	assert.Equal(t, 2, got["aa@12"].OthersPackets, "B's late packet arrived while A was listening")
 	assert.Equal(t, rec.Unix(), got["aa@13"].UpdatedAt.Unix(), "13:00 was not touched")
 
 	// One receiver's rows, in a half-open window.
@@ -388,6 +396,11 @@ func TestMeshHeardPurgeReceivers(t *testing.T) {
 	assert.Equal(t, 1, after["aa@12"].NetworkMessages, "what only the purged radio heard no longer counts")
 	assert.Equal(t, 1, after["aa@12"].FloodMessages)
 	assert.Equal(t, before["aa@10"], after["aa@10"], "a pruned hour keeps the count it had")
+	// The comparison too: gone from the hour that is still raw, kept in
+	// the one that is frozen.
+	assert.Equal(t, [3]int{2, 1, 1}, [3]int{before["aa@12"].OthersPackets, before["aa@12"].SharedPackets, before["aa@12"].OtherReceivers})
+	assert.Equal(t, [3]int{0, 0, 0}, [3]int{after["aa@12"].OthersPackets, after["aa@12"].SharedPackets, after["aa@12"].OtherReceivers})
+	assert.Equal(t, 2, after["aa@10"].OthersPackets)
 
 	// A full rollup afterwards does not bring anything back, and a second
 	// purge finds nothing.
@@ -397,6 +410,73 @@ func TestMeshHeardPurgeReceivers(t *testing.T) {
 	raw, hourly, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, rec)
 	require.NoError(t, err)
 	assert.Zero(t, raw+hourly)
+}
+
+// A receiver is compared with what the others heard while it was listening,
+// not with their whole hour.
+func TestMeshHeardCompareIsWhileListening(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	h13 := h12.Add(time.Hour)
+	rec := h13.Add(2 * time.Hour)
+	rxC := "cc" + heardRxA[2:]
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		// A listens 12:10-12:30 and from 12:59:50 through 13:30.
+		heardWin(heardRxA, "b", 1, h12.Add(10*time.Minute), h12.Add(30*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(15*time.Minute), "1111111111111111", 1, 5)),
+		heardWin(heardRxA, "b", 2, h12.Add(59*time.Minute+50*time.Second), h13.Add(30*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(59*time.Minute+58*time.Second), "6666666666666666", 1, 5)),
+		// B listens both hours.
+		heardWin(heardRxB, "b", 1, h12, h13.Add(time.Hour), rec, 0,
+			heardPkt(0, h12.Add(5*time.Minute), "0000000000000000", 1, 5),                // before A listened
+			heardPkt(1, h12.Add(15*time.Minute+time.Second), "1111111111111111", 1, 5),   // both
+			heardPkt(2, h12.Add(20*time.Minute), "2222222222222222", 1, 5),               // A missed it
+			heardPkt(3, h12.Add(30*time.Minute+time.Second), "3333333333333333", 1, 5),   // a second past A's end: within the grace
+			heardPkt(4, h12.Add(30*time.Minute+3*time.Second), "4444444444444444", 1, 5), // three seconds past: A was not listening
+			heardPkt(5, h12.Add(21*time.Minute), "5555555555555555", 3, 2),               // direct: never compared
+			heardPkt(6, h13.Add(time.Second), "6666666666666666", 1, 5),                  // A's copy fell in the hour before
+			heardPkt(7, h13.Add(45*time.Minute), "7777777777777777", 1, 5)),              // after A stopped
+		// C listens 12:40-12:50, while A does not: no overlap with A.
+		heardWin(rxC, "b", 1, h12.Add(40*time.Minute), h12.Add(50*time.Minute), rec, 0),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	got := heardHours(t, s, "", h12, h13.Add(time.Hour))
+
+	a12 := got["aa@12"]
+	assert.Equal(t, 3, a12.OthersPackets, "1111, 2222 and 3333: not 0000, 4444 or the direct one")
+	assert.Equal(t, 1, a12.SharedPackets)
+	assert.Equal(t, 1, a12.OtherReceivers, "B; C listened only while A did not")
+	a13 := got["aa@13"]
+	assert.Equal(t, 1, a13.OthersPackets, "6666, not 7777")
+	assert.Equal(t, 1, a13.SharedPackets, "A heard 6666 two seconds before the hour")
+	b12 := got["bb@12"]
+	assert.Equal(t, 2, b12.OthersPackets, "A's 1111 and 6666")
+	assert.Equal(t, 2, b12.SharedPackets, "both: B's copy of 6666 is a second into the next hour, and counts as heard")
+	assert.Equal(t, 2, b12.OtherReceivers)
+	c12 := got["cc@12"]
+	assert.Equal(t, [3]int{0, 0, 1}, [3]int{c12.OthersPackets, c12.SharedPackets, c12.OtherReceivers}, "B listened meanwhile and heard nothing")
+}
+
+// An answer over the row limit stops at the end of an hour, never with
+// some of an hour's receivers.
+func TestMeshHeardHourlyTruncatesOnAnHour(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h0 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	// 3 receivers through 6,667 hours: 20,001 rows.
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO mesh_heard_hourly (receiver, hour, listening_seconds, updated_at)
+		SELECT r, $1 + h * 3600, 3600, 0 FROM unnest(ARRAY['a','b','c']) AS r, generate_series(0, 6666) AS h`, h0.Unix())
+	require.NoError(t, err)
+	rows, truncated, err := s.MeshHeardHourly(ctx, "", h0, h0.Add(7000*time.Hour))
+	require.NoError(t, err)
+	assert.True(t, truncated)
+	require.Len(t, rows, 19998, "6,666 whole hours")
+	assert.Equal(t, h0.Add(6665*time.Hour), rows[len(rows)-1].Hour)
+	assert.Equal(t, "c", rows[len(rows)-1].Receiver)
 }
 
 // A prune whose cutoff is past all the data (one tick with the clock far

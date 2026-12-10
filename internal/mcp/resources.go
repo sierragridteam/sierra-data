@@ -28,7 +28,7 @@ Public, read-only, keyless hazard/road/weather data for the central Sierra
 - grid_mesh_path(from, to, window?, radius_km?) — an observed route between two nodes or places, hop by hop, with a second route when there is one.
 - grid_mesh_telemetry(node, hours?) — a monitored node's battery, temperature and noise-floor trend.
 - grid_mesh_changes(location?, hours?) — nodes first recorded, expired, back, renamed, or read through a different gateway.
-- grid_mesh_delivery(location?, hours?) — the share of the mesh's traffic each gateway radio and place heard, and the network's message counts.
+- grid_mesh_delivery(location?, hours?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts.
 - search(query) / fetch(id) — the generic pair some clients require by name; thin forms of grid_search and grid_event. Prefer the grid_* tools when you can call them.
 
 ## Severity scale (rank 0–4)
@@ -89,10 +89,12 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   was when read (see its age).
 - "What changed on the mesh today?" — grid_mesh_changes.
 - "How well does the mesh work at <place>?" / "Does <place> hear the traffic?" —
-  grid_mesh_delivery. The share is relative to what SIERRA's few receivers
-  heard together, not to what was sent, and null means unknown (the radio was
-  not listening), never zero. It does not yet say whether a message sent from
-  one place arrives at another.
+  grid_mesh_delivery. A share is relative to what SIERRA's other receivers
+  heard while that radio listened, not to what was sent; these are packets
+  (mostly adverts), not chat messages; null means unknown (not listening, or
+  nobody to compare with), never zero; a place has a best and a worst, not
+  one number. It does not say whether a packet sent from one place arrives
+  at another.
 - "Which nodes cover <place>?" — grid_mesh_status with the place and show=all.
   It lists nodes located in or near the place; radio coverage is not modelled.
 - grid_events with layer=mesh still lists the raw node records (one INFO row

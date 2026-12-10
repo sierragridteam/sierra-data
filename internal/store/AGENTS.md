@@ -638,15 +638,31 @@ them: the bridge lets go of a message once the relay has it.
 | --- | --- | --- |
 | `mesh_heard` | one row per packet received: hash, route, kind, hops, path, signal | `grid.meshcore.heardRetention` (7 days) |
 | `mesh_heard_windows` | one row per stretch a radio listened | the same |
-| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, and the network's distinct flood, channel-text and direct-text messages (the same on every row of the hour) | for good |
+| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, the network's distinct flood, channel-text and direct-text messages (the same on every row of the hour), and the comparison: `others_packets`, `shared_packets`, `other_receivers` | for good |
 
 - **Never content.** No payload, and for a direct message no sender or
   recipient. `receiver` is the radio's public key; no gateway name is stored.
 - **Unknown is not zero.** A receiver has an hourly row when a window of some
   length reaches into the hour, or it has a packet row there. A row with
   zero packets is "listened, heard nothing"; no row is "was not listening".
-  A reader must not fill missing hours with zeros, and a share heard is only
-  meaningful against `listening_seconds`.
+  A reader must not fill missing hours with zeros.
+- **A receiver is compared with the others while it listened.**
+  `others_packets` is the distinct flood hashes another receiver heard
+  inside this one's windows (two seconds' grace at their edges),
+  `shared_packets` those of them this one heard too (anywhere in the hour,
+  five seconds' grace at the hour's edges, since copies of one flood arrive
+  seconds apart), `other_receivers` the other receivers whose windows
+  overlap this one's. The share heard is shared over others; with others 0
+  (alone, or nobody heard anything meanwhile) there is no share, which is
+  unknown and not 1. `network_messages` is NOT the denominator: against the
+  network's whole hour a radio that listened twenty minutes and missed
+  nothing read a third. `compareHeard` reads the floods by `heard_at`
+  (`mesh_heard_heard_at`, the range the counts read), six hours at a time,
+  and holds them in memory: about one small struct per flood copy.
+- **`mesh_heard_state.rolled_up_through`** is the start of the hour the last
+  rollup ran in. Every hour before it is computed from what had arrived;
+  readers leave out the hours from it on, so a rollup that is behind reads
+  as hours missing, not as hours in which little was heard.
 - **A window is `[from_at, to_at)`.** One that ends on the hour does not
   reach into the next. A bridge ends a stretch on its last packet, so
   `InsertMeshHeard` files a record stamped at (or past) its window's end a
@@ -664,7 +680,8 @@ them: the bridge lets go of a message once the relay has it.
   at that grain. `received_at` and `hour` are seconds.
 - **The rollup recomputes whole hours** (`RollupMeshHeard`): every hour
   touched by a row stored since the watermark (`received_at`), for every
-  receiver, because `network_messages` is shared by the hour's rows. It is
+  receiver, because `network_messages` is shared by the hour's rows and
+  each receiver's comparison depends on the others'. It is
   idempotent, so the scheduler's watermark lives in memory and the first tick
   of a term redoes every hour still held raw. Listening time is the union of
   the windows clipped to the hour; a window's `lost` goes to the hour it
@@ -716,16 +733,19 @@ them: the bridge lets go of a message once the relay has it.
   `grid.meshcore.heardForget`: a host asked for their radio's record to be
   removed): its raw and hourly rows are deleted, and the
   hours it had raw rows in that are still above the prune floor are
-  recomputed, so the other receivers' `network_messages` stops counting
-  what only it heard. Hours below the floor keep the `network_messages`
-  they had: the rows that could say what it contributed are gone. This is
+  recomputed, so the other receivers' `network_messages`, `others_packets`
+  and `other_receivers` stop counting it. Hours below the floor keep the
+  counts they had: the rows that could say what it contributed are gone. This is
   the only way rows leave `mesh_heard_hourly`. Excluding a gateway on the
   relay does not reach here; see the root AGENTS.md.
 - `GET /api/v1/mesh/delivery` (`internal/gridapi/mesh_delivery.go`) reads
-  `mesh_heard_hourly` through `MeshHeardHourly`, and `MeshHeardStream` for
-  how current the record is (newest stored stretch, newest rollup). It
-  relies on the rule above: a missing row is unknown, so it never fills one
-  in. The raw tables are read by nothing but the rollup.
+  `mesh_heard_hourly` through `MeshHeardHourly` (over its row limit it
+  cuts on an hour's edge, never mid-hour), `MeshHeardStream` for how
+  current the record is (newest stored stretch, `rolled_up_through`),
+  `MeshHeardReceivers` for every receiver's newest hour (a walk of the
+  primary key, one probe per receiver) and `EventsByID` for their mesh
+  events in one read. It relies on the rule above: a missing row is
+  unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 
 No Tier 1 rollup here yet, deliberately: ~864 rows/day for nine nodes is 315k
 rows a year. `mesh_link_rollup` exists because the advert firehose is orders of

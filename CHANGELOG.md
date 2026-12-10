@@ -21,54 +21,82 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
-## 2026-12-10 (later: how much of the mesh's traffic gateway radios hear)
+## 2026-12-10 (later: how well gateway radios hear the mesh)
 
 ### Added: `GET /api/v1/mesh/delivery`
 
-What SIERRA's gateway radios heard of the mesh's traffic over a window
-(default the last 24 hours, at most 31 days), from the hourly record the
-`mesh.heard` stream feeds. `?place=` keeps the receivers attached to a
-place, `?bucket=` is `hour`, `day` (UTC days) or `window` (one bucket);
-without it a window of up to 72 hours is answered in hours, a longer one in
-days.
+What SIERRA's gateway radios heard over a window (default the last 24
+hours, at most 31 days), from the hourly record the `mesh.heard` stream
+feeds. These are packets, mostly adverts and routine traffic, not chat
+messages.
 
-- `receivers[]`: per receiving radio (`id` is its mesh node id, `name` its
-  advertised name, never a gateway's), buckets with `listeningSeconds`,
-  `packets`, `messages`, `floodMessages`, `channelMessages`,
-  `directMessages`, `lost`, `networkMessages` and `shareHeard`.
-- `places[]`: per place a listed receiver attaches to (or the requested
-  place), buckets with `shareHeard`: per hour the place is credited with its
-  best-hearing receiver.
-- `activity[]`: the network's distinct flooded, channel and direct messages
-  per bucket. Direct messages are a count only.
-- `stream`: `lastReceivedAt` and `lastRollupAt`, so a reader can tell a quiet
-  mesh from a stale record. The hourly figures trail by up to about an hour.
+Request: `?from=&to=`, `?place=`, `?bucket=HOUR|DAY|WINDOW` (an enum; `HOUR`
+for a requested window of up to 72 hours when omitted, else `DAY`; `HOUR` is
+refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
 
-`shareHeard` is relative: of the flooded messages ANY of SIERRA's receivers
-heard, the part this one heard, over the hours it listened at least
-`minListeningSeconds` (1200). It is not a share of what was sent. **Unknown
-is never zero:** a radio that was not listening has no bucket, and
-`shareHeard` is `null` unless an hour was counted and the network heard
-something in it. Radios retired or listed in `grid.meshcore.heardForget` are
-never listed. Whether a message sent from one place reaches another, and
-whether traffic started in the area or passed through, are not published
-yet. Until `meshRelay.telemetry.heard` is switched on the lists are empty
-and `stream.lastReceivedAt` is `null`.
+- **Share heard.** `shareHeard` of a radio is `sharedPackets` over
+  `otherPackets`: of the distinct flooded packets some OTHER receiver heard
+  while this radio was listening, the part it heard too, over the hours it
+  listened at least `minListeningSeconds` (1200). A radio that listened part
+  of an hour is not measured against the whole hour. It is not a share of
+  what was sent.
+- **Unknown is never zero, and never one.** A radio that was not listening
+  has no bucket. `shareHeard` is `null` when no other receiver heard
+  anything while it listened, which includes a radio that listened alone.
+  `otherReceivers` says how many it was compared with.
+- `receivers[]`: per listed radio (`id` is its mesh node id, `name` its
+  advertised name, never a gateway's), `lastHeardHour` (its newest hour on
+  record, at any time) and buckets with `hours`, `hoursCounted`, `packets`,
+  `distinctPackets`, `floodPackets`, `lost`, `otherPackets`,
+  `sharedPackets`, `otherReceivers`, `shareHeard`. How long a radio listened
+  and what kinds of packet it heard are not published per radio. A radio in
+  scope with nothing in the window is listed with no buckets.
+- `places[]`: no single share. Per bucket `receivers` (those with a share),
+  `shareHeardBest`, `shareHeardWorst`, `hoursCounted` and `otherReceivers`
+  (the fewest any of them was compared with).
+- `scope`: how `place` chose receivers. `ATTACHED` for an area, county or
+  highway (the radios whose mesh node attaches to it), `RADIUS` with
+  `radiusKm` for a town (the radios whose shared position is within it),
+  `ALL` without `place`. A radio that shares no position is in no place.
+- `activity[]`: what all receivers heard together per bucket, network-wide:
+  `hours`, `receivers`, `receiverHours`, `floodPackets`, `channelPackets`,
+  `directPackets`. Direct text is a count only.
+- `stream`: `lastReceivedAt` and `rolledUpThrough`. Only whole hours before
+  `rolledUpThrough` are ever answered, and never the hour in progress, so a
+  record that is behind reads as hours missing, not as hours in which little
+  was heard. `from` and `to` in the answer are the bounds it covers; when
+  `truncated`, `to` is the whole hour the answer stops at.
+- Never listed: a radio the Grid holds no mesh node for, one that is retired
+  and one in `grid.meshcore.heardForget`. What an unlisted radio heard still
+  counts in `activity` and in the others' `otherPackets`. A forgotten radio
+  leaves the counts of the hours still held raw (about a week); older hours
+  keep what it contributed to the others' figures.
 
-### Added: `shareHeard` on the place summary's `comms` domain
+Whether a packet sent from one place reaches another, and whether traffic
+started in the area or passed through, are not published. Until
+`meshRelay.telemetry.heard` is switched on the lists are empty and both
+`stream` fields are `null`.
+
+### Added: `meshHeard` on the place summary's `comms` domain
 
 `GET /api/v1/places/{place}/summary`: every `domains[]` entry gains
-`shareHeard`, a number from 0 to 1 on `comms` when a gateway radio of the
-place listened long enough in the last 24 hours, and `null` otherwise and on
-every other domain. It does not move `mode`, `status`, `activeCount` or the
-summary's counts. Additive.
+`meshHeard`, `null` except on `comms` when at least one gateway radio of the
+place has a share over the last 24 whole hours: `{best, worst, receivers,
+hoursCounted, comparedWith, asOf}`. A range, not one number: `best` and
+`worst` are the highest and lowest share among the place's radios,
+`comparedWith` the fewest other receivers any was measured against, `asOf`
+the end of the newest hour counted. A town takes the radios within 10 km.
+It does not move `mode`, `status`, `activeCount` or the summary's counts,
+and may be up to a minute old. Additive.
 
 ### Added: MCP tool `grid_mesh_delivery`
 
-A view of the route above (one `window` bucket): each gateway radio's and
-place's share heard as a percentage, `null` with `share_unknown_because`
-when it is unknown, the network's message counts, and how current the
-record is.
+A view of the route above (one `WINDOW` bucket): each gateway radio's share
+heard to three decimals with a wording that never rounds a small share to 0
+or a large one to 100, `null` with `share_unknown_because` when it is
+unknown, how many receivers it was compared with, each place's best and
+worst, the network's packet counts, and how current the record is (`stale`
+is the tool's own two-hour line over the API's `stream` times).
 
 ## 2026-12-10 (later: an ingest stream for what gateway radios hear)
 

@@ -9,35 +9,43 @@ import (
 	"time"
 )
 
-// grid_mesh_delivery: how much of the mesh's traffic SIERRA's gateway radios
-// heard. A view of GET /api/v1/mesh/delivery (one `window` bucket), with the
-// reading a model would otherwise get wrong said in the data: unknown is not
-// zero, the share is relative to what the receivers heard together, and with
-// few receivers that is a small sample.
+// grid_mesh_delivery: how well SIERRA's gateway radios hear the mesh. A
+// view of GET /api/v1/mesh/delivery (one WINDOW bucket), with the reading a
+// model would otherwise get wrong said in the data: unknown is not zero, a
+// share is measured against the other receivers only, a place has a range
+// and no single number, and against one or two receivers a share says
+// little.
 
 const (
 	deliveryMaxHours     = 744
 	deliveryMaxReceivers = 20
 	deliveryMaxPlaces    = 12
-	// deliveryStaleAfter is how old the newest stored stretch may be before
-	// the result says the record may be behind: the relay posts every few
-	// seconds and the figures are recomputed about hourly.
+	// deliveryStaleAfter is how far behind the record may be before the
+	// result marks it stale. It is this tool's presentation, not the
+	// API's: the API gives the two times (stream.lastReceivedAt,
+	// stream.rolledUpThrough) and draws no line. The relay posts every few
+	// seconds and the figures are computed about hourly, so two hours is
+	// one missed run with room.
 	deliveryStaleAfter = 2 * time.Hour
+	// deliveryThin is the number of other receivers at or under which a
+	// share is called a thin comparison.
+	deliveryThin = 2
 )
 
 func (s *Server) deliveryTool() tool {
 	return tool{
 		Name: "grid_mesh_delivery",
-		Description: "How well SIERRA's gateway radios hear the mesh: for each receiving radio and each place, the SHARE HEARD " +
-			"over a window (default the last 24 h), plus how many distinct messages the network of receivers heard (flooded, channel, " +
-			"direct). The share is relative: of the flooded messages that ANY of SIERRA's receivers heard, the part this radio or place " +
-			"heard. It is not a share of what was sent (a message none of them heard is in no count), and with only a few receivers it " +
-			"is a small sample. A radio that was not listening is UNKNOWN, never 0: its share is null with the reason, and 0% is only " +
-			"said of a radio that listened and heard none of what the others did. Records hold which packet, its path and signal, " +
-			"never message content; direct messages are counted only. Whether a message sent from one place reaches another, and " +
-			"whether traffic started in the area or passed through, are not published yet. Use grid_mesh_status for which nodes were " +
-			"heard from and grid_mesh_path for an observed route.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name (an area, county or corridor; a town is a point and no radio attaches to it). Omit for every receiver"},"hours":{"type":"integer","description":"window ending now. Default 24, max 744 (31 days)"}}}`),
+		Description: "How well SIERRA's gateway radios hear the mesh over a window (default the last 24 h). For each receiving radio, the " +
+			"SHARE HEARD: of the distinct flooded packets that some OTHER receiver heard while this radio was listening, the part it " +
+			"heard too. These are packets, mostly adverts and routine traffic, not chat messages. The share is relative to the other " +
+			"receivers, not to what was sent (a packet none of them heard is in no count), and compared_with_receivers says how many " +
+			"that was: against one or two it says little. UNKNOWN is never 0: a radio that was not listening, or listened alone, has a " +
+			"null share with the reason; 0 is only said of a radio that listened and heard none of what the others did. A place has no " +
+			"single share: it gets the best and the worst of its radios. A town takes the radios within 10 km. Also the network's " +
+			"distinct packet counts (flooded, channel text, direct text; direct is a count only). Whether a packet sent from one place " +
+			"reaches another, and whether traffic started in the area or passed through, are not published. Use grid_mesh_status for " +
+			"which nodes were heard from and grid_mesh_path for an observed route.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name: an area, county or corridor takes the radios attached to it, a town the radios within 10 km of it. Omit for every receiver"},"hours":{"type":"integer","description":"window ending now. Default 24, max 744 (31 days)"}}}`),
 		Handler:     s.handleMeshDelivery,
 	}
 }
@@ -51,8 +59,7 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		hours = deliveryMaxHours
 	}
 	now := s.now()
-	from := now.Add(-time.Duration(hours) * time.Hour)
-	q := url.Values{"bucket": {"window"}, "from": {stamp(from)}, "to": {stamp(now)}}
+	q := url.Values{"bucket": {"WINDOW"}, "from": {stamp(now.Add(-time.Duration(hours) * time.Hour))}, "to": {stamp(now)}}
 	loc := strings.TrimSpace(argStr(args, "location"))
 	if loc != "" {
 		slug, _, err := s.resolvePlace(ctx, loc)
@@ -68,67 +75,103 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	if err != nil {
 		return nil, fmt.Errorf("mesh delivery unavailable: %w", err)
 	}
-	minListen, _ := body["minListeningSeconds"].(float64)
+	minListen := int(num(body["minListeningSeconds"]))
+	// The window is the API's: whole hours, ending where its record does.
+	from, to := parseTime(body["from"]), parseTime(body["to"])
+	covered := 0
+	if to.After(from) {
+		covered = int(to.Sub(from) / time.Hour)
+	}
 	out := map[string]interface{}{
 		"resolved": true, "as_of": stamp(now),
-		"window": map[string]interface{}{"from": stamp(parseTime(body["from"])), "to": stamp(now), "hours": hours},
-		"basis": fmt.Sprintf("Share heard is relative: of the distinct flooded messages that any of SIERRA's receivers heard in an hour, "+
-			"the part this radio (or, for a place, its best-hearing radio that hour) heard, over the hours it listened at least %d minutes. "+
-			"It is not a share of what was sent. null means unknown (not listening, or not long enough), never 0.", int(minListen)/60),
-		"not_published_yet": "Whether a message sent from one place reaches another, and whether traffic started in the area or passed through.",
+		"window": map[string]interface{}{"from": stamp(from), "to": stamp(to), "hours_covered": covered, "hours_asked": hours,
+			"note": "Whole hours only; the hour in progress and hours the record has not been computed for are left out."},
+		"basis": fmt.Sprintf("Share heard is relative to the other receivers: of the distinct flooded packets that another of SIERRA's "+
+			"receivers heard while this radio was listening, the part it heard too, over the hours it listened at least %d minutes. "+
+			"These are packets (mostly adverts), not chat messages, and it is not a share of what was sent. null means unknown "+
+			"(not listening, or nobody to compare with), never 0 and never 100%%.", minListen/60),
+		"not_published": "Whether a packet sent from one place reaches another, and whether traffic started in the area or passed through.",
+	}
+	scope, _ := body["scope"].(map[string]interface{})
+	switch argStr(scope, "kind") {
+	case "RADIUS":
+		out["scope"] = fmt.Sprintf("gateway radios that share a position within %g km of the place", num(scope["radiusKm"]))
+	case "ATTACHED":
+		out["scope"] = "gateway radios whose shared position is inside the place"
+	default:
+		out["scope"] = "every listed gateway radio"
+	}
+	if t, _ := body["truncated"].(bool); t {
+		out["truncated"] = fmt.Sprintf("The window held more than one answer carries: this one stops at %s. Ask for fewer hours.", stamp(to))
 	}
 
 	// How current the record is: a quiet mesh and a stale record look alike
 	// without it.
 	stream, _ := body["stream"].(map[string]interface{})
-	record := map[string]interface{}{"last_received_at": nil, "last_rollup_at": nil}
+	record := map[string]interface{}{"last_received_at": nil, "computed_through": nil, "stale": false,
+		"stale_rule": fmt.Sprintf("this tool calls the record stale when either time is more than %s behind", ageText(deliveryStaleAfter))}
 	last := parseTime(stream["lastReceivedAt"])
+	through := parseTime(stream["rolledUpThrough"])
 	if !last.IsZero() {
 		record["last_received_at"] = stamp(last)
 		record["last_received_ago"] = ageText(now.Sub(last))
 	}
-	if at := parseTime(stream["lastRollupAt"]); !at.IsZero() {
-		record["last_rollup_at"] = stamp(at)
-		record["last_rollup_ago"] = ageText(now.Sub(at))
+	if !through.IsZero() {
+		record["computed_through"] = stamp(through)
 	}
 	switch {
 	case last.IsZero():
+		record["stale"] = true
 		record["note"] = "The Grid holds no recent record from any gateway radio: reporting may be switched off, or nothing has reported for days. " +
 			"Nothing below describes the mesh as it is now."
 	case now.Sub(last) > deliveryStaleAfter:
+		record["stale"] = true
 		record["note"] = "No gateway radio has reported for " + ageText(now.Sub(last)) + ": the recent hours are missing, which is unknown, not quiet."
+	case through.IsZero() || now.Sub(through) > deliveryStaleAfter:
+		record["stale"] = true
+		record["note"] = "Radios are reporting but the hourly figures have not been computed for the recent hours: they are missing here, which is unknown, not quiet."
 	default:
-		record["note"] = "The hourly figures are recomputed about once an hour, so the last hour or so can be missing."
+		record["note"] = "The hourly figures are computed about once an hour, for whole hours."
 	}
 	out["record"] = record
 
-	receivers := asArray(body["receivers"])
 	rows := []interface{}{}
-	withShare := 0
-	for _, v := range receivers {
+	withShare, onRecord := 0, 0
+	thinnest := -1
+	for _, v := range asArray(body["receivers"]) {
 		r, _ := v.(map[string]interface{})
-		b := firstBucket(r)
-		if b == nil {
-			continue
-		}
 		key := strings.TrimPrefix(argStr(r, "id"), "meshcore:")
 		name := argStr(r, "name")
 		if name == "" {
-			name = "uncatalogued node " + shortID(key)
+			name = "unnamed node " + shortID(key)
 		}
-		row := map[string]interface{}{
-			"name": name, "short_id": shortID(key),
-			"listened_hours":  round(num(b["listeningSeconds"])/3600, 1),
-			"hours_on_record": int(num(b["hours"])), "hours_counted": int(num(b["hoursCounted"])),
-			"heard": map[string]interface{}{"flood_messages": int(num(b["floodMessages"])), "channel_messages": int(num(b["channelMessages"])),
-				"direct_messages": int(num(b["directMessages"])), "packets": int(num(b["packets"])), "not_recorded": int(num(b["lost"]))},
+		row := map[string]interface{}{"name": name, "short_id": shortID(key)}
+		b := firstBucket(r)
+		if b == nil {
+			row["hours_on_record"] = 0
+			row["share_heard"] = nil
+			row["share_unknown_because"] = "it has no listening on record in the window" + lastOnRecord(r, now)
+			rows = append(rows, row)
+			continue
 		}
+		onRecord++
+		row["hours_on_record"] = int(num(b["hours"]))
+		row["hours_counted"] = int(num(b["hoursCounted"]))
+		row["heard"] = map[string]interface{}{"packets": int(num(b["packets"])), "distinct_packets": int(num(b["distinctPackets"])),
+			"flood_packets": int(num(b["floodPackets"])), "not_recorded": int(num(b["lost"]))}
 		if sh, ok := b["shareHeard"].(float64); ok {
-			row["share_heard_percent"] = round(sh*100, 0)
+			others := int(num(b["otherReceivers"]))
+			row["share_heard"] = round(sh, 3)
+			row["share_heard_text"] = shareText(sh)
+			row["of_other_receivers_packets"] = int(num(b["otherPackets"]))
+			row["compared_with_receivers"] = others
 			withShare++
+			if thinnest < 0 || others < thinnest {
+				thinnest = others
+			}
 		} else {
-			row["share_heard_percent"] = nil
-			row["share_unknown_because"] = shareUnknown(b, int(minListen))
+			row["share_heard"] = nil
+			row["share_unknown_because"] = shareUnknown(b, minListen)
 		}
 		rows = append(rows, row)
 	}
@@ -143,23 +186,30 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	for _, v := range asArray(body["places"]) {
 		p, _ := v.(map[string]interface{})
 		row := map[string]interface{}{"place": argStr(p, "placeName"), "slug": argStr(p, "place")}
-		if b := firstBucket(p); b != nil {
-			row["receivers"] = int(num(b["receivers"]))
+		b := firstBucket(p)
+		best, ok := b["shareHeardBest"].(float64)
+		worst, _ := b["shareHeardWorst"].(float64)
+		switch {
+		case b == nil:
+			row["receivers_with_a_share"] = 0
+			row["share_heard_best"], row["share_heard_worst"] = nil, nil
+			row["share_unknown_because"] = "no gateway radio of this place listened in the window"
+		case !ok:
+			row["receivers_with_a_share"] = 0
 			row["hours_counted"] = int(num(b["hoursCounted"]))
-			if sh, ok := b["shareHeard"].(float64); ok {
-				row["share_heard_percent"] = round(sh*100, 0)
-			} else {
-				row["share_heard_percent"] = nil
-				row["share_unknown_because"] = "no radio here listened long enough in an hour the network heard something"
-			}
-		} else {
-			row["receivers"] = 0
-			row["share_heard_percent"] = nil
-			row["share_unknown_because"] = "no gateway radio attached to this place listened in the window"
+			row["share_heard_best"], row["share_heard_worst"] = nil, nil
+			row["share_unknown_because"] = "no radio here could be compared with another: none listened long enough while another receiver heard something"
+		default:
+			row["receivers_with_a_share"] = int(num(b["receivers"]))
+			row["hours_counted"] = int(num(b["hoursCounted"]))
+			row["share_heard_best"], row["share_heard_best_text"] = round(best, 3), shareText(best)
+			row["share_heard_worst"], row["share_heard_worst_text"] = round(worst, 3), shareText(worst)
+			row["compared_with_receivers"] = int(num(b["otherReceivers"]))
 		}
 		places = append(places, row)
 	}
 	if len(places) > deliveryMaxPlaces {
+		out["more_places"] = fmt.Sprintf("%d more places not shown: ask for one by location", len(places)-deliveryMaxPlaces)
 		places = places[:deliveryMaxPlaces]
 	}
 	out["places"] = places
@@ -167,12 +217,12 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	if act := asArray(body["activity"]); len(act) > 0 {
 		a, _ := act[0].(map[string]interface{})
 		out["network_heard"] = map[string]interface{}{
-			"hours_with_a_listener": int(num(a["hours"])), "of_hours": hours,
-			"most_receivers_in_an_hour": int(num(a["receivers"])),
-			"flood_messages":            int(num(a["floodMessages"])), "channel_messages": int(num(a["channelMessages"])),
-			"direct_messages": int(num(a["directMessages"])),
-			"note": "Distinct messages all receivers heard together, counted per hour and summed. Direct messages are a count only, " +
-				"and most cross too few radios to be heard at all.",
+			"hours_with_a_listener": int(num(a["hours"])), "of_hours": covered,
+			"receivers": int(num(a["receivers"])), "receiver_hours": int(num(a["receiverHours"])),
+			"flood_packets": int(num(a["floodPackets"])), "channel_text_packets": int(num(a["channelPackets"])),
+			"direct_text_packets": int(num(a["directPackets"])),
+			"note": "Distinct packets all receivers heard together, network-wide whatever the location, counted per hour and summed; " +
+				"receivers not listed above are in these counts. Direct text is a count only, and most crosses too few radios to be heard at all.",
 		}
 	} else {
 		out["network_heard"] = nil
@@ -180,15 +230,16 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 
 	switch {
 	case len(rows) == 0 && loc != "":
-		out["answer"] = "UNKNOWN: no gateway radio attached to this place listened in the window. A town is a point and no radio attaches to it: " +
-			"ask for its area or county, or omit location for every receiver. This says nothing about how well the mesh works there."
+		out["answer"] = "UNKNOWN: no gateway radio of this place has ever reported listening. This says nothing about how well the mesh works there."
 	case len(rows) == 0:
-		out["answer"] = "UNKNOWN: no gateway radio has a listening record in the window. That is a missing record, not a silent mesh."
+		out["answer"] = "UNKNOWN: no gateway radio has a listening record. That is a missing record, not a silent mesh."
+	case onRecord == 0:
+		out["answer"] = fmt.Sprintf("UNKNOWN: %d gateway radios are known here but none has listening on record in the window. That is a missing record, not a silent mesh.", len(rows))
 	case withShare == 0:
-		out["answer"] = fmt.Sprintf("UNKNOWN: %d gateway radios are on record but none listened long enough, in an hour the network heard something, to give a share.", len(rows))
+		out["answer"] = fmt.Sprintf("UNKNOWN: %d gateway radios listened in the window but none could be compared with another receiver.", onRecord)
 	default:
-		out["answer"] = fmt.Sprintf("%d of %d gateway radios on record have a share heard for the window. Read each as relative to what these "+
-			"receivers heard together; %s", withShare, len(rows), sampleCaveat(len(receivers)))
+		out["answer"] = fmt.Sprintf("%d of %d gateway radios that listened in the window have a share heard. Read each as relative to the other "+
+			"receivers; %s", withShare, onRecord, sampleCaveat(thinnest))
 	}
 	return out, nil
 }
@@ -206,17 +257,48 @@ func num(v interface{}) float64 {
 	return f
 }
 
-// shareUnknown says why a receiver on record has no share.
-func shareUnknown(b map[string]interface{}, minListen int) string {
-	if num(b["hoursCounted"]) == 0 {
-		return fmt.Sprintf("it listened less than %d minutes in every hour on record", minListen/60)
+// shareText is a share as a percentage a reader cannot take for an exact 0
+// or 100: 0.004 is "under 1%", not "0%".
+func shareText(sh float64) string {
+	switch {
+	case sh <= 0:
+		return "0%"
+	case sh < 0.01:
+		return "under 1%"
+	case sh >= 1:
+		return "100%"
+	case sh > 0.99:
+		return "over 99%"
 	}
-	return "the network of receivers heard no flooded message in the hours it listened"
+	return fmt.Sprintf("%d%%", int(round(sh*100, 0)))
 }
 
-func sampleCaveat(receivers int) string {
-	if receivers <= 3 {
-		return fmt.Sprintf("with only %d receiving, the comparison is thin: a high share can mean the others heard little.", receivers)
+// lastOnRecord says when a receiver with nothing in the window last had an
+// hour on record.
+func lastOnRecord(r map[string]interface{}, now time.Time) string {
+	at := parseTime(r["lastHeardHour"])
+	if at.IsZero() {
+		return ""
 	}
-	return fmt.Sprintf("%d receivers is still a small sample of the mesh.", receivers)
+	return fmt.Sprintf(" (last on record in the hour from %s, %s ago)", stamp(at), ageText(now.Sub(at)))
+}
+
+// shareUnknown says why a receiver on record has no share.
+func shareUnknown(b map[string]interface{}, minListen int) string {
+	switch {
+	case num(b["hoursCounted"]) == 0:
+		return fmt.Sprintf("it listened less than %d minutes in every hour on record", minListen/60)
+	case num(b["otherReceivers"]) == 0:
+		return "no other receiver was listening while it was: there is nothing to compare it with"
+	}
+	return "no other receiver heard a flooded packet while it was listening"
+}
+
+// sampleCaveat words the comparison's size from the fewest other receivers
+// any listed share was measured against (the API's otherReceivers).
+func sampleCaveat(others int) string {
+	if others <= deliveryThin {
+		return fmt.Sprintf("at least one was compared with only %d other receiver(s), which is thin: a high share can mean the other heard little.", others)
+	}
+	return fmt.Sprintf("each was compared with at least %d other receivers, still a small sample of the mesh.", others)
 }

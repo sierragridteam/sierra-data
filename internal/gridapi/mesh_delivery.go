@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -13,18 +15,27 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/meshcore"
+	"github.com/sierragridteam/sierra-data/internal/lib/geojson"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
 // Mesh delivery: what SIERRA's gateway radios heard (mesh_heard_hourly), as
-// the share of the network's traffic each receiver and each place heard.
+// the share each receiver heard of what the OTHER receivers heard while it
+// was listening.
 //
-// One rule shapes everything here: a receiver that was not listening is
-// UNKNOWN, never zero. The store keeps it (an hour nobody listened in has no
-// row), and nothing below may undo it: a bucket exists only where a row
-// does, and a share is nil unless an hour was counted and the network heard
-// something in it. A share of 0 is a statement: it listened and heard none
-// of what the others heard.
+// Two rules shape everything here.
+//
+// A receiver that was not listening is UNKNOWN, never zero. The store keeps
+// it (an hour nobody listened in has no row), and nothing below may undo
+// it: a bucket exists only where a row does, and a share is nil unless
+// another receiver heard something while this one listened. A share of 0
+// is a statement: it listened and heard none of what the others heard
+// meanwhile. A receiver that listened alone has no share: not 1.
+//
+// A record that is behind is ABSENT, never low. Only whole hours the rollup
+// has passed are read (mesh_heard_state.rolled_up_through), so the hour in
+// progress and the hours of a rollup that has stopped do not read as hours
+// in which little was heard.
 
 const (
 	// defaultDeliveryWindow is the window with no from/to.
@@ -33,20 +44,20 @@ const (
 	maxDeliveryWindow = 31 * 24 * time.Hour
 	// deliveryHourlyUpTo is the longest window answered in hours by default.
 	deliveryHourlyUpTo = 72 * time.Hour
+	// maxDeliveryHourly is the longest window answered in hours at all.
+	maxDeliveryHourly = 7 * 24 * time.Hour
 	// deliveryMinListening is how much of an hour a receiver must have
-	// listened for the hour to count toward a share. Under it, what it
-	// heard is a sample of part of the hour set against the network's whole
-	// hour, and the share would read low for a reason that is not radio.
-	// (Above it the same bias remains, smaller: a receiver that listened 40
-	// minutes is still measured against 60. Scaling by listening time was
-	// the alternative; it assumes traffic is even across the hour.)
+	// listened for the hour to count toward a share. The comparison is
+	// already limited to what others heard WHILE it listened, so this is
+	// not a correction for partial hours: it keeps a share from being made
+	// of the handful of packets of a few minutes.
 	deliveryMinListening = 20 * 60
-)
-
-const (
-	bucketHour   = "HOUR"
-	bucketDay    = "DAY"
-	bucketWindow = "WINDOW"
+	// defaultDeliveryRadiusKm and maxDeliveryRadiusKm bound the radius
+	// around a point place (a town), which no mesh node attaches to.
+	defaultDeliveryRadiusKm = 10.0
+	maxDeliveryRadiusKm     = 50.0
+	// summaryHeardTTL is how long a place's summary figures are reused.
+	summaryHeardTTL = time.Minute
 )
 
 // GetMeshDelivery returns what gateway radios heard over a window.
@@ -66,17 +77,29 @@ func (g *GridServer) GetMeshDelivery(ctx context.Context, req *gridv1.GetMeshDel
 	if to.Sub(from) > maxDeliveryWindow {
 		from = to.Add(-maxDeliveryWindow)
 	}
-	from = from.UTC().Truncate(time.Hour)
-	bucket := strings.ToUpper(strings.TrimSpace(req.GetBucket()))
+	// The bucket follows the window that was asked for, before any hour is
+	// rounded away: 72 hours ending at half past is still 72 hours.
+	bucket := req.GetBucket()
 	switch bucket {
-	case "":
-		bucket = bucketHour
+	case gridv1.MeshDeliveryBucketSize_MESH_DELIVERY_BUCKET_SIZE_UNSPECIFIED:
+		bucket = gridv1.MeshDeliveryBucketSize_HOUR
 		if to.Sub(from) > deliveryHourlyUpTo {
-			bucket = bucketDay
+			bucket = gridv1.MeshDeliveryBucketSize_DAY
 		}
-	case bucketHour, bucketDay, bucketWindow:
+	case gridv1.MeshDeliveryBucketSize_HOUR:
+		if to.Sub(from) > maxDeliveryHourly {
+			return nil, invalidErr(errors.New("bucket HOUR answers at most 7 days: ask for DAY or a shorter window"))
+		}
+	case gridv1.MeshDeliveryBucketSize_DAY, gridv1.MeshDeliveryBucketSize_WINDOW:
 	default:
-		return nil, invalidErr(fmt.Errorf("bucket %q: want hour, day or window", req.GetBucket()))
+		return nil, invalidErr(fmt.Errorf("bucket %d: want HOUR, DAY or WINDOW", int32(bucket)))
+	}
+	radius := req.GetRadiusKm()
+	if math.IsNaN(radius) || radius < 0 || radius > maxDeliveryRadiusKm {
+		return nil, invalidErr(fmt.Errorf("radiusKm must be between 0 and %g", maxDeliveryRadiusKm))
+	}
+	if radius == 0 {
+		radius = defaultDeliveryRadiusKm
 	}
 	var place *gridv1.Place
 	if p := strings.TrimSpace(req.GetPlace()); p != "" {
@@ -89,16 +112,10 @@ func (g *GridServer) GetMeshDelivery(ctx context.Context, req *gridv1.GetMeshDel
 			return nil, internalErr(ctx, err)
 		}
 	}
-
-	d, err := g.svc.meshDelivery(ctx, from, to, bucket, place)
+	d, _, err := g.svc.meshDelivery(ctx, from, to, now, bucket, place, radius)
 	if err != nil {
 		return nil, internalErr(ctx, err)
 	}
-	lastReceived, lastRollup, err := g.svc.Store.MeshHeardStream(ctx)
-	if err != nil {
-		return nil, internalErr(ctx, err)
-	}
-	d.Stream = &gridv1.MeshDeliveryStream{LastReceivedAt: tsOrNil(lastReceived), LastRollupAt: tsOrNil(lastRollup)}
 	return d, nil
 }
 
@@ -106,73 +123,127 @@ func (g *GridServer) GetMeshDelivery(ctx context.Context, req *gridv1.GetMeshDel
 type deliveryNode struct {
 	name     string
 	placeIDs []string
+	lat, lng float64
+	located  bool
+	last     time.Time // the newest hour on record, any time
 }
 
-// meshDelivery builds the answer but for its stream block. With place set,
-// receivers and places are that place's; activity stays the network's.
-func (s *Service) meshDelivery(ctx context.Context, from, to time.Time, bucket string, place *gridv1.Place) (*gridv1.MeshDelivery, error) {
-	rows, truncated, err := s.Store.MeshHeardHourly(ctx, "", from, to)
+// meshDelivery builds the answer for the whole hours of [from, to) that the
+// rollup has passed. With place set, receivers and places are that place's;
+// activity stays the network's. The second result is, per place id, the end
+// of the newest counted hour of a receiver that has a share there.
+func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, bucket gridv1.MeshDeliveryBucketSize, place *gridv1.Place, radiusKm float64) (*gridv1.MeshDelivery, map[string]time.Time, error) {
+	lastReceived, through, err := s.Store.MeshHeardStream(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	rows = s.withoutUnlisted(rows)
-	nodes, err := s.deliveryNodes(ctx, rows)
+	// Whole hours: the start moves back to its hour, the end back to its
+	// hour and never past the hour in progress, then to what the rollup
+	// has passed. A window with nothing left covers nothing: from == to.
+	from = from.UTC().Truncate(time.Hour)
+	if to.After(now) {
+		to = now
+	}
+	to = to.UTC().Truncate(time.Hour)
+	if through.Before(to) {
+		to = through
+	}
+	if to.Before(from) {
+		to = from
+	}
+
+	var rows []store.MeshHeardHour
+	truncated := false
+	if from.Before(to) {
+		rows, truncated, err = s.Store.MeshHeardHourly(ctx, "", from, to)
+		if err != nil {
+			return nil, nil, err
+		}
+		if truncated {
+			// The store cut on an hour's edge: the answer ends there.
+			to = from
+			if len(rows) > 0 {
+				to = rows[len(rows)-1].Hour.Add(time.Hour)
+			}
+		}
+	}
+	nodes, err := s.deliveryNodes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	start := bucketStarts(bucket, from)
 
-	out := &gridv1.MeshDelivery{
-		From: timestamppb.New(from.UTC()), To: timestamppb.New(to.UTC()), Bucket: bucket,
-		MinListeningSeconds: deliveryMinListening, Truncated: truncated,
-		Receivers: []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
-		Activity: deliveryActivity(rows, start),
-	}
-
-	inPlace := func(receiver string) bool {
-		if place == nil {
-			return true
-		}
-		for _, id := range nodes[receiver].placeIDs {
-			if id == place.GetId() {
-				return true
+	scope := &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ALL}
+	inScope := func(deliveryNode) bool { return true }
+	if place != nil {
+		geom, _ := geojson.Parse(place.GetGeometry().GetGeojson())
+		if geom != nil && geom.Type == "Point" {
+			// A town is a point and no node attaches to it: take the
+			// radios that say they are near it.
+			scope = &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_RADIUS, RadiusKm: wrapperspb.Double(radiusKm)}
+			inScope = func(n deliveryNode) bool {
+				return n.located && geojson.MetersBetween(n.lat, n.lng, geom.Point.Lat(), geom.Point.Lng()) <= radiusKm*1000
+			}
+		} else {
+			scope = &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ATTACHED}
+			inScope = func(n deliveryNode) bool {
+				for _, id := range n.placeIDs {
+					if id == place.GetId() {
+						return true
+					}
+				}
+				return false
 			}
 		}
-		return false
 	}
+
+	out := &gridv1.MeshDelivery{
+		From: timestamppb.New(from), To: timestamppb.New(to), Bucket: bucket,
+		MinListeningSeconds: deliveryMinListening, Truncated: truncated, Scope: scope,
+		Receivers: []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
+		// Every row, listed receiver or not: the network's figures on a
+		// row already include what every receiver heard.
+		Activity: deliveryActivity(rows, start),
+		Stream:   &gridv1.MeshDeliveryStream{LastReceivedAt: tsOrNil(lastReceived), RolledUpThrough: tsOrNil(through)},
+	}
+
 	byReceiver := map[string][]store.MeshHeardHour{}
 	for _, r := range rows {
-		if inPlace(r.Receiver) {
+		if n, ok := nodes[r.Receiver]; ok && inScope(n) {
 			byReceiver[r.Receiver] = append(byReceiver[r.Receiver], r)
 		}
 	}
-	receivers := make([]string, 0, len(byReceiver))
-	for k := range byReceiver {
-		receivers = append(receivers, k)
+	receivers := make([]string, 0, len(nodes))
+	for k, n := range nodes {
+		if inScope(n) {
+			receivers = append(receivers, k)
+		}
 	}
 	sort.Strings(receivers)
+	buckets := map[string][]*gridv1.MeshDeliveryBucket{}
 	for _, k := range receivers {
 		n := nodes[k]
 		ids := n.placeIDs
 		if ids == nil {
 			ids = []string{}
 		}
+		buckets[k] = receiverBuckets(byReceiver[k], start)
 		out.Receivers = append(out.Receivers, &gridv1.MeshDeliveryReceiver{
 			Id: meshcore.EventIDPrefix + k, Name: n.name, PlaceIds: ids,
-			Buckets: receiverBuckets(byReceiver[k], start),
+			Buckets: buckets[k], LastHeardHour: tsOrNil(n.last),
 		})
 	}
 
 	// Places: the requested one (listed even with no receiver, so "nothing
-	// here listens" is an answer), or every place a listed receiver is in.
-	byPlace := map[string][]store.MeshHeardHour{}
+	// here listens" is an answer), or every place a listed receiver
+	// attaches to.
+	byPlace := map[string][]string{}
 	if place != nil {
-		byPlace[place.GetId()] = nil
-	}
-	for _, k := range receivers {
-		for _, id := range nodes[k].placeIDs {
-			if place == nil || id == place.GetId() {
-				byPlace[id] = append(byPlace[id], byReceiver[k]...)
+		byPlace[place.GetId()] = receivers
+	} else {
+		for _, k := range receivers {
+			for _, id := range nodes[k].placeIDs {
+				byPlace[id] = append(byPlace[id], k)
 			}
 		}
 	}
@@ -181,245 +252,295 @@ func (s *Service) meshDelivery(ctx context.Context, from, to time.Time, bucket s
 		placeIDs = append(placeIDs, id)
 	}
 	sort.Strings(placeIDs)
+	newest := map[string]time.Time{}
 	for _, id := range placeIDs {
 		p := place
-		if p == nil || p.GetId() != id {
+		if p == nil {
 			p, err = s.Store.GetPlace(ctx, id)
 			if errors.Is(err, store.ErrNotFound) {
 				continue // an attachment to a place since removed
 			}
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
+		pb, last := placeBuckets(byPlace[id], byReceiver, buckets, start)
+		if !last.IsZero() {
+			newest[p.GetId()] = last
+		}
 		out.Places = append(out.Places, &gridv1.MeshDeliveryPlace{
-			PlaceId: p.GetId(), Place: p.GetSlug(), PlaceName: p.GetName(),
-			Buckets: placeBuckets(byPlace[id], start),
+			PlaceId: p.GetId(), Place: p.GetSlug(), PlaceName: p.GetName(), Buckets: pb,
 		})
 	}
-	return out, nil
+	return out, newest, nil
 }
 
-// placeShareHeard is the share heard at a place over the 24 hours to now,
-// as one bucket: nil when no receiver of the place had a counted hour or
-// the network heard nothing in them (unknown, not zero).
-func (s *Service) placeShareHeard(ctx context.Context, place *gridv1.Place, now time.Time) (*wrapperspb.DoubleValue, error) {
-	from := now.Add(-defaultDeliveryWindow).UTC().Truncate(time.Hour)
-	d, err := s.meshDelivery(ctx, from, now, bucketWindow, place)
+// heardSummary is one place's cached summary figures.
+type heardSummary struct {
+	at time.Time
+	v  *gridv1.SummaryMeshHeard
+}
+
+// heardSummaryKey is a place of one store (a Service is copied by value, so
+// the cache cannot live in it; a process has one store, a test one each).
+type heardSummaryKey struct {
+	store *store.Store
+	place string
+}
+
+// heardSummaries caches placeMeshHeard: the summary is the most read
+// endpoint, and the figures behind this change once an hour.
+var heardSummaries sync.Map // heardSummaryKey -> heardSummary
+
+// placeMeshHeard is how a place's receivers heard over the last 24 whole
+// hours, for the place summary: nil when no receiver of the place has a
+// share (unknown, not zero). Reused for a minute per place.
+func (s *Service) placeMeshHeard(ctx context.Context, place *gridv1.Place, now time.Time) (*gridv1.SummaryMeshHeard, error) {
+	key := heardSummaryKey{s.Store, place.GetId()}
+	if c, ok := heardSummaries.Load(key); ok {
+		if c := c.(heardSummary); !now.Before(c.at) && now.Sub(c.at) < summaryHeardTTL {
+			return c.v, nil
+		}
+	}
+	d, newest, err := s.meshDelivery(ctx, now.Add(-defaultDeliveryWindow), now, now,
+		gridv1.MeshDeliveryBucketSize_WINDOW, place, defaultDeliveryRadiusKm)
 	if err != nil {
 		return nil, err
 	}
-	if len(d.Places) != 1 || len(d.Places[0].Buckets) != 1 {
-		return nil, nil
-	}
-	return d.Places[0].Buckets[0].ShareHeard, nil
-}
-
-// withoutUnlisted drops the rows of radios that are never listed: those in
-// grid.meshcore.retired and grid.meshcore.heardForget. (Ingest refuses both
-// and the forget list purges, but a row can predate the config entry.)
-func (s *Service) withoutUnlisted(rows []store.MeshHeardHour) []store.MeshHeardHour {
-	if s.Cfg == nil {
-		return rows
-	}
-	retired, _ := s.Cfg.Grid.Meshcore.RetiredKeys()
-	forgotten, _ := s.Cfg.Grid.Meshcore.HeardForgetKeys()
-	if len(retired)+len(forgotten) == 0 {
-		return rows
-	}
-	out := rows[:0:0]
-	for _, r := range rows {
-		if !retired[r.Receiver] && !forgotten[r.Receiver] {
-			out = append(out, r)
+	var v *gridv1.SummaryMeshHeard
+	if len(d.Places) == 1 && len(d.Places[0].Buckets) == 1 {
+		if b := d.Places[0].Buckets[0]; b.GetReceivers() > 0 && b.ShareHeardBest != nil && b.ShareHeardWorst != nil {
+			v = &gridv1.SummaryMeshHeard{
+				Best: b.ShareHeardBest.GetValue(), Worst: b.ShareHeardWorst.GetValue(),
+				Receivers: b.GetReceivers(), HoursCounted: b.GetHoursCounted(), ComparedWith: b.GetOtherReceivers(),
+				AsOf: tsOrNil(newest[place.GetId()]),
+			}
 		}
 	}
-	return out
+	heardSummaries.Store(key, heardSummary{at: now, v: v})
+	return v, nil
 }
 
-// deliveryNodes looks up each receiver's mesh event for its name and
-// places. A receiver the Grid holds no event for is listed by id alone.
-func (s *Service) deliveryNodes(ctx context.Context, rows []store.MeshHeardHour) (map[string]deliveryNode, error) {
+// deliveryNodes returns the receivers that may be listed: every radio with
+// an hour on record, less those in grid.meshcore.retired and
+// grid.meshcore.heardForget (ingest refuses both and the forget list
+// purges, but a row can predate the config entry), less those the Grid
+// holds no mesh event for. The last are left out because nothing else
+// publishes them: a bare public key here would be the only place it shows.
+// What an unlisted radio heard still counts in the others' figures.
+func (s *Service) deliveryNodes(ctx context.Context) (map[string]deliveryNode, error) {
+	known, err := s.Store.MeshHeardReceivers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var retired, forgotten map[string]bool
+	if s.Cfg != nil {
+		retired, _ = s.Cfg.Grid.Meshcore.RetiredKeys()
+		forgotten, _ = s.Cfg.Grid.Meshcore.HeardForgetKeys()
+	}
+	ids := make([]string, 0, len(known))
+	for k := range known {
+		if !retired[k] && !forgotten[k] {
+			ids = append(ids, meshcore.EventIDPrefix+k)
+		}
+	}
+	events, err := s.Store.EventsByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	nodes := map[string]deliveryNode{}
-	for _, r := range rows {
-		if _, ok := nodes[r.Receiver]; ok {
-			continue
+	for id, ev := range events {
+		k := strings.TrimPrefix(id, meshcore.EventIDPrefix)
+		n := deliveryNode{name: ev.GetMesh().GetName(), placeIDs: ev.GetPlaceIds(), last: known[k]}
+		if c := ev.GetGeometry().GetCentroid(); c != nil && (c.GetLat() != 0 || c.GetLng() != 0) {
+			n.lat, n.lng, n.located = c.GetLat(), c.GetLng(), true
 		}
-		ev, err := s.Store.GetEvent(ctx, meshcore.EventIDPrefix+r.Receiver)
-		if errors.Is(err, store.ErrNotFound) {
-			nodes[r.Receiver] = deliveryNode{}
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		nodes[r.Receiver] = deliveryNode{name: ev.GetMesh().GetName(), placeIDs: ev.GetPlaceIds()}
+		nodes[k] = n
 	}
 	return nodes, nil
 }
 
 // bucketStarts returns the function from an hour to its bucket's start.
-// Days are UTC days; the window bucket starts at from.
-func bucketStarts(bucket string, from time.Time) func(time.Time) time.Time {
+// Days are UTC days, but none starts before from; the window bucket starts
+// at from.
+func bucketStarts(bucket gridv1.MeshDeliveryBucketSize, from time.Time) func(time.Time) time.Time {
+	from = from.UTC()
 	switch bucket {
-	case bucketDay:
-		return func(h time.Time) time.Time { return h.UTC().Truncate(24 * time.Hour) }
-	case bucketWindow:
-		return func(time.Time) time.Time { return from.UTC() }
+	case gridv1.MeshDeliveryBucketSize_DAY:
+		return func(h time.Time) time.Time {
+			if d := h.UTC().Truncate(24 * time.Hour); d.After(from) {
+				return d
+			}
+			return from
+		}
+	case gridv1.MeshDeliveryBucketSize_WINDOW:
+		return func(time.Time) time.Time { return from }
 	}
 	return func(h time.Time) time.Time { return h.UTC() }
 }
 
 // share is num/den as a wrapper, nil when den is 0: unknown, not zero.
-func share(num, den int) *wrapperspb.DoubleValue {
+func share(num, den int32) *wrapperspb.DoubleValue {
 	if den <= 0 {
 		return nil
 	}
 	return wrapperspb.Double(float64(num) / float64(den))
 }
 
+// counted says whether an hour counts toward a share.
+func counted(r store.MeshHeardHour) bool { return r.ListeningSeconds >= deliveryMinListening }
+
 // receiverBuckets sums one receiver's hours into buckets. Counts are over
-// every hour on record; the share over the counted hours only.
+// every hour on record; the comparison over the counted hours only.
 func receiverBuckets(rows []store.MeshHeardHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryBucket {
-	type agg struct {
-		b           *gridv1.MeshDeliveryBucket
-		flood, netw int
-	}
-	byStart := map[int64]*agg{}
+	byStart := map[int64]*gridv1.MeshDeliveryBucket{}
 	var order []int64
 	for _, r := range rows {
 		at := start(r.Hour)
-		a := byStart[at.Unix()]
-		if a == nil {
-			a = &agg{b: &gridv1.MeshDeliveryBucket{Start: timestamppb.New(at)}}
-			byStart[at.Unix()] = a
+		b := byStart[at.Unix()]
+		if b == nil {
+			b = &gridv1.MeshDeliveryBucket{Start: timestamppb.New(at)}
+			byStart[at.Unix()] = b
 			order = append(order, at.Unix())
 		}
-		a.b.Hours++
-		a.b.ListeningSeconds += int32(r.ListeningSeconds)
-		a.b.Packets += int32(r.Packets)
-		a.b.Messages += int32(r.Messages)
-		a.b.FloodMessages += int32(r.FloodMessages)
-		a.b.ChannelMessages += int32(r.ChannelMessages)
-		a.b.DirectMessages += int32(r.DirectMessages)
-		a.b.Lost += int32(r.Lost)
-		a.b.NetworkMessages += int32(r.NetworkMessages)
-		if r.ListeningSeconds >= deliveryMinListening {
-			a.b.HoursCounted++
-			a.flood += r.FloodMessages
-			a.netw += r.NetworkMessages
+		b.Hours++
+		b.Packets += int32(r.Packets)
+		b.DistinctPackets += int32(r.Messages)
+		b.FloodPackets += int32(r.FloodMessages)
+		b.Lost += int32(r.Lost)
+		if !counted(r) {
+			continue
+		}
+		b.HoursCounted++
+		b.OtherPackets += int32(r.OthersPackets)
+		b.SharedPackets += int32(r.SharedPackets)
+		if n := int32(r.OtherReceivers); n > 0 && (b.OtherReceivers == 0 || n < b.OtherReceivers) {
+			b.OtherReceivers = n
 		}
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i] < order[j] })
 	out := make([]*gridv1.MeshDeliveryBucket, 0, len(order))
 	for _, k := range order {
-		a := byStart[k]
-		a.b.ShareHeard = share(a.flood, a.netw)
-		out = append(out, a.b)
+		b := byStart[k]
+		b.ShareHeard = share(b.SharedPackets, b.OtherPackets)
+		out = append(out, b)
 	}
 	return out
 }
 
-// placeBuckets is a place's share from its receivers' rows. Per hour the
-// place gets its best-hearing counted receiver: the rollup holds counts,
-// not which messages, so what two receivers of a place heard between them
-// cannot be added up, only bounded from below by the better of the two.
-// (The alternative, pooling every receiver's counts, answers "how well does
-// the average radio here hear", and reads a place with one good and one
-// poor radio as a poor place.)
-func placeBuckets(rows []store.MeshHeardHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryPlaceBucket {
-	type hour struct {
-		counted     bool
-		flood, netw int
-	}
+// placeBuckets is the range of a place's receivers' shares per bucket: the
+// best, the worst, how many there were and the fewest receivers any was
+// compared with. No single share is made of them: the hourly rows hold
+// counts, not which packets, so what two receivers heard between them
+// cannot be added up; taking the best per hour (the first design) hid a
+// place whose good radio was off half the time, and pooling reads a place
+// with one good and one poor radio as a poor place. The second result is
+// the end of the newest counted hour of a receiver that has a share.
+func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buckets map[string][]*gridv1.MeshDeliveryBucket, start func(time.Time) time.Time) ([]*gridv1.MeshDeliveryPlaceBucket, time.Time) {
 	type agg struct {
-		b         *gridv1.MeshDeliveryPlaceBucket
-		receivers map[string]bool
-		hours     map[int64]*hour
+		b     *gridv1.MeshDeliveryPlaceBucket
+		hours map[int64]bool
 	}
 	byStart := map[int64]*agg{}
 	var order []int64
-	for _, r := range rows {
-		at := start(r.Hour)
+	get := func(at time.Time) *agg {
 		a := byStart[at.Unix()]
 		if a == nil {
-			a = &agg{b: &gridv1.MeshDeliveryPlaceBucket{Start: timestamppb.New(at)},
-				receivers: map[string]bool{}, hours: map[int64]*hour{}}
+			a = &agg{b: &gridv1.MeshDeliveryPlaceBucket{Start: timestamppb.New(at)}, hours: map[int64]bool{}}
 			byStart[at.Unix()] = a
 			order = append(order, at.Unix())
 		}
-		a.receivers[r.Receiver] = true
-		if r.ListeningSeconds < deliveryMinListening {
-			continue
+		return a
+	}
+	var newest time.Time
+	for _, k := range receivers {
+		shared := map[int64]bool{} // bucket starts in which k has a share
+		for _, rb := range buckets[k] {
+			a := get(rb.GetStart().AsTime())
+			if rb.ShareHeard == nil {
+				continue
+			}
+			shared[rb.GetStart().AsTime().Unix()] = true
+			v := rb.ShareHeard.GetValue()
+			if a.b.Receivers == 0 || v > a.b.ShareHeardBest.GetValue() {
+				a.b.ShareHeardBest = wrapperspb.Double(v)
+			}
+			if a.b.Receivers == 0 || v < a.b.ShareHeardWorst.GetValue() {
+				a.b.ShareHeardWorst = wrapperspb.Double(v)
+			}
+			if a.b.Receivers == 0 || rb.GetOtherReceivers() < a.b.OtherReceivers {
+				a.b.OtherReceivers = rb.GetOtherReceivers()
+			}
+			a.b.Receivers++
 		}
-		h := a.hours[r.Hour.Unix()]
-		if h == nil {
-			h = &hour{}
-			a.hours[r.Hour.Unix()] = h
+		for _, r := range rows[k] {
+			if !counted(r) {
+				continue
+			}
+			at := start(r.Hour)
+			get(at).hours[r.Hour.Unix()] = true
+			if end := r.Hour.Add(time.Hour); shared[at.Unix()] && end.After(newest) {
+				newest = end
+			}
 		}
-		h.counted = true
-		h.flood = max(h.flood, r.FloodMessages)
-		// The same on every row of the hour; max guards a row written by
-		// an earlier rollup of the hour.
-		h.netw = max(h.netw, r.NetworkMessages)
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i] < order[j] })
 	out := make([]*gridv1.MeshDeliveryPlaceBucket, 0, len(order))
 	for _, k := range order {
 		a := byStart[k]
-		a.b.Receivers = int32(len(a.receivers))
-		flood, netw := 0, 0
-		for _, h := range a.hours {
-			a.b.HoursCounted++
-			flood += h.flood
-			netw += h.netw
-		}
-		a.b.FloodMessages, a.b.NetworkMessages = int32(flood), int32(netw)
-		a.b.ShareHeard = share(flood, netw)
+		a.b.HoursCounted = int32(len(a.hours))
 		out = append(out, a.b)
 	}
-	return out
+	return out, newest.UTC()
 }
 
 // deliveryActivity is the network's counts per bucket: each hour's
 // network-wide figures taken once (they are the same on every receiver's
 // row of the hour) and summed.
 func deliveryActivity(rows []store.MeshHeardHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryActivity {
-	type hour struct {
-		receivers              int
-		flood, channel, direct int
+	type hour struct{ flood, channel, direct int }
+	type agg struct {
+		a         *gridv1.MeshDeliveryActivity
+		hours     map[int64]*hour
+		receivers map[string]bool
 	}
-	hours := map[int64]*hour{}
-	for _, r := range rows {
-		h := hours[r.Hour.Unix()]
-		if h == nil {
-			h = &hour{}
-			hours[r.Hour.Unix()] = h
-		}
-		h.receivers++
-		h.flood = max(h.flood, r.NetworkMessages)
-		h.channel = max(h.channel, r.NetworkChannelMessages)
-		h.direct = max(h.direct, r.NetworkDirectMessages)
-	}
-	byStart := map[int64]*gridv1.MeshDeliveryActivity{}
+	byStart := map[int64]*agg{}
 	var order []int64
-	for at, h := range hours {
-		st := start(time.Unix(at, 0))
+	for _, r := range rows {
+		st := start(r.Hour)
 		a := byStart[st.Unix()]
 		if a == nil {
-			a = &gridv1.MeshDeliveryActivity{Start: timestamppb.New(st)}
+			a = &agg{a: &gridv1.MeshDeliveryActivity{Start: timestamppb.New(st)}, hours: map[int64]*hour{}, receivers: map[string]bool{}}
 			byStart[st.Unix()] = a
 			order = append(order, st.Unix())
 		}
-		a.Hours++
-		a.Receivers = max(a.Receivers, int32(h.receivers))
-		a.FloodMessages += int32(h.flood)
-		a.ChannelMessages += int32(h.channel)
-		a.DirectMessages += int32(h.direct)
+		h := a.hours[r.Hour.Unix()]
+		if h == nil {
+			h = &hour{}
+			a.hours[r.Hour.Unix()] = h
+		}
+		// The same on every row of the hour; max guards a row written by
+		// an earlier rollup of the hour.
+		h.flood = max(h.flood, r.NetworkMessages)
+		h.channel = max(h.channel, r.NetworkChannelMessages)
+		h.direct = max(h.direct, r.NetworkDirectMessages)
+		if counted(r) {
+			a.receivers[r.Receiver] = true
+			a.a.ReceiverHours++
+		}
 	}
 	sort.Slice(order, func(i, j int) bool { return order[i] < order[j] })
 	out := make([]*gridv1.MeshDeliveryActivity, 0, len(order))
 	for _, k := range order {
-		out = append(out, byStart[k])
+		a := byStart[k]
+		a.a.Hours = int32(len(a.hours))
+		a.a.Receivers = int32(len(a.receivers))
+		for _, h := range a.hours {
+			a.a.FloodPackets += int32(h.flood)
+			a.a.ChannelPackets += int32(h.channel)
+			a.a.DirectPackets += int32(h.direct)
+		}
+		out = append(out, a.a)
 	}
 	return out
 }

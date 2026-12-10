@@ -856,6 +856,38 @@ func TestA413ForEverythingDropsNothing(t *testing.T) {
 	assert.Less(t, posts.Load(), int64(40), "halved down to one message, then it stops")
 }
 
+// The kept 413 comes back every step: it is said at the first, then every
+// ten minutes, and at once again after the Grid has taken a report.
+func TestTheKept413IsNotLoggedEveryStep(t *testing.T) {
+	g := &grid{statuses: []int{413, 413, 413, 202, 413}}
+	f := forwarder(t, g, gateways())
+	now := t0
+	f.clock = func() time.Time { return now }
+	ctx := context.Background()
+	require.True(t, f.step(ctx, time.Second).ok) // the gateway list is read, nothing queued
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	said := func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.keptSaid }
+
+	require.False(t, f.step(ctx, time.Second).ok)
+	assert.Equal(t, t0, said(), "said at the first")
+	now = t0.Add(9 * time.Minute)
+	require.False(t, f.step(ctx, time.Second).ok)
+	assert.Equal(t, t0, said(), "not again within ten minutes")
+	now = t0.Add(10 * time.Minute)
+	require.False(t, f.step(ctx, time.Second).ok)
+	assert.Equal(t, t0.Add(10*time.Minute), said())
+	assert.Equal(t, 1, f.Queued(), "kept throughout")
+
+	// The Grid takes it: the next refusal is a new one, said at once.
+	now = t0.Add(11 * time.Minute)
+	require.True(t, f.step(ctx, time.Second).ok)
+	assert.True(t, said().IsZero())
+	require.NoError(t, f.Heard(heard("arnold", radioA, 2, 1)))
+	now = t0.Add(12 * time.Minute)
+	require.False(t, f.step(ctx, time.Second).ok)
+	assert.Equal(t, t0.Add(12*time.Minute), said())
+}
+
 // The size bound that decides it is far above any message the rules allow.
 func TestAnOrdinaryMessageIsFarUnderTheByteBound(t *testing.T) {
 	h := heard("arnold", radioA, 1, meshheard.MaxPacketsPerMessage)

@@ -35,6 +35,9 @@ import (
 func TestResponsesHonorFieldPresence(t *testing.T) {
 	s := newTestService(t)
 	seedPresenceFixtures(t, s)
+	// With the mesh source on, a summary carries the comms domain and its
+	// meshHeard block.
+	s.Cfg.Grid.Meshcore.Enabled = true
 	g := NewGridServer(s)
 	ctx := rpcBG()
 
@@ -149,9 +152,9 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 		check("GetMeshTelemetry "+node, arch, err)
 	}
 
-	for _, req := range []*gridv1.GetMeshDeliveryRequest{{}, {Bucket: "window", Place: "calaveras"}, {Place: "high-country"}} {
+	for _, req := range []*gridv1.GetMeshDeliveryRequest{{}, {Bucket: gridv1.MeshDeliveryBucketSize_WINDOW, Place: "calaveras"}, {Place: "high-country"}, {Place: "murphys"}} {
 		dlv, err := g.GetMeshDelivery(rpcBG(), req)
-		check("GetMeshDelivery "+req.GetBucket()+" "+req.GetPlace(), dlv, err)
+		check("GetMeshDelivery "+req.GetBucket().String()+" "+req.GetPlace(), dlv, err)
 	}
 
 	// Text search, in each of its response forms.
@@ -285,9 +288,11 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 		{PubKey: presenceMeshNode, Reporter: "relay", At: base.Add(-50 * time.Minute), ReceivedAt: base.Add(-48 * time.Minute), BatteryVolts: f64(4.0)},
 	}))
 
-	// A gateway radio that listened for an hour and heard a flood, rolled up.
+	// A gateway radio that listened for an hour and heard a flood another
+	// receiver heard too, rolled up.
 	dlvNode(t, s, dlvA, "Gateway A")
-	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, "f1")})
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, "f1"), dlvWin(dlvC, 1, base.Add(-2*time.Hour), time.Hour, "f1", "f2")})
 	require.NoError(t, err)
 	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
 	require.NoError(t, err)

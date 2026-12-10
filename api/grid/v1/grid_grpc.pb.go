@@ -329,29 +329,52 @@ type GridServiceClient interface {
 	// (-- Per node by design: this is one node's chart, and a cross-node dump
 	// would be a different (and far larger) product. --)
 	GetMeshTelemetry(ctx context.Context, in *GetMeshTelemetryRequest, opts ...grpc.CallOption) (*MeshTelemetryArchive, error)
-	// How much of the mesh's traffic SIERRA's gateway radios hear.
+	// How much of what the mesh's other gateway radios hear each one hears.
 	//
 	// Gateway radios record every packet they receive while nobody is using
 	// the gateway: which packet, how it travelled and how strong it was, never
-	// its content. This returns, per receiving radio and per place, the SHARE
-	// HEARD: of the distinct flooded messages that ANY of SIERRA's receivers
-	// heard in an hour, the part this one heard. It is relative to what the
-	// receivers heard together, not to what was sent: a message none of them
-	// heard is in no count, and with few receivers the denominator is small.
+	// its content. Most of these packets are adverts and other routine
+	// traffic, not chat messages: every figure here counts packets.
+	//
+	// The SHARE HEARD of a radio is measured against the other receivers, and
+	// only while it was listening: of the distinct flooded packets that some
+	// OTHER receiver heard while this one was listening (`otherPackets`), the
+	// part this one heard too (`sharedPackets`). A radio that listened for
+	// part of an hour is not measured against the whole hour. It is relative
+	// to what the receivers hear between them, not to what was sent: a packet
+	// none of them heard is in no count.
 	//
 	// **Unknown is never zero.** A receiver that was not listening has no
-	// bucket for that time, and `shareHeard` is `null` unless it listened for
-	// at least `minListeningSeconds` of an hour in which the network heard
-	// something. A bucket with `floodMessages: 0` and a non-null share of 0 is
-	// a radio that listened and heard none of what the others heard.
+	// bucket for that time. `shareHeard` is `null` when no other receiver heard
+	// anything while it listened, which includes a radio that listened alone:
+	// with nothing to compare it with, how well it hears is unknown, not
+	// perfect. A share of 0 is a radio that listened and heard none of what
+	// the others heard meanwhile. `otherReceivers` says how many it was
+	// compared with: against one or two, a share says little.
 	//
-	// `activity` is the network's distinct message counts. Direct messages are
-	// counted only: nothing here says who sent one or to whom. Whether a
-	// message started in SIERRA's area or passed through, and whether a
-	// message sent from one place reaches another, are not published yet.
+	// A place has no single share. Its receivers are not added up (two radios
+	// hear overlapping packets): `places` gives the best and the worst of
+	// them, how many there were and what they were compared with.
 	//
-	// The hourly figures are recomputed about once an hour; `stream` says how
-	// current they are, so a reader can tell a quiet mesh from a stale record.
+	// `activity` is what all receivers heard together, network-wide, whatever
+	// `place` is. Direct text packets are counted only: nothing here says who
+	// sent one or to whom. Whether a packet started in SIERRA's area or passed
+	// through, and whether one sent from a place reaches another, are not
+	// published.
+	//
+	// Whole hours only. The hour in progress is never in an answer, and
+	// neither is an hour the hourly figures have not been computed past
+	// (`stream.rolledUpThrough`): a record that is behind reads as hours
+	// missing, never as hours in which little was heard. `from` and `to` in
+	// the answer are the bounds it covers.
+	//
+	// Who is counted: every receiver that reported, including one whose
+	// operator retired it or that the Grid holds no mesh node for. Such a
+	// radio is never LISTED, but what it heard is in `activity` and in the
+	// others' `otherPackets`. A radio whose operator asks for its record to be
+	// forgotten leaves the counts of the last few days, which are recomputed
+	// without it; older hours are frozen and keep what it contributed to the
+	// others' figures, with nothing that identifies it.
 	GetMeshDelivery(ctx context.Context, in *GetMeshDeliveryRequest, opts ...grpc.CallOption) (*MeshDelivery, error)
 }
 
@@ -851,29 +874,52 @@ type GridServiceServer interface {
 	// (-- Per node by design: this is one node's chart, and a cross-node dump
 	// would be a different (and far larger) product. --)
 	GetMeshTelemetry(context.Context, *GetMeshTelemetryRequest) (*MeshTelemetryArchive, error)
-	// How much of the mesh's traffic SIERRA's gateway radios hear.
+	// How much of what the mesh's other gateway radios hear each one hears.
 	//
 	// Gateway radios record every packet they receive while nobody is using
 	// the gateway: which packet, how it travelled and how strong it was, never
-	// its content. This returns, per receiving radio and per place, the SHARE
-	// HEARD: of the distinct flooded messages that ANY of SIERRA's receivers
-	// heard in an hour, the part this one heard. It is relative to what the
-	// receivers heard together, not to what was sent: a message none of them
-	// heard is in no count, and with few receivers the denominator is small.
+	// its content. Most of these packets are adverts and other routine
+	// traffic, not chat messages: every figure here counts packets.
+	//
+	// The SHARE HEARD of a radio is measured against the other receivers, and
+	// only while it was listening: of the distinct flooded packets that some
+	// OTHER receiver heard while this one was listening (`otherPackets`), the
+	// part this one heard too (`sharedPackets`). A radio that listened for
+	// part of an hour is not measured against the whole hour. It is relative
+	// to what the receivers hear between them, not to what was sent: a packet
+	// none of them heard is in no count.
 	//
 	// **Unknown is never zero.** A receiver that was not listening has no
-	// bucket for that time, and `shareHeard` is `null` unless it listened for
-	// at least `minListeningSeconds` of an hour in which the network heard
-	// something. A bucket with `floodMessages: 0` and a non-null share of 0 is
-	// a radio that listened and heard none of what the others heard.
+	// bucket for that time. `shareHeard` is `null` when no other receiver heard
+	// anything while it listened, which includes a radio that listened alone:
+	// with nothing to compare it with, how well it hears is unknown, not
+	// perfect. A share of 0 is a radio that listened and heard none of what
+	// the others heard meanwhile. `otherReceivers` says how many it was
+	// compared with: against one or two, a share says little.
 	//
-	// `activity` is the network's distinct message counts. Direct messages are
-	// counted only: nothing here says who sent one or to whom. Whether a
-	// message started in SIERRA's area or passed through, and whether a
-	// message sent from one place reaches another, are not published yet.
+	// A place has no single share. Its receivers are not added up (two radios
+	// hear overlapping packets): `places` gives the best and the worst of
+	// them, how many there were and what they were compared with.
 	//
-	// The hourly figures are recomputed about once an hour; `stream` says how
-	// current they are, so a reader can tell a quiet mesh from a stale record.
+	// `activity` is what all receivers heard together, network-wide, whatever
+	// `place` is. Direct text packets are counted only: nothing here says who
+	// sent one or to whom. Whether a packet started in SIERRA's area or passed
+	// through, and whether one sent from a place reaches another, are not
+	// published.
+	//
+	// Whole hours only. The hour in progress is never in an answer, and
+	// neither is an hour the hourly figures have not been computed past
+	// (`stream.rolledUpThrough`): a record that is behind reads as hours
+	// missing, never as hours in which little was heard. `from` and `to` in
+	// the answer are the bounds it covers.
+	//
+	// Who is counted: every receiver that reported, including one whose
+	// operator retired it or that the Grid holds no mesh node for. Such a
+	// radio is never LISTED, but what it heard is in `activity` and in the
+	// others' `otherPackets`. A radio whose operator asks for its record to be
+	// forgotten leaves the counts of the last few days, which are recomputed
+	// without it; older hours are frozen and keep what it contributed to the
+	// others' figures, with nothing that identifies it.
 	GetMeshDelivery(context.Context, *GetMeshDeliveryRequest) (*MeshDelivery, error)
 	mustEmbedUnimplementedGridServiceServer()
 }

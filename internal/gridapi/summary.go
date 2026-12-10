@@ -308,14 +308,14 @@ func (s *Service) buildPlaceSummary(ctx context.Context, hb hazardsBuilder, plac
 		comms := buildDomain("comms",
 			[]string{eventLayerStatus(hazards.LayerMesh)},
 			eventItems(byLayer[gridv1.Layer_MESH]))
-		// How much of the mesh's traffic the place's gateway radios heard
-		// in the last day. Beside the domain, never in it: it moves no
+		// How the place's gateway radios heard the mesh over the last day,
+		// against the other receivers. Beside the domain, never in it: it moves no
 		// status, count or mode, and a failed read or a place nobody
 		// listens in leaves it nil, which is unknown and not zero.
-		if sh, err := s.placeShareHeard(ctx, place, s.Now()); err != nil {
-			logging.Warnw(logging.EnsureLogger(ctx), "gridapi: summary: reading the place's mesh share heard failed", "place", place.GetId(), "error", err)
+		if mh, err := s.placeMeshHeard(ctx, place, s.Now()); err != nil {
+			logging.Warnw(logging.EnsureLogger(ctx), "gridapi: summary: reading how the place's mesh receivers heard failed", "place", place.GetId(), "error", err)
 		} else {
-			comms.ShareHeard = sh
+			comms.MeshHeard = mh
 		}
 		out.Domains = append(out.Domains, comms)
 	}

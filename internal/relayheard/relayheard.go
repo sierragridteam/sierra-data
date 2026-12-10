@@ -159,6 +159,9 @@ type Forwarder struct {
 	limit int
 	// Counters since the last log line.
 	taken, excluded, unusable, refused, rejected int
+	// keptSaid is when the kept lone-message 413 was last logged: the
+	// zero time when the Grid has taken a report since.
+	keptSaid time.Time
 
 	// clock and after are time.Now and time.After, and pause the first
 	// wait after a panic; tests replace them.
@@ -606,8 +609,12 @@ func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) step
 			// limit set below one message). The next would be answered
 			// the same, so dropping it would empty the queue one message
 			// at a time. Kept, like any refusal no message causes.
-			logging.Errorw(ctx, "Relay heard packets: a report of one ordinary message was answered 413; kept, nothing is sent until that is fixed",
-				"queued", f.Queued())
+			// It repeats every step until someone fixes it: said at the
+			// first, then every ten minutes.
+			if f.sayKept() {
+				logging.Errorw(ctx, "Relay heard packets: a report of one ordinary message was answered 413; kept, nothing is sent until that is fixed",
+					"queued", f.Queued())
+			}
 			return stepResult{}
 		case outcome == tooLarge && len(batch) > 1:
 			// 413 is the one answer that is about the report's size. Send
@@ -629,10 +636,29 @@ func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) step
 		f.limit = min(max(f.limit, 1)*2, f.cfg.MaxMessages)
 		if outcome == tooLarge {
 			f.rejected++
+		} else {
+			f.keptSaid = time.Time{}
 		}
 		f.mu.Unlock()
 		return stepResult{ok: true}
 	}
+}
+
+// keptRepeat is how often the kept lone-message 413 is logged while it
+// lasts.
+const keptRepeat = 10 * time.Minute
+
+// sayKept reports whether the kept lone-message 413 is to be logged now:
+// the first time, and again every keptRepeat until a report is taken.
+func (f *Forwarder) sayKept() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.clock()
+	if !f.keptSaid.IsZero() && now.Sub(f.keptSaid) < keptRepeat && !now.Before(f.keptSaid) {
+		return false
+	}
+	f.keptSaid = now
+	return true
 }
 
 // batch is the queue's head, as much as one report may hold now. The

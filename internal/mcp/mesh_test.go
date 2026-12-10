@@ -1316,66 +1316,143 @@ func TestMeshNodeReadingSaysWhenItWasNotARead(t *testing.T) {
 /* ----------------------------------------------------------- grid_mesh_delivery */
 
 func deliveryBody(lastReceived interface{}, receivers, places, activity []interface{}) map[string]interface{} {
-	return map[string]interface{}{
-		"from": ago(24 * time.Hour), "to": ago(0), "bucket": "WINDOW", "minListeningSeconds": 1200,
-		"receivers": receivers, "places": places, "activity": activity, "truncated": false,
-		"stream": map[string]interface{}{"lastReceivedAt": lastReceived, "lastRollupAt": lastReceived},
+	through := interface{}(nil)
+	if lastReceived != nil {
+		through = meshNow.Truncate(time.Hour).Format(time.RFC3339)
 	}
+	return map[string]interface{}{
+		"from": meshNow.Truncate(time.Hour).Add(-24 * time.Hour).Format(time.RFC3339), "to": meshNow.Truncate(time.Hour).Format(time.RFC3339),
+		"bucket": "WINDOW", "minListeningSeconds": 1200, "scope": map[string]interface{}{"kind": "ALL", "radiusKm": nil},
+		"receivers": receivers, "places": places, "activity": activity, "truncated": false,
+		"stream": map[string]interface{}{"lastReceivedAt": lastReceived, "rolledUpThrough": through},
+	}
+}
+
+// dlvBucket is one receiver's WINDOW bucket as the API answers it.
+func dlvBucket(hours, counted, flood, other, shared, otherReceivers int, share interface{}) []interface{} {
+	return []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "hours": hours, "hoursCounted": counted,
+		"packets": flood * 2, "distinctPackets": flood, "floodPackets": flood, "lost": 0,
+		"otherPackets": other, "sharedPackets": shared, "otherReceivers": otherReceivers, "shareHeard": share}}
 }
 
 func TestMeshDelivery_UnknownIsNotZero(t *testing.T) {
 	g := newMeshGrid()
-	bucket := func(listen, hours, counted, flood, network int, share interface{}) []interface{} {
-		return []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "hours": hours, "hoursCounted": counted,
-			"listeningSeconds": listen, "packets": flood * 2, "messages": flood, "floodMessages": flood, "channelMessages": flood,
-			"directMessages": 0, "lost": 0, "networkMessages": network, "shareHeard": share}}
-	}
 	g.delivery = deliveryBody(ago(5*time.Minute), []interface{}{
-		map[string]interface{}{"id": "meshcore:" + k("aa01"), "name": "Arnold Gateway", "placeIds": []interface{}{"area:ebbetts-pass"}, "buckets": bucket(72000, 20, 20, 82, 100, 0.82)},
-		map[string]interface{}{"id": "meshcore:" + k("bb02"), "name": "", "placeIds": []interface{}{}, "buckets": bucket(600, 2, 0, 3, 100, nil)},
-		map[string]interface{}{"id": "meshcore:" + k("cc03"), "name": "Pinebrook Gateway", "placeIds": []interface{}{}, "buckets": bucket(36000, 10, 10, 0, 50, 0.0)},
+		map[string]interface{}{"id": "meshcore:" + k("aa01"), "name": "Arnold Gateway", "placeIds": []interface{}{"area:ebbetts-pass"},
+			"lastHeardHour": ago(time.Hour), "buckets": dlvBucket(20, 20, 82, 100, 82, 5, 0.82)},
+		map[string]interface{}{"id": "meshcore:" + k("bb02"), "name": "", "placeIds": []interface{}{}, "buckets": dlvBucket(2, 0, 3, 0, 0, 0, nil)},
+		map[string]interface{}{"id": "meshcore:" + k("cc03"), "name": "Pinebrook Gateway", "placeIds": []interface{}{}, "buckets": dlvBucket(10, 10, 0, 50, 0, 4, 0.0)},
+		map[string]interface{}{"id": "meshcore:" + k("dd04"), "name": "Lone Gateway", "placeIds": []interface{}{}, "buckets": dlvBucket(10, 10, 40, 0, 0, 0, nil)},
+		map[string]interface{}{"id": "meshcore:" + k("ee05"), "name": "Silent Gateway", "placeIds": []interface{}{}, "lastHeardHour": ago(72 * time.Hour), "buckets": []interface{}{}},
 	}, []interface{}{
 		map[string]interface{}{"placeId": "area:ebbetts-pass", "place": "ebbetts-pass", "placeName": "Ebbetts Pass Corridor",
-			"buckets": []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "receivers": 1, "hoursCounted": 20, "floodMessages": 82, "networkMessages": 100, "shareHeard": 0.82}}},
+			"buckets": []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "receivers": 2, "hoursCounted": 20,
+				"shareHeardBest": 0.82, "shareHeardWorst": 0.41, "otherReceivers": 4}}},
 	}, []interface{}{
-		map[string]interface{}{"start": ago(24 * time.Hour), "hours": 21, "receivers": 3, "floodMessages": 100, "channelMessages": 60, "directMessages": 4},
+		map[string]interface{}{"start": ago(24 * time.Hour), "hours": 21, "receivers": 6, "receiverHours": 60, "floodPackets": 100, "channelPackets": 60, "directPackets": 4},
 	})
 	res := structured(t, meshServer(g), "grid_mesh_delivery", `{}`)
 	honest(t, res)
 
 	rows := rowsByName(t, res["receivers"])
-	if got := rows["Arnold Gateway"]["share_heard_percent"]; got != float64(82) {
-		t.Errorf("Arnold share = %v, want 82", got)
+	arnold := rows["Arnold Gateway"]
+	if arnold["share_heard"] != 0.82 || arnold["share_heard_text"] != "82%" || arnold["compared_with_receivers"] != float64(5) {
+		t.Errorf("Arnold = %v", arnold)
 	}
 	// Listened ten minutes: unknown, with the reason; never 0.
-	unk, ok := rows["uncatalogued node bb020000"]
+	unk, ok := rows["unnamed node bb020000"]
 	if !ok {
 		t.Fatalf("a receiver with no name must be named by its short id: %v", rows)
 	}
-	if unk["share_heard_percent"] != nil || !strings.Contains(unk["share_unknown_because"].(string), "less than 20 minutes") {
+	if unk["share_heard"] != nil || !strings.Contains(unk["share_unknown_because"].(string), "less than 20 minutes") {
 		t.Errorf("under the minimum must read unknown: %v", unk)
 	}
 	// Listened ten hours and heard none of it: that IS a zero.
-	if got := rows["Pinebrook Gateway"]["share_heard_percent"]; got != float64(0) {
-		t.Errorf("Pinebrook share = %v, want a real 0", got)
+	pine := rows["Pinebrook Gateway"]
+	if pine["share_heard"] != float64(0) || pine["share_heard_text"] != "0%" {
+		t.Errorf("Pinebrook = %v, want a real 0", pine)
 	}
-	if _, has := rows["Pinebrook Gateway"]["share_unknown_because"]; has {
+	if _, has := pine["share_unknown_because"]; has {
 		t.Error("a real zero carries no unknown reason")
 	}
-	for _, want := range []string{"relative", "not a share of what was sent", "never 0"} {
+	// Listened ten hours alone: unknown, and not 100%.
+	lone := rows["Lone Gateway"]
+	if lone["share_heard"] != nil || !strings.Contains(lone["share_unknown_because"].(string), "nothing to compare it with") {
+		t.Errorf("a lone receiver must read unknown: %v", lone)
+	}
+	// Nothing in the window: listed, with when it was last on record.
+	silent := rows["Silent Gateway"]
+	if silent["share_heard"] != nil || silent["hours_on_record"] != float64(0) || !strings.Contains(silent["share_unknown_because"].(string), "3 days ago") {
+		t.Errorf("a silent receiver must say since when: %v", silent)
+	}
+	for _, want := range []string{"relative to the other receivers", "while this radio was listening", "packets", "not a share of what was sent", "never 0"} {
 		if !strings.Contains(res["basis"].(string), want) {
 			t.Errorf("basis must say %q: %s", want, res["basis"])
 		}
 	}
-	if !strings.Contains(res["answer"].(string), "2 of 3") || !strings.Contains(res["answer"].(string), "only 3 receiving") {
-		t.Errorf("answer = %s", res["answer"])
+	// The caveat takes the API's otherReceivers (4 at the least), not the
+	// number of rows listed (5).
+	if ans := res["answer"].(string); !strings.Contains(ans, "2 of 4") || !strings.Contains(ans, "at least 4 other receivers") {
+		t.Errorf("answer = %s", ans)
+	}
+	place := res["places"].([]interface{})[0].(map[string]interface{})
+	if place["share_heard_best"] != 0.82 || place["share_heard_worst"] != 0.41 || place["receivers_with_a_share"] != float64(2) || place["compared_with_receivers"] != float64(4) {
+		t.Errorf("place = %v", place)
+	}
+	if _, has := place["share_heard"]; has {
+		t.Error("a place has a range, never one share")
 	}
 	net := res["network_heard"].(map[string]interface{})
-	if net["flood_messages"] != float64(100) || net["direct_messages"] != float64(4) || net["hours_with_a_listener"] != float64(21) {
+	if net["flood_packets"] != float64(100) || net["direct_text_packets"] != float64(4) || net["hours_with_a_listener"] != float64(21) ||
+		net["receivers"] != float64(6) || net["receiver_hours"] != float64(60) || net["of_hours"] != float64(24) {
 		t.Errorf("network_heard = %v", net)
 	}
-	if !strings.Contains(g.requests[len(g.requests)-1], "bucket=window") {
+	if !strings.Contains(g.requests[len(g.requests)-1], "bucket=WINDOW") {
 		t.Errorf("the tool reads one window bucket: %s", g.requests[len(g.requests)-1])
+	}
+	// The window is the API's, not the tool's clock.
+	win := res["window"].(map[string]interface{})
+	if win["to"] != meshNow.Truncate(time.Hour).Format(time.RFC3339) || win["hours_covered"] != float64(24) {
+		t.Errorf("window = %v", win)
+	}
+	if rec := res["record"].(map[string]interface{}); rec["stale"] != false || !strings.Contains(rec["stale_rule"].(string), "2 h") {
+		t.Errorf("record = %v", rec)
+	}
+}
+
+// Reproduced in review: 0.004 read "0", 0.996 read "100", `truncated` was
+// dropped, and the small-sample caveat counted the rows listed.
+func TestMeshDelivery_SmallSharesAndTruncation(t *testing.T) {
+	g := newMeshGrid()
+	g.delivery = deliveryBody(ago(5*time.Minute), []interface{}{
+		map[string]interface{}{"id": "meshcore:" + k("aa01"), "name": "Low", "placeIds": []interface{}{"area:ebbetts-pass"}, "buckets": dlvBucket(24, 24, 4, 1000, 4, 1, 0.004)},
+		map[string]interface{}{"id": "meshcore:" + k("bb02"), "name": "High", "placeIds": []interface{}{"area:ebbetts-pass"}, "buckets": dlvBucket(24, 24, 996, 1000, 996, 8, 0.996)},
+	}, []interface{}{}, []interface{}{
+		map[string]interface{}{"start": ago(24 * time.Hour), "hours": 24, "receivers": 9, "receiverHours": 200, "floodPackets": 1000, "channelPackets": 60, "directPackets": 4},
+	})
+	g.delivery["truncated"] = true
+	places := []interface{}{}
+	for i := 0; i < 14; i++ {
+		places = append(places, map[string]interface{}{"placeId": fmt.Sprintf("area:p%d", i), "place": fmt.Sprintf("p%d", i), "placeName": fmt.Sprintf("Place %d", i), "buckets": []interface{}{}})
+	}
+	g.delivery["places"] = places
+	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"ebbetts-pass"}`)
+	honest(t, res)
+	rows := rowsByName(t, res["receivers"])
+	if rows["Low"]["share_heard"] != 0.004 || rows["Low"]["share_heard_text"] != "under 1%" {
+		t.Errorf("0.004 must not read as 0: %v", rows["Low"])
+	}
+	if rows["High"]["share_heard"] != 0.996 || rows["High"]["share_heard_text"] != "over 99%" {
+		t.Errorf("0.996 must not read as 100: %v", rows["High"])
+	}
+	if tr, _ := res["truncated"].(string); !strings.Contains(tr, "stops at") {
+		t.Errorf("truncated must be surfaced: %v", res["truncated"])
+	}
+	if ans := res["answer"].(string); !strings.Contains(ans, "only 1 other receiver") || !strings.Contains(ans, "thin") {
+		t.Errorf("the caveat takes the fewest receivers compared with: %s", ans)
+	}
+	if len(res["places"].([]interface{})) != 12 || !strings.Contains(res["more_places"].(string), "2 more places") {
+		t.Errorf("places cut without a note: %v", res["more_places"])
 	}
 }
 
@@ -1383,40 +1460,60 @@ func TestMeshDelivery_StaleAndEmpty(t *testing.T) {
 	// Nothing on record at all: unknown, and the record says why.
 	g := newMeshGrid()
 	g.delivery = deliveryBody(nil, []interface{}{}, []interface{}{}, []interface{}{})
+	g.delivery["to"] = g.delivery["from"] // nothing is covered
 	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"hours":5000}`)
 	honest(t, res)
 	if !strings.HasPrefix(res["answer"].(string), "UNKNOWN") || res["network_heard"] != nil {
 		t.Errorf("no record must read unknown: %v", res)
 	}
-	if !strings.Contains(res["record"].(map[string]interface{})["note"].(string), "no recent record") {
-		t.Errorf("record = %v", res["record"])
+	rec := res["record"].(map[string]interface{})
+	if !strings.Contains(rec["note"].(string), "no recent record") || rec["stale"] != true {
+		t.Errorf("record = %v", rec)
 	}
-	if res["window"].(map[string]interface{})["hours"] != float64(744) {
-		t.Errorf("hours must clamp to 744: %v", res["window"])
+	if win := res["window"].(map[string]interface{}); win["hours_asked"] != float64(744) || win["hours_covered"] != float64(0) {
+		t.Errorf("hours must clamp to 744 and say none are covered: %v", win)
 	}
 
 	// A record that stopped six hours ago: said, as unknown and not quiet.
 	g.delivery = deliveryBody(ago(6*time.Hour), []interface{}{}, []interface{}{}, []interface{}{})
 	res = structured(t, meshServer(g), "grid_mesh_delivery", `{}`)
-	if note := res["record"].(map[string]interface{})["note"].(string); !strings.Contains(note, "unknown, not quiet") {
-		t.Errorf("a stale record must say so: %s", note)
+	if rec := res["record"].(map[string]interface{}); !strings.Contains(rec["note"].(string), "unknown, not quiet") || rec["stale"] != true {
+		t.Errorf("a stale record must say so: %v", rec)
 	}
 
-	// A place with no receiver: listed as unknown, and the town hint.
+	// Radios reporting, figures not computed for five hours: stale too.
+	g.delivery = deliveryBody(ago(time.Minute), []interface{}{}, []interface{}{}, []interface{}{})
+	g.delivery["stream"].(map[string]interface{})["rolledUpThrough"] = ago(5 * time.Hour)
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{}`)
+	if rec := res["record"].(map[string]interface{}); !strings.Contains(rec["note"].(string), "have not been computed") || rec["stale"] != true {
+		t.Errorf("a rollup that is behind must say so: %v", rec)
+	}
+
+	// A place with no receiver: listed as unknown.
 	g.delivery = deliveryBody(ago(time.Minute), []interface{}{}, []interface{}{
 		map[string]interface{}{"placeId": "area:ebbetts-pass", "place": "ebbetts-pass", "placeName": "Ebbetts Pass Corridor", "buckets": []interface{}{}},
 	}, []interface{}{})
+	g.delivery["scope"] = map[string]interface{}{"kind": "ATTACHED", "radiusKm": nil}
 	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"ebbetts-pass"}`)
 	honest(t, res)
 	place := res["places"].([]interface{})[0].(map[string]interface{})
-	if place["share_heard_percent"] != nil || place["receivers"] != float64(0) {
+	if place["share_heard_best"] != nil || place["share_heard_worst"] != nil || place["receivers_with_a_share"] != float64(0) {
 		t.Errorf("place = %v", place)
 	}
 	if !strings.Contains(res["answer"].(string), "says nothing about how well the mesh works there") {
 		t.Errorf("answer = %s", res["answer"])
 	}
+	if !strings.Contains(res["scope"].(string), "inside the place") {
+		t.Errorf("scope = %v", res["scope"])
+	}
 	if !strings.Contains(g.requests[len(g.requests)-1], "place=ebbetts-pass") {
 		t.Errorf("the place goes to the API: %s", g.requests[len(g.requests)-1])
+	}
+
+	// A location that resolves to nothing reads nothing.
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"atlantis-on-sea"}`)
+	if res["resolved"] != false {
+		t.Errorf("an unknown location must stay unresolved: %v", res)
 	}
 
 	// The API failing is a tool error, never an empty answer.

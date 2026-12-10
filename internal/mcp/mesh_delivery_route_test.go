@@ -1,0 +1,173 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dpup/prefab"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
+	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/gridapi"
+	"github.com/sierragridteam/sierra-data/internal/places"
+	"github.com/sierragridteam/sierra-data/internal/store"
+	"github.com/sierragridteam/sierra-data/internal/storetest"
+)
+
+// The tool against the REAL route: a store, the Grid server and the gateway
+// mux in process, marshalled the way production does. The other tests here
+// answer from a hand-written body, which would go on passing after a field
+// of the API was renamed; this one would not.
+func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := &config.Config{
+		Hazards: config.HazardsConfig{Areas: []config.HazardArea{{ID: "calaveras", Name: "Calaveras",
+			Bounds: config.GeoBounds{MinLatitude: 37.8, MaxLatitude: 38.55, MinLongitude: -120.9, MaxLongitude: -120.0}}}},
+		Weather: config.WeatherConfig{Locations: []config.WeatherLocation{
+			{ID: "murphys", Name: "Murphys", Coordinates: config.Coordinates{Latitude: 38.1377, Longitude: -120.4610}}}},
+	}
+	if err := places.Seed(ctx, st, cfg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 1, 12, 20, 0, 0, time.UTC)
+	hour := now.Truncate(time.Hour)
+
+	const rxA, rxB, rxC = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11",
+		"bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22",
+		"cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33"
+	if err := st.SeedSources(ctx, []store.SourceSeed{{ID: "meshcore", Name: "MeshCore Mesh", PollInterval: time.Minute}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAttempt(ctx, "meshcore", nil); err != nil {
+		t.Fatal(err)
+	}
+	node := func(pk, name string, lat, lng float64) {
+		t.Helper()
+		geom := &gridv1.Geometry{
+			Geojson:  []byte(`{"type":"Point","coordinates":[` + trimFloat(lng) + `,` + trimFloat(lat) + `]}`),
+			Bbox:     &gridv1.BoundingBox{MinLat: lat, MinLng: lng, MaxLat: lat, MaxLng: lng},
+			Centroid: &gridv1.LatLng{Lat: lat, Lng: lng},
+		}
+		ev := &gridv1.Event{
+			Id: "meshcore:" + pk, Layer: gridv1.Layer_MESH, Severity: gridv1.Severity_INFO, Status: gridv1.EventStatus_ACTIVE,
+			Headline: name, Geometry: geom, ObservedAt: timestamppb.New(now.Add(-time.Hour)),
+			Provenance: &gridv1.Provenance{SourceId: "meshcore", FetchedAt: timestamppb.New(now)},
+			Detail:     &gridv1.Event_Mesh{Mesh: &gridv1.MeshDetail{PublicKey: pk, NodeType: "companion", Name: name}},
+		}
+		if _, err := st.UpsertEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	node(rxA, "Murphys Gateway", 38.1377, -120.4610)
+	node(rxB, "Arnold Gateway", 38.2552, -120.3512) // about 16 km from Murphys
+	win := func(rx string, from time.Time, d time.Duration, hashes ...string) store.MeshHeardWindow {
+		w := store.MeshHeardWindow{Receiver: rx, Boot: "b", Seq: from.Unix(), From: from, To: from.Add(d), ReceivedAt: now.Add(-time.Minute)}
+		for i, h := range hashes {
+			w.Packets = append(w.Packets, store.MeshHeardPacket{Idx: i, HeardAt: from.Add(time.Minute + time.Duration(i)*time.Second),
+				Hash: h + "00000000000000", Kind: 5, Route: 1, SNR: 5, RSSI: -90})
+		}
+		return w
+	}
+	// Two hours ago: A heard 1 of the 4 packets the others heard while it
+	// listened, B all 4. C has no mesh node and is never listed, but
+	// counts. The hour in progress has data too, which must not be read.
+	h := hour.Add(-2 * time.Hour)
+	if _, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		win(rxA, h, time.Hour, "f1"),
+		win(rxB, h, time.Hour, "f1", "f2", "f3", "f4"),
+		win(rxC, h, time.Hour, "f1", "f2", "f3", "f4"),
+		win(rxA, hour, 20*time.Minute, "f9"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := gridapi.NewService(st, nil, nil, cfg, nil)
+	svc.Now = func() time.Time { return now }
+	mux := runtime.NewServeMux(runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.JSONPb{MarshalOptions: prefab.JSONMarshalOptions}))
+	if err := gridv1.RegisterGridServiceHandlerServer(ctx, mux, gridapi.NewGridServer(svc)); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewHandler(mux)
+	srv.clock = func() time.Time { return now }
+
+	res := structured(t, srv, "grid_mesh_delivery", `{}`)
+	honest(t, res)
+	if res["resolved"] != true || res["scope"] != "every listed gateway radio" {
+		t.Fatalf("res = %v", res)
+	}
+	win24 := res["window"].(map[string]interface{})
+	if win24["to"] != stamp(hour) || win24["from"] != stamp(hour.Add(-24*time.Hour)) || win24["hours_covered"] != float64(24) {
+		t.Errorf("window = %v", win24)
+	}
+	rec := res["record"].(map[string]interface{})
+	if rec["stale"] != false || rec["computed_through"] != stamp(hour) || rec["last_received_at"] != stamp(now.Add(-time.Minute)) {
+		t.Errorf("record = %v", rec)
+	}
+	rows := rowsByName(t, res["receivers"])
+	if len(rows) != 2 {
+		t.Fatalf("two listed receivers (the third has no mesh node): %v", rows)
+	}
+	a := rows["Murphys Gateway"]
+	if a["share_heard"] != 0.25 || a["share_heard_text"] != "25%" || a["compared_with_receivers"] != float64(2) ||
+		a["of_other_receivers_packets"] != float64(4) || a["hours_on_record"] != float64(1) || a["hours_counted"] != float64(1) {
+		t.Errorf("Murphys Gateway = %v", a)
+	}
+	heard := a["heard"].(map[string]interface{})
+	if heard["packets"] != float64(1) || heard["distinct_packets"] != float64(1) || heard["flood_packets"] != float64(1) || heard["not_recorded"] != float64(0) {
+		t.Errorf("heard = %v", heard)
+	}
+	if b := rows["Arnold Gateway"]; b["share_heard"] != float64(1) || b["share_heard_text"] != "100%" {
+		t.Errorf("Arnold Gateway = %v", b)
+	}
+	net := res["network_heard"].(map[string]interface{})
+	if net["flood_packets"] != float64(4) || net["channel_text_packets"] != float64(4) || net["direct_text_packets"] != float64(0) ||
+		net["receivers"] != float64(3) || net["receiver_hours"] != float64(3) || net["hours_with_a_listener"] != float64(1) || net["of_hours"] != float64(24) {
+		t.Errorf("network_heard = %v", net)
+	}
+	var area map[string]interface{}
+	for _, p := range res["places"].([]interface{}) {
+		if p.(map[string]interface{})["slug"] == "calaveras" {
+			area = p.(map[string]interface{})
+		}
+	}
+	if area == nil || area["share_heard_best"] != float64(1) || area["share_heard_worst"] != 0.25 ||
+		area["receivers_with_a_share"] != float64(2) || area["compared_with_receivers"] != float64(2) || area["hours_counted"] != float64(1) {
+		t.Errorf("calaveras = %v in %v", area, res["places"])
+	}
+	if ans := res["answer"].(string); !strings.Contains(ans, "2 of 2") || !strings.Contains(ans, "only 2 other receiver") {
+		t.Errorf("answer = %s", ans)
+	}
+
+	// A town resolves to the town, and the API scopes it by radius.
+	res = structured(t, srv, "grid_mesh_delivery", `{"location":"murphys"}`)
+	honest(t, res)
+	if res["scope"] != "gateway radios that share a position within 10 km of the place" {
+		t.Errorf("scope = %v", res["scope"])
+	}
+	rows = rowsByName(t, res["receivers"])
+	if len(rows) != 1 || rows["Murphys Gateway"]["share_heard"] != 0.25 {
+		t.Errorf("only the radio near Murphys: %v", rows)
+	}
+	town := res["places"].([]interface{})[0].(map[string]interface{})
+	if town["slug"] != "murphys" || town["share_heard_best"] != 0.25 || town["share_heard_worst"] != 0.25 || town["receivers_with_a_share"] != float64(1) {
+		t.Errorf("town = %v", town)
+	}
+}
+
+func trimFloat(f float64) string {
+	b, _ := json.Marshal(f)
+	return string(b)
+}

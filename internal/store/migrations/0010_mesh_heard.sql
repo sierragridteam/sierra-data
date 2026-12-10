@@ -73,6 +73,13 @@ CREATE TABLE mesh_heard_hourly (
   network_messages  integer NOT NULL DEFAULT 0, -- distinct flood hashes ANY receiver heard that hour
   network_channel_messages integer NOT NULL DEFAULT 0, -- distinct channel-text hashes ANY receiver heard that hour
   network_direct_messages  integer NOT NULL DEFAULT 0, -- distinct direct-text hashes ANY receiver heard that hour
+  -- What this receiver is compared with: only what OTHER receivers heard
+  -- while this one was listening, so a radio that listened part of the hour
+  -- is not measured against the whole of it, and one that listened alone
+  -- is measured against nothing.
+  others_packets    integer NOT NULL DEFAULT 0, -- distinct flood hashes another receiver heard inside this one's windows
+  shared_packets    integer NOT NULL DEFAULT 0, -- of those, the ones this receiver heard too
+  other_receivers   integer NOT NULL DEFAULT 0, -- other receivers listening at some moment this one was
   updated_at        bigint NOT NULL,            -- unix seconds
   PRIMARY KEY (receiver, hour)
 );
@@ -85,6 +92,11 @@ CREATE INDEX mesh_heard_hourly_hour ON mesh_heard_hourly (hour);
 -- shrink an hour that was counted while its rows existed.
 CREATE TABLE mesh_heard_state (
   id            integer PRIMARY KEY CHECK (id = 1),
-  pruned_before bigint NOT NULL DEFAULT 0
+  pruned_before bigint NOT NULL DEFAULT 0,
+  -- The start of the hour the last rollup ran in (unix seconds): every
+  -- hour before it has been computed from what had arrived by then. A
+  -- reader leaves out the hours from it on, so a rollup that is behind
+  -- reads as hours missing, not as hours in which little was heard.
+  rolled_up_through bigint NOT NULL DEFAULT 0
 );
-INSERT INTO mesh_heard_state (id, pruned_before) VALUES (1, 0);
+INSERT INTO mesh_heard_state (id, pruned_before, rolled_up_through) VALUES (1, 0, 0);

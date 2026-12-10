@@ -43,7 +43,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_path` | `/mesh/path` |
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
-| `grid_mesh_delivery` | `/mesh/delivery?bucket=window` (and `/places` to resolve a location) |
+| `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location) |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -95,12 +95,21 @@ its data that it is not one.
   together or the two will disagree about a node.
 - **Delivery: unknown is never zero, and the share is relative.**
   `grid_mesh_delivery` gives a null share with `share_unknown_because` for a
-  radio that was not listening long enough; 0% is only a radio that listened
-  and heard none of what the others did. `basis` says the share is of what
-  SIERRA's receivers heard together, not of what was sent, and the answer
-  carries the small-sample caveat. `record` says how old the newest stored
-  stretch is, so a stale record does not read as a quiet mesh. The tool
-  computes nothing: every figure is the API's `window` bucket.
+  radio that was not listening long enough or had nobody to compare with
+  (a lone receiver is unknown, not 100%); 0 is only a radio that listened
+  and heard none of what the others did. A share is given to three decimals
+  with `share_heard_text`, which says "under 1%" and "over 99%" instead of
+  rounding to 0 or 100. A place gets best and worst, never one share.
+  `basis` says the share is of what the OTHER receivers heard while the
+  radio listened, in packets, not of what was sent; the answer's caveat is
+  worded from the API's `otherReceivers`, not from how many rows are
+  listed. The window shown is the API's `from`/`to`. `record.stale` is the
+  tool's own line (two hours, `deliveryStaleAfter`) over the API's `stream`
+  times, and says so. `mesh_delivery_route_test.go` runs the tool against
+  the real route (a store, the Grid server and the gateway mux in process):
+  keep it, the hand-written bodies in `mesh_test.go` go on passing after an
+  API field is renamed. The tool computes nothing but wording: every figure is the
+  API's `WINDOW` bucket.
 - A node is never named by its key alone: name plus `short_id` (the first 8
   hex), the full key only as `id` or in a `url`. A relay the catalogue does
   not hold is "uncatalogued node {short id}".
@@ -128,7 +137,8 @@ its data that it is not one.
 
 ## Tests
 
-`go test ./internal/mcp` needs no database: `fakeGrid` (mcp_test.go) and
-`meshGrid` (mesh_test.go) stand in for the gateway mux, and `Server.clock` pins
-now for the ages. The API routes the mesh tools call are tested where they
+`go test ./internal/mcp` needs no database but for one test: `fakeGrid`
+(mcp_test.go) and `meshGrid` (mesh_test.go) stand in for the gateway mux, and
+`Server.clock` pins now for the ages. `mesh_delivery_route_test.go` is the
+exception (it skips without `TEST_DATABASE_URL`). The API routes the mesh tools call are tested where they
 live (`internal/gridapi/mesh_path_test.go`).

@@ -738,9 +738,9 @@ gateway's `EmitUnpopulated` marshaler.
   one-fetch place rollup — `mode` (QUIET/WATCH/ACTIVE), a cross-layer `summary`,
   per-`domains[]` status (`fire`/`evacuation`/`weather`/`roads`/`seismic`/`power`,
   plus `comms` when the MeshCore source is enabled), `topEvents`, and a `sources[]`
-  health sidecar. The `comms` domain also carries `shareHeard`, the place's
-  share of mesh traffic heard over the last 24 h (`null` when unknown; it
-  moves nothing else). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
+  health sidecar. The `comms` domain also carries `meshHeard`, the best and
+  worst share heard among the place's gateway radios over the last 24 whole
+  hours (`null` when unknown; it moves nothing else; cached 60 s per place). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
   excluded from `totalActive`/`severityCounts`/`topEvents`/`mode` (like baseline
   conditions) and appears only in the `comms` domain.
 - `GET /api/v1/places/{place}/map/{layer}.geojson` - hand-built, one RFC 7946
@@ -761,9 +761,13 @@ gateway's `EmitUnpopulated` marshaler.
   Two more layers are served by `gridapi` itself: `mesh_link` (relay topology,
   `internal/gridapi/mesh.go`; the same links as the hand-built JSON routes
   `GET /api/v1/mesh/delivery` (proto RPC `GetMeshDelivery`,
-  `internal/gridapi/mesh_delivery.go`: the share of the mesh's traffic each
-  gateway radio and place heard, from `mesh_heard_hourly`; a radio that was
-  not listening has no bucket and a null share, never a zero),
+  `internal/gridapi/mesh_delivery.go`: from `mesh_heard_hourly`, the share
+  each gateway radio heard of what the OTHER receivers heard while it was
+  listening, and per place the best and worst of its radios, never one
+  number; a radio that was not listening has no bucket, one with nobody to
+  compare with a null share, never a zero or a one; only whole hours the
+  rollup has passed are answered; a town is scoped by radius, and a radio
+  with no mesh event is never listed),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
   nodes, `internal/gridapi/mesh_path.go`) and `camera` (Caltrans traffic cameras,
@@ -957,7 +961,12 @@ signal; never a payload. The rules:
   later does not reach records the Grid already holds: add the radio's key
   to `grid.meshcore.heardForget` on the Grid, which deletes its raw and
   hourly rows and drops what still arrives. Without that the raw rows age
-  out (7 days) and the hourly counts stay. `grid.meshcore.retired` is NOT
+  out (7 days) and the hourly counts stay, and stay PUBLISHED: the radio is
+  still listed by `GET /api/v1/mesh/delivery` with every hour it has on
+  record. Excluding a gateway on the relay unpublishes nothing; only
+  `heardForget` does. Even then, hours older than the raw retention keep
+  what the radio contributed to the OTHER receivers' comparison counts
+  (`others_packets`, `other_receivers`), which name nobody. `grid.meshcore.retired` is NOT
   the tool: it stops new records and keeps the history, like everything
   else about a retired node.
 - The receiver is its radio's key; no gateway name is sent or logged. Logs
