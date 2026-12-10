@@ -859,6 +859,125 @@ func (RevisionKind) EnumDescriptor() ([]byte, []int) {
 	return file_grid_proto_rawDescGZIP(), []int{11}
 }
 
+// MeshPacketKind is what a listed packet is. Only broadcasts have a kind
+// here: a packet addressed to one node is never listed.
+type MeshPacketKind int32
+
+const (
+	// On a request: every kind. Never returned.
+	MeshPacketKind_MESH_PACKET_KIND_UNSPECIFIED MeshPacketKind = 0
+	// A node's advert: its name, role and position, as it announces them.
+	MeshPacketKind_ADVERT MeshPacketKind = 1
+	// A message on a channel. Its text is not held.
+	MeshPacketKind_CHANNEL_TEXT MeshPacketKind = 2
+	// Data on a channel (not text).
+	MeshPacketKind_CHANNEL_DATA MeshPacketKind = 3
+	// One of SIERRA's radio checks (a channel message the relay had a gateway
+	// radio send, see `reach` on `GET /api/v1/mesh/delivery`): the one kind
+	// whose sending radio is known, in `check`.
+	MeshPacketKind_RADIO_CHECK MeshPacketKind = 4
+)
+
+// Enum value maps for MeshPacketKind.
+var (
+	MeshPacketKind_name = map[int32]string{
+		0: "MESH_PACKET_KIND_UNSPECIFIED",
+		1: "ADVERT",
+		2: "CHANNEL_TEXT",
+		3: "CHANNEL_DATA",
+		4: "RADIO_CHECK",
+	}
+	MeshPacketKind_value = map[string]int32{
+		"MESH_PACKET_KIND_UNSPECIFIED": 0,
+		"ADVERT":                       1,
+		"CHANNEL_TEXT":                 2,
+		"CHANNEL_DATA":                 3,
+		"RADIO_CHECK":                  4,
+	}
+)
+
+func (x MeshPacketKind) Enum() *MeshPacketKind {
+	p := new(MeshPacketKind)
+	*p = x
+	return p
+}
+
+func (x MeshPacketKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MeshPacketKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_grid_proto_enumTypes[12].Descriptor()
+}
+
+func (MeshPacketKind) Type() protoreflect.EnumType {
+	return &file_grid_proto_enumTypes[12]
+}
+
+func (x MeshPacketKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MeshPacketKind.Descriptor instead.
+func (MeshPacketKind) EnumDescriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{12}
+}
+
+// MeshPacketRoute is how a packet was sent.
+type MeshPacketRoute int32
+
+const (
+	// Never returned.
+	MeshPacketRoute_MESH_PACKET_ROUTE_UNSPECIFIED MeshPacketRoute = 0
+	// Flooded: every repeater that hears it sends it on once, adding itself
+	// to the path.
+	MeshPacketRoute_FLOOD MeshPacketRoute = 1
+	// Not flooded (a zero-hop advert, for one): heard without being repeated,
+	// so there are no hops to give.
+	MeshPacketRoute_NOT_FLOODED MeshPacketRoute = 2
+)
+
+// Enum value maps for MeshPacketRoute.
+var (
+	MeshPacketRoute_name = map[int32]string{
+		0: "MESH_PACKET_ROUTE_UNSPECIFIED",
+		1: "FLOOD",
+		2: "NOT_FLOODED",
+	}
+	MeshPacketRoute_value = map[string]int32{
+		"MESH_PACKET_ROUTE_UNSPECIFIED": 0,
+		"FLOOD":                         1,
+		"NOT_FLOODED":                   2,
+	}
+)
+
+func (x MeshPacketRoute) Enum() *MeshPacketRoute {
+	p := new(MeshPacketRoute)
+	*p = x
+	return p
+}
+
+func (x MeshPacketRoute) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MeshPacketRoute) Descriptor() protoreflect.EnumDescriptor {
+	return file_grid_proto_enumTypes[13].Descriptor()
+}
+
+func (MeshPacketRoute) Type() protoreflect.EnumType {
+	return &file_grid_proto_enumTypes[13]
+}
+
+func (x MeshPacketRoute) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MeshPacketRoute.Descriptor instead.
+func (MeshPacketRoute) EnumDescriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{13}
+}
+
 // MeshDeliveryBucketSize is how a window is cut into buckets.
 type MeshDeliveryBucketSize int32
 
@@ -901,11 +1020,11 @@ func (x MeshDeliveryBucketSize) String() string {
 }
 
 func (MeshDeliveryBucketSize) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[12].Descriptor()
+	return file_grid_proto_enumTypes[14].Descriptor()
 }
 
 func (MeshDeliveryBucketSize) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[12]
+	return &file_grid_proto_enumTypes[14]
 }
 
 func (x MeshDeliveryBucketSize) Number() protoreflect.EnumNumber {
@@ -914,7 +1033,7 @@ func (x MeshDeliveryBucketSize) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MeshDeliveryBucketSize.Descriptor instead.
 func (MeshDeliveryBucketSize) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{12}
+	return file_grid_proto_rawDescGZIP(), []int{14}
 }
 
 // MeshSenderEvidence says whether any radio has recorded a radio check this
@@ -972,11 +1091,11 @@ func (x MeshSenderEvidence) String() string {
 }
 
 func (MeshSenderEvidence) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[13].Descriptor()
+	return file_grid_proto_enumTypes[15].Descriptor()
 }
 
 func (MeshSenderEvidence) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[13]
+	return &file_grid_proto_enumTypes[15]
 }
 
 func (x MeshSenderEvidence) Number() protoreflect.EnumNumber {
@@ -985,7 +1104,7 @@ func (x MeshSenderEvidence) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MeshSenderEvidence.Descriptor instead.
 func (MeshSenderEvidence) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{13}
+	return file_grid_proto_rawDescGZIP(), []int{15}
 }
 
 // MeshDeliveryScopeKind is how receivers were chosen for a request.
@@ -1031,11 +1150,11 @@ func (x MeshDeliveryScopeKind) String() string {
 }
 
 func (MeshDeliveryScopeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[14].Descriptor()
+	return file_grid_proto_enumTypes[16].Descriptor()
 }
 
 func (MeshDeliveryScopeKind) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[14]
+	return &file_grid_proto_enumTypes[16]
 }
 
 func (x MeshDeliveryScopeKind) Number() protoreflect.EnumNumber {
@@ -1044,7 +1163,7 @@ func (x MeshDeliveryScopeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MeshDeliveryScopeKind.Descriptor instead.
 func (MeshDeliveryScopeKind) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{14}
+	return file_grid_proto_rawDescGZIP(), []int{16}
 }
 
 // RelationConfidence is how strongly a relation is supported.
@@ -1096,11 +1215,11 @@ func (x RelationConfidence) String() string {
 }
 
 func (RelationConfidence) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[15].Descriptor()
+	return file_grid_proto_enumTypes[17].Descriptor()
 }
 
 func (RelationConfidence) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[15]
+	return &file_grid_proto_enumTypes[17]
 }
 
 func (x RelationConfidence) Number() protoreflect.EnumNumber {
@@ -1109,7 +1228,7 @@ func (x RelationConfidence) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RelationConfidence.Descriptor instead.
 func (RelationConfidence) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{15}
+	return file_grid_proto_rawDescGZIP(), []int{17}
 }
 
 // TimelineClock says whose time an entry is.
@@ -1148,11 +1267,11 @@ func (x TimelineClock) String() string {
 }
 
 func (TimelineClock) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[16].Descriptor()
+	return file_grid_proto_enumTypes[18].Descriptor()
 }
 
 func (TimelineClock) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[16]
+	return &file_grid_proto_enumTypes[18]
 }
 
 func (x TimelineClock) Number() protoreflect.EnumNumber {
@@ -1161,7 +1280,7 @@ func (x TimelineClock) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TimelineClock.Descriptor instead.
 func (TimelineClock) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{16}
+	return file_grid_proto_rawDescGZIP(), []int{18}
 }
 
 // TimelineKind is what an entry marks.
@@ -1260,11 +1379,11 @@ func (x TimelineKind) String() string {
 }
 
 func (TimelineKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[17].Descriptor()
+	return file_grid_proto_enumTypes[19].Descriptor()
 }
 
 func (TimelineKind) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[17]
+	return &file_grid_proto_enumTypes[19]
 }
 
 func (x TimelineKind) Number() protoreflect.EnumNumber {
@@ -1273,7 +1392,7 @@ func (x TimelineKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TimelineKind.Descriptor instead.
 func (TimelineKind) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{17}
+	return file_grid_proto_rawDescGZIP(), []int{19}
 }
 
 // SearchKind is what a finder hit is.
@@ -1328,11 +1447,11 @@ func (x SearchKind) String() string {
 }
 
 func (SearchKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_grid_proto_enumTypes[18].Descriptor()
+	return file_grid_proto_enumTypes[20].Descriptor()
 }
 
 func (SearchKind) Type() protoreflect.EnumType {
-	return &file_grid_proto_enumTypes[18]
+	return &file_grid_proto_enumTypes[20]
 }
 
 func (x SearchKind) Number() protoreflect.EnumNumber {
@@ -1341,7 +1460,7 @@ func (x SearchKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SearchKind.Descriptor instead.
 func (SearchKind) EnumDescriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{18}
+	return file_grid_proto_rawDescGZIP(), []int{20}
 }
 
 // Event is one item from one upstream source: a hazard, or a piece of ambient
@@ -6002,6 +6121,822 @@ func (x *SourceList) GetSources() []*Source {
 	return nil
 }
 
+// ListMeshPacketsRequest selects a window, optionally a place and a kind.
+type ListMeshPacketsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Window start, RFC 3339. Default: 24 hours before `to`. Moved up to
+	// `keptSince` when earlier.
+	From *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// Window end, RFC 3339, exclusive. Default: now.
+	To *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	// Optional place slug or id: only packets a radio of the place recorded
+	// (chosen as on `GET /api/v1/mesh/delivery`, see `scope`). `receivers`
+	// still counts every listed radio.
+	Place string `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
+	// For a `place` that is a point (a town): how far from it, in kilometres,
+	// a radio may be. Default 10, at most 50.
+	RadiusKm float64 `protobuf:"fixed64,4,opt,name=radius_km,json=radiusKm,proto3" json:"radius_km,omitempty"`
+	// Optional: only this kind, by upper case name or number.
+	Kind MeshPacketKind `protobuf:"varint,5,opt,name=kind,proto3,enum=grid.v1.MeshPacketKind" json:"kind,omitempty"`
+	// Most entries to return. Default 100, at most 500 (more is read as 500).
+	Limit         int32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMeshPacketsRequest) Reset() {
+	*x = ListMeshPacketsRequest{}
+	mi := &file_grid_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMeshPacketsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMeshPacketsRequest) ProtoMessage() {}
+
+func (x *ListMeshPacketsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMeshPacketsRequest.ProtoReflect.Descriptor instead.
+func (*ListMeshPacketsRequest) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *ListMeshPacketsRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ListMeshPacketsRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ListMeshPacketsRequest) GetPlace() string {
+	if x != nil {
+		return x.Place
+	}
+	return ""
+}
+
+func (x *ListMeshPacketsRequest) GetRadiusKm() float64 {
+	if x != nil {
+		return x.RadiusKm
+	}
+	return 0
+}
+
+func (x *ListMeshPacketsRequest) GetKind() MeshPacketKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MeshPacketKind_MESH_PACKET_KIND_UNSPECIFIED
+}
+
+func (x *ListMeshPacketsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// MeshPacketList is a page of packets, newest first.
+type MeshPacketList struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Start of what the answer covers: the requested start, or `keptSince`
+	// when that is later.
+	From *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// End of what the answer covers, exclusive; never later than now.
+	To *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	// The raw record is held from here on (about 7 days back); older packets
+	// are gone, not absent. `null` while nothing has been removed yet.
+	KeptSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=kept_since,json=keptSince,proto3" json:"kept_since,omitempty"`
+	// Newest first, by `firstHeardAt`.
+	Packets []*MeshPacket `protobuf:"bytes,4,rep,name=packets,proto3" json:"packets,omitempty"`
+	// `true` when the window held more packets than `limit`: ask again with
+	// `to` set to the last entry's `firstHeardAt`.
+	Truncated bool `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// How radios were chosen for `place`.
+	Scope         *MeshDeliveryScope `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketList) Reset() {
+	*x = MeshPacketList{}
+	mi := &file_grid_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketList) ProtoMessage() {}
+
+func (x *MeshPacketList) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketList.ProtoReflect.Descriptor instead.
+func (*MeshPacketList) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *MeshPacketList) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *MeshPacketList) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *MeshPacketList) GetKeptSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.KeptSince
+	}
+	return nil
+}
+
+func (x *MeshPacketList) GetPackets() []*MeshPacket {
+	if x != nil {
+		return x.Packets
+	}
+	return nil
+}
+
+func (x *MeshPacketList) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *MeshPacketList) GetScope() *MeshDeliveryScope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+// MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:
+// its header, never its content or its sender.
+type MeshPacket struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The packet's hash as the firmware computes it, 16 hex characters: the
+	// same at every radio that receives the packet. Any radio in range sees
+	// it.
+	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	// When the first listed radio recorded it, by the relay's clock. With
+	// `hash` it names the packet: pass it as `at` to fetch this one when the
+	// hash was heard more than once.
+	FirstHeardAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=first_heard_at,json=firstHeardAt,proto3" json:"first_heard_at,omitempty"`
+	// What it is.
+	Kind MeshPacketKind `protobuf:"varint,3,opt,name=kind,proto3,enum=grid.v1.MeshPacketKind" json:"kind,omitempty"`
+	// How it was sent.
+	Route MeshPacketRoute `protobuf:"varint,4,opt,name=route,proto3,enum=grid.v1.MeshPacketRoute" json:"route,omitempty"`
+	// How many listed radios recorded it, within 60 seconds of the first.
+	Receivers int32 `protobuf:"varint,5,opt,name=receivers,proto3" json:"receivers,omitempty"`
+	// The most repeaters any recorded copy had come through. `null` when it
+	// was not flooded. 0 means every copy was heard straight from the sender.
+	// It is how far the packet is KNOWN to have gone, among radios SIERRA
+	// hears with: it may have gone further.
+	MaxHops *wrapperspb.Int32Value `protobuf:"bytes,6,opt,name=max_hops,json=maxHops,proto3" json:"max_hops,omitempty"`
+	// Set for `RADIO_CHECK` only.
+	Check         *MeshPacketCheck `protobuf:"bytes,7,opt,name=check,proto3" json:"check,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacket) Reset() {
+	*x = MeshPacket{}
+	mi := &file_grid_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacket) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacket) ProtoMessage() {}
+
+func (x *MeshPacket) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacket.ProtoReflect.Descriptor instead.
+func (*MeshPacket) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *MeshPacket) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+func (x *MeshPacket) GetFirstHeardAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FirstHeardAt
+	}
+	return nil
+}
+
+func (x *MeshPacket) GetKind() MeshPacketKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MeshPacketKind_MESH_PACKET_KIND_UNSPECIFIED
+}
+
+func (x *MeshPacket) GetRoute() MeshPacketRoute {
+	if x != nil {
+		return x.Route
+	}
+	return MeshPacketRoute_MESH_PACKET_ROUTE_UNSPECIFIED
+}
+
+func (x *MeshPacket) GetReceivers() int32 {
+	if x != nil {
+		return x.Receivers
+	}
+	return 0
+}
+
+func (x *MeshPacket) GetMaxHops() *wrapperspb.Int32Value {
+	if x != nil {
+		return x.MaxHops
+	}
+	return nil
+}
+
+func (x *MeshPacket) GetCheck() *MeshPacketCheck {
+	if x != nil {
+		return x.Check
+	}
+	return nil
+}
+
+// MeshPacketCheck names the radio check a packet is.
+type MeshPacketCheck struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The relay's id for the check.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// When the sending radio was given the message.
+	SentAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
+	// The sending radio, when it is a listed one; `null` otherwise.
+	Sender        *MeshPacketNode `protobuf:"bytes,3,opt,name=sender,proto3" json:"sender,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketCheck) Reset() {
+	*x = MeshPacketCheck{}
+	mi := &file_grid_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketCheck) ProtoMessage() {}
+
+func (x *MeshPacketCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketCheck.ProtoReflect.Descriptor instead.
+func (*MeshPacketCheck) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *MeshPacketCheck) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *MeshPacketCheck) GetSentAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SentAt
+	}
+	return nil
+}
+
+func (x *MeshPacketCheck) GetSender() *MeshPacketNode {
+	if x != nil {
+		return x.Sender
+	}
+	return nil
+}
+
+// MeshPacketNode is a mesh node as `GET /api/v1/mesh/delivery` names a
+// radio: fetch `id` at `GET /api/v1/events/{id}` for where it is.
+type MeshPacketNode struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// `meshcore:{public key}`.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The node's advertised name. Never a gateway's name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Ids of the places the node attaches to; empty when it shares no
+	// position.
+	PlaceIds      []string `protobuf:"bytes,3,rep,name=place_ids,json=placeIds,proto3" json:"place_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketNode) Reset() {
+	*x = MeshPacketNode{}
+	mi := &file_grid_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketNode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketNode) ProtoMessage() {}
+
+func (x *MeshPacketNode) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketNode.ProtoReflect.Descriptor instead.
+func (*MeshPacketNode) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *MeshPacketNode) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *MeshPacketNode) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MeshPacketNode) GetPlaceIds() []string {
+	if x != nil {
+		return x.PlaceIds
+	}
+	return nil
+}
+
+// GetMeshPacketRequest names a packet.
+type GetMeshPacketRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The packet's hash, 16 hex characters.
+	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	// Optional: the `firstHeardAt` of the packet wanted, when the hash was
+	// heard more than once (any time within the 60 seconds after it works).
+	// Default: the newest.
+	At            *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMeshPacketRequest) Reset() {
+	*x = GetMeshPacketRequest{}
+	mi := &file_grid_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMeshPacketRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMeshPacketRequest) ProtoMessage() {}
+
+func (x *GetMeshPacketRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMeshPacketRequest.ProtoReflect.Descriptor instead.
+func (*GetMeshPacketRequest) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *GetMeshPacketRequest) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+func (x *GetMeshPacketRequest) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+// MeshPacketDetail is one packet and each gateway radio's record of it.
+type MeshPacketDetail struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The packet, as `GET /api/v1/mesh/packets` lists it.
+	Packet *MeshPacket `protobuf:"bytes,1,opt,name=packet,proto3" json:"packet,omitempty"`
+	// One entry per listed radio that recorded it, earliest first.
+	Copies []*MeshPacketCopy `protobuf:"bytes,2,rep,name=copies,proto3" json:"copies,omitempty"`
+	// Listed radios that were listening through the 60 seconds from
+	// `firstHeardAt`, with a whole record of it, and have no copy.
+	NotHeard []*MeshPacketNode `protobuf:"bytes,3,rep,name=not_heard,json=notHeard,proto3" json:"not_heard,omitempty"`
+	// Listed radios for which nothing can be said: not listening then, or a
+	// record of that minute that is incomplete. Not missed: unknown.
+	Unknown []*MeshPacketNode `protobuf:"bytes,4,rep,name=unknown,proto3" json:"unknown,omitempty"`
+	// The hops the recorded paths show, most seen first: repeater to
+	// repeater, and last repeater to receiving radio. Nothing leads from the
+	// sender, which is not known; a copy with no hops adds no link.
+	Links         []*MeshPacketLink `protobuf:"bytes,5,rep,name=links,proto3" json:"links,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketDetail) Reset() {
+	*x = MeshPacketDetail{}
+	mi := &file_grid_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketDetail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketDetail) ProtoMessage() {}
+
+func (x *MeshPacketDetail) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketDetail.ProtoReflect.Descriptor instead.
+func (*MeshPacketDetail) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *MeshPacketDetail) GetPacket() *MeshPacket {
+	if x != nil {
+		return x.Packet
+	}
+	return nil
+}
+
+func (x *MeshPacketDetail) GetCopies() []*MeshPacketCopy {
+	if x != nil {
+		return x.Copies
+	}
+	return nil
+}
+
+func (x *MeshPacketDetail) GetNotHeard() []*MeshPacketNode {
+	if x != nil {
+		return x.NotHeard
+	}
+	return nil
+}
+
+func (x *MeshPacketDetail) GetUnknown() []*MeshPacketNode {
+	if x != nil {
+		return x.Unknown
+	}
+	return nil
+}
+
+func (x *MeshPacketDetail) GetLinks() []*MeshPacketLink {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
+// MeshPacketCopy is one radio's record of a packet: its first copy, when it
+// recorded several.
+type MeshPacketCopy struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The receiving radio.
+	Radio *MeshPacketNode `protobuf:"bytes,1,opt,name=radio,proto3" json:"radio,omitempty"`
+	// When it recorded its first copy.
+	HeardAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=heard_at,json=heardAt,proto3" json:"heard_at,omitempty"`
+	// How many repeaters that copy had come through; 0 is straight from the
+	// sender. `null` when the packet was not flooded.
+	Hops *wrapperspb.Int32Value `protobuf:"bytes,3,opt,name=hops,proto3" json:"hops,omitempty"`
+	// Those repeaters, first repeater first; empty with no hops.
+	Path []*MeshPacketHop `protobuf:"bytes,4,rep,name=path,proto3" json:"path,omitempty"`
+	// Signal-to-noise ratio of that copy, dB.
+	Snr float64 `protobuf:"fixed64,5,opt,name=snr,proto3" json:"snr,omitempty"`
+	// Received signal strength of that copy, dBm.
+	Rssi int32 `protobuf:"varint,6,opt,name=rssi,proto3" json:"rssi,omitempty"`
+	// How many copies the radio recorded in all (the same packet arriving
+	// again through other repeaters). Their paths are in `links`.
+	TimesHeard    int32 `protobuf:"varint,7,opt,name=times_heard,json=timesHeard,proto3" json:"times_heard,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketCopy) Reset() {
+	*x = MeshPacketCopy{}
+	mi := &file_grid_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketCopy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketCopy) ProtoMessage() {}
+
+func (x *MeshPacketCopy) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketCopy.ProtoReflect.Descriptor instead.
+func (*MeshPacketCopy) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *MeshPacketCopy) GetRadio() *MeshPacketNode {
+	if x != nil {
+		return x.Radio
+	}
+	return nil
+}
+
+func (x *MeshPacketCopy) GetHeardAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.HeardAt
+	}
+	return nil
+}
+
+func (x *MeshPacketCopy) GetHops() *wrapperspb.Int32Value {
+	if x != nil {
+		return x.Hops
+	}
+	return nil
+}
+
+func (x *MeshPacketCopy) GetPath() []*MeshPacketHop {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
+func (x *MeshPacketCopy) GetSnr() float64 {
+	if x != nil {
+		return x.Snr
+	}
+	return 0
+}
+
+func (x *MeshPacketCopy) GetRssi() int32 {
+	if x != nil {
+		return x.Rssi
+	}
+	return 0
+}
+
+func (x *MeshPacketCopy) GetTimesHeard() int32 {
+	if x != nil {
+		return x.TimesHeard
+	}
+	return 0
+}
+
+// MeshPacketHop is one repeater on a path, as the packet names it.
+type MeshPacketHop struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The repeater's key prefix as carried in the packet, hex (2 to 6
+	// characters). Empty for a receiving radio at the end of a link.
+	Prefix string `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	// The node, when the prefix is at least 2 bytes and exactly one known
+	// repeater carries it (or, at the end of a link, the receiving radio).
+	// `null` otherwise. An inference, see `GetMeshPacket`.
+	Node *MeshPacketNode `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
+	// How many known repeaters carry the prefix: 0 when none does, 2 or more
+	// when it is ambiguous. A 1-byte prefix is never named, whatever this
+	// says. 1 for a receiving radio.
+	Candidates    int32 `protobuf:"varint,3,opt,name=candidates,proto3" json:"candidates,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketHop) Reset() {
+	*x = MeshPacketHop{}
+	mi := &file_grid_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketHop) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketHop) ProtoMessage() {}
+
+func (x *MeshPacketHop) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketHop.ProtoReflect.Descriptor instead.
+func (*MeshPacketHop) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *MeshPacketHop) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *MeshPacketHop) GetNode() *MeshPacketNode {
+	if x != nil {
+		return x.Node
+	}
+	return nil
+}
+
+func (x *MeshPacketHop) GetCandidates() int32 {
+	if x != nil {
+		return x.Candidates
+	}
+	return 0
+}
+
+// MeshPacketLink is one hop the packet was recorded making.
+type MeshPacketLink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The repeater that sent it on.
+	From *MeshPacketHop `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// The repeater that took it next, or the receiving radio when
+	// `toReceiver`.
+	To *MeshPacketHop `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	// `true` when `to` is the gateway radio that recorded the copy.
+	ToReceiver bool `protobuf:"varint,3,opt,name=to_receiver,json=toReceiver,proto3" json:"to_receiver,omitempty"`
+	// How many recorded copies show this hop.
+	Copies        int32 `protobuf:"varint,4,opt,name=copies,proto3" json:"copies,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MeshPacketLink) Reset() {
+	*x = MeshPacketLink{}
+	mi := &file_grid_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MeshPacketLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MeshPacketLink) ProtoMessage() {}
+
+func (x *MeshPacketLink) ProtoReflect() protoreflect.Message {
+	mi := &file_grid_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MeshPacketLink.ProtoReflect.Descriptor instead.
+func (*MeshPacketLink) Descriptor() ([]byte, []int) {
+	return file_grid_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *MeshPacketLink) GetFrom() *MeshPacketHop {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *MeshPacketLink) GetTo() *MeshPacketHop {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *MeshPacketLink) GetToReceiver() bool {
+	if x != nil {
+		return x.ToReceiver
+	}
+	return false
+}
+
+func (x *MeshPacketLink) GetCopies() int32 {
+	if x != nil {
+		return x.Copies
+	}
+	return 0
+}
+
 // GetMeshDeliveryRequest selects a window, optionally a place, and the bucket
 // size.
 type GetMeshDeliveryRequest struct {
@@ -6030,7 +6965,7 @@ type GetMeshDeliveryRequest struct {
 
 func (x *GetMeshDeliveryRequest) Reset() {
 	*x = GetMeshDeliveryRequest{}
-	mi := &file_grid_proto_msgTypes[42]
+	mi := &file_grid_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6042,7 +6977,7 @@ func (x *GetMeshDeliveryRequest) String() string {
 func (*GetMeshDeliveryRequest) ProtoMessage() {}
 
 func (x *GetMeshDeliveryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[42]
+	mi := &file_grid_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6055,7 +6990,7 @@ func (x *GetMeshDeliveryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMeshDeliveryRequest.ProtoReflect.Descriptor instead.
 func (*GetMeshDeliveryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{42}
+	return file_grid_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GetMeshDeliveryRequest) GetFrom() *timestamppb.Timestamp {
@@ -6156,7 +7091,7 @@ type MeshDelivery struct {
 
 func (x *MeshDelivery) Reset() {
 	*x = MeshDelivery{}
-	mi := &file_grid_proto_msgTypes[43]
+	mi := &file_grid_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6168,7 +7103,7 @@ func (x *MeshDelivery) String() string {
 func (*MeshDelivery) ProtoMessage() {}
 
 func (x *MeshDelivery) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[43]
+	mi := &file_grid_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6181,7 +7116,7 @@ func (x *MeshDelivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDelivery.ProtoReflect.Descriptor instead.
 func (*MeshDelivery) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{43}
+	return file_grid_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *MeshDelivery) GetFrom() *timestamppb.Timestamp {
@@ -6336,7 +7271,7 @@ type MeshDeliveryReach struct {
 
 func (x *MeshDeliveryReach) Reset() {
 	*x = MeshDeliveryReach{}
-	mi := &file_grid_proto_msgTypes[44]
+	mi := &file_grid_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6348,7 +7283,7 @@ func (x *MeshDeliveryReach) String() string {
 func (*MeshDeliveryReach) ProtoMessage() {}
 
 func (x *MeshDeliveryReach) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[44]
+	mi := &file_grid_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6361,7 +7296,7 @@ func (x *MeshDeliveryReach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryReach.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryReach) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{44}
+	return file_grid_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *MeshDeliveryReach) GetSender() string {
@@ -6482,7 +7417,7 @@ type MeshDeliveryScope struct {
 
 func (x *MeshDeliveryScope) Reset() {
 	*x = MeshDeliveryScope{}
-	mi := &file_grid_proto_msgTypes[45]
+	mi := &file_grid_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6494,7 +7429,7 @@ func (x *MeshDeliveryScope) String() string {
 func (*MeshDeliveryScope) ProtoMessage() {}
 
 func (x *MeshDeliveryScope) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[45]
+	mi := &file_grid_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6507,7 +7442,7 @@ func (x *MeshDeliveryScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryScope.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryScope) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{45}
+	return file_grid_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *MeshDeliveryScope) GetKind() MeshDeliveryScopeKind {
@@ -6549,7 +7484,7 @@ type MeshDeliveryReceiver struct {
 
 func (x *MeshDeliveryReceiver) Reset() {
 	*x = MeshDeliveryReceiver{}
-	mi := &file_grid_proto_msgTypes[46]
+	mi := &file_grid_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6561,7 +7496,7 @@ func (x *MeshDeliveryReceiver) String() string {
 func (*MeshDeliveryReceiver) ProtoMessage() {}
 
 func (x *MeshDeliveryReceiver) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[46]
+	mi := &file_grid_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6574,7 +7509,7 @@ func (x *MeshDeliveryReceiver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryReceiver.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryReceiver) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{46}
+	return file_grid_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *MeshDeliveryReceiver) GetId() string {
@@ -6667,7 +7602,7 @@ type MeshDeliveryBucket struct {
 
 func (x *MeshDeliveryBucket) Reset() {
 	*x = MeshDeliveryBucket{}
-	mi := &file_grid_proto_msgTypes[47]
+	mi := &file_grid_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6679,7 +7614,7 @@ func (x *MeshDeliveryBucket) String() string {
 func (*MeshDeliveryBucket) ProtoMessage() {}
 
 func (x *MeshDeliveryBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[47]
+	mi := &file_grid_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6692,7 +7627,7 @@ func (x *MeshDeliveryBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryBucket.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryBucket) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{47}
+	return file_grid_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *MeshDeliveryBucket) GetStart() *timestamppb.Timestamp {
@@ -6797,7 +7732,7 @@ type MeshDeliveryPlace struct {
 
 func (x *MeshDeliveryPlace) Reset() {
 	*x = MeshDeliveryPlace{}
-	mi := &file_grid_proto_msgTypes[48]
+	mi := &file_grid_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6809,7 +7744,7 @@ func (x *MeshDeliveryPlace) String() string {
 func (*MeshDeliveryPlace) ProtoMessage() {}
 
 func (x *MeshDeliveryPlace) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[48]
+	mi := &file_grid_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6822,7 +7757,7 @@ func (x *MeshDeliveryPlace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryPlace.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryPlace) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{48}
+	return file_grid_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *MeshDeliveryPlace) GetPlaceId() string {
@@ -6888,7 +7823,7 @@ type MeshDeliveryPlaceBucket struct {
 
 func (x *MeshDeliveryPlaceBucket) Reset() {
 	*x = MeshDeliveryPlaceBucket{}
-	mi := &file_grid_proto_msgTypes[49]
+	mi := &file_grid_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6900,7 +7835,7 @@ func (x *MeshDeliveryPlaceBucket) String() string {
 func (*MeshDeliveryPlaceBucket) ProtoMessage() {}
 
 func (x *MeshDeliveryPlaceBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[49]
+	mi := &file_grid_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6913,7 +7848,7 @@ func (x *MeshDeliveryPlaceBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryPlaceBucket.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryPlaceBucket) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{49}
+	return file_grid_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *MeshDeliveryPlaceBucket) GetStart() *timestamppb.Timestamp {
@@ -7016,7 +7951,7 @@ type MeshDeliveryActivity struct {
 
 func (x *MeshDeliveryActivity) Reset() {
 	*x = MeshDeliveryActivity{}
-	mi := &file_grid_proto_msgTypes[50]
+	mi := &file_grid_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7028,7 +7963,7 @@ func (x *MeshDeliveryActivity) String() string {
 func (*MeshDeliveryActivity) ProtoMessage() {}
 
 func (x *MeshDeliveryActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[50]
+	mi := &file_grid_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7041,7 +7976,7 @@ func (x *MeshDeliveryActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryActivity.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryActivity) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{50}
+	return file_grid_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *MeshDeliveryActivity) GetStart() *timestamppb.Timestamp {
@@ -7130,7 +8065,7 @@ type MeshDeliveryOrigin struct {
 
 func (x *MeshDeliveryOrigin) Reset() {
 	*x = MeshDeliveryOrigin{}
-	mi := &file_grid_proto_msgTypes[51]
+	mi := &file_grid_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7142,7 +8077,7 @@ func (x *MeshDeliveryOrigin) String() string {
 func (*MeshDeliveryOrigin) ProtoMessage() {}
 
 func (x *MeshDeliveryOrigin) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[51]
+	mi := &file_grid_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7155,7 +8090,7 @@ func (x *MeshDeliveryOrigin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryOrigin.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryOrigin) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{51}
+	return file_grid_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *MeshDeliveryOrigin) GetChannel() *MeshDeliveryOriginCounts {
@@ -7230,7 +8165,7 @@ type MeshDeliveryOriginCounts struct {
 
 func (x *MeshDeliveryOriginCounts) Reset() {
 	*x = MeshDeliveryOriginCounts{}
-	mi := &file_grid_proto_msgTypes[52]
+	mi := &file_grid_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7242,7 +8177,7 @@ func (x *MeshDeliveryOriginCounts) String() string {
 func (*MeshDeliveryOriginCounts) ProtoMessage() {}
 
 func (x *MeshDeliveryOriginCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[52]
+	mi := &file_grid_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7255,7 +8190,7 @@ func (x *MeshDeliveryOriginCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryOriginCounts.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryOriginCounts) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{52}
+	return file_grid_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *MeshDeliveryOriginCounts) GetFirstHand() int32 {
@@ -7303,7 +8238,7 @@ type MeshDeliveryStream struct {
 
 func (x *MeshDeliveryStream) Reset() {
 	*x = MeshDeliveryStream{}
-	mi := &file_grid_proto_msgTypes[53]
+	mi := &file_grid_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7315,7 +8250,7 @@ func (x *MeshDeliveryStream) String() string {
 func (*MeshDeliveryStream) ProtoMessage() {}
 
 func (x *MeshDeliveryStream) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[53]
+	mi := &file_grid_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7328,7 +8263,7 @@ func (x *MeshDeliveryStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshDeliveryStream.ProtoReflect.Descriptor instead.
 func (*MeshDeliveryStream) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{53}
+	return file_grid_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *MeshDeliveryStream) GetLastReceivedAt() *timestamppb.Timestamp {
@@ -7361,7 +8296,7 @@ type GetRoadHistoryRequest struct {
 
 func (x *GetRoadHistoryRequest) Reset() {
 	*x = GetRoadHistoryRequest{}
-	mi := &file_grid_proto_msgTypes[54]
+	mi := &file_grid_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7373,7 +8308,7 @@ func (x *GetRoadHistoryRequest) String() string {
 func (*GetRoadHistoryRequest) ProtoMessage() {}
 
 func (x *GetRoadHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[54]
+	mi := &file_grid_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7386,7 +8321,7 @@ func (x *GetRoadHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRoadHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetRoadHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{54}
+	return file_grid_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *GetRoadHistoryRequest) GetRoad() string {
@@ -7432,7 +8367,7 @@ type GetEventSamplesRequest struct {
 
 func (x *GetEventSamplesRequest) Reset() {
 	*x = GetEventSamplesRequest{}
-	mi := &file_grid_proto_msgTypes[55]
+	mi := &file_grid_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7444,7 +8379,7 @@ func (x *GetEventSamplesRequest) String() string {
 func (*GetEventSamplesRequest) ProtoMessage() {}
 
 func (x *GetEventSamplesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[55]
+	mi := &file_grid_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7457,7 +8392,7 @@ func (x *GetEventSamplesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventSamplesRequest.ProtoReflect.Descriptor instead.
 func (*GetEventSamplesRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{55}
+	return file_grid_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *GetEventSamplesRequest) GetId() string {
@@ -7525,7 +8460,7 @@ type EventSamples struct {
 
 func (x *EventSamples) Reset() {
 	*x = EventSamples{}
-	mi := &file_grid_proto_msgTypes[56]
+	mi := &file_grid_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7537,7 +8472,7 @@ func (x *EventSamples) String() string {
 func (*EventSamples) ProtoMessage() {}
 
 func (x *EventSamples) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[56]
+	mi := &file_grid_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7550,7 +8485,7 @@ func (x *EventSamples) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSamples.ProtoReflect.Descriptor instead.
 func (*EventSamples) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{56}
+	return file_grid_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *EventSamples) GetEventId() string {
@@ -7632,7 +8567,7 @@ type SampleCoverage struct {
 
 func (x *SampleCoverage) Reset() {
 	*x = SampleCoverage{}
-	mi := &file_grid_proto_msgTypes[57]
+	mi := &file_grid_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7644,7 +8579,7 @@ func (x *SampleCoverage) String() string {
 func (*SampleCoverage) ProtoMessage() {}
 
 func (x *SampleCoverage) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[57]
+	mi := &file_grid_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7657,7 +8592,7 @@ func (x *SampleCoverage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SampleCoverage.ProtoReflect.Descriptor instead.
 func (*SampleCoverage) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{57}
+	return file_grid_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *SampleCoverage) GetFirst() *timestamppb.Timestamp {
@@ -7694,7 +8629,7 @@ type SampleGap struct {
 
 func (x *SampleGap) Reset() {
 	*x = SampleGap{}
-	mi := &file_grid_proto_msgTypes[58]
+	mi := &file_grid_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7706,7 +8641,7 @@ func (x *SampleGap) String() string {
 func (*SampleGap) ProtoMessage() {}
 
 func (x *SampleGap) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[58]
+	mi := &file_grid_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7719,7 +8654,7 @@ func (x *SampleGap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SampleGap.ProtoReflect.Descriptor instead.
 func (*SampleGap) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{58}
+	return file_grid_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *SampleGap) GetFrom() *timestamppb.Timestamp {
@@ -7773,7 +8708,7 @@ type RoadSamplePoint struct {
 
 func (x *RoadSamplePoint) Reset() {
 	*x = RoadSamplePoint{}
-	mi := &file_grid_proto_msgTypes[59]
+	mi := &file_grid_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7785,7 +8720,7 @@ func (x *RoadSamplePoint) String() string {
 func (*RoadSamplePoint) ProtoMessage() {}
 
 func (x *RoadSamplePoint) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[59]
+	mi := &file_grid_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7798,7 +8733,7 @@ func (x *RoadSamplePoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoadSamplePoint.ProtoReflect.Descriptor instead.
 func (*RoadSamplePoint) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{59}
+	return file_grid_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *RoadSamplePoint) GetAt() *timestamppb.Timestamp {
@@ -7926,7 +8861,7 @@ type WeatherSamplePoint struct {
 
 func (x *WeatherSamplePoint) Reset() {
 	*x = WeatherSamplePoint{}
-	mi := &file_grid_proto_msgTypes[60]
+	mi := &file_grid_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7938,7 +8873,7 @@ func (x *WeatherSamplePoint) String() string {
 func (*WeatherSamplePoint) ProtoMessage() {}
 
 func (x *WeatherSamplePoint) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[60]
+	mi := &file_grid_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7951,7 +8886,7 @@ func (x *WeatherSamplePoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WeatherSamplePoint.ProtoReflect.Descriptor instead.
 func (*WeatherSamplePoint) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{60}
+	return file_grid_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *WeatherSamplePoint) GetAt() *timestamppb.Timestamp {
@@ -8104,7 +9039,7 @@ type WeatherSampleCondition struct {
 
 func (x *WeatherSampleCondition) Reset() {
 	*x = WeatherSampleCondition{}
-	mi := &file_grid_proto_msgTypes[61]
+	mi := &file_grid_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8116,7 +9051,7 @@ func (x *WeatherSampleCondition) String() string {
 func (*WeatherSampleCondition) ProtoMessage() {}
 
 func (x *WeatherSampleCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[61]
+	mi := &file_grid_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8129,7 +9064,7 @@ func (x *WeatherSampleCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WeatherSampleCondition.ProtoReflect.Descriptor instead.
 func (*WeatherSampleCondition) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{61}
+	return file_grid_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *WeatherSampleCondition) GetWeatherMain() string {
@@ -8170,7 +9105,7 @@ type RoadSample struct {
 
 func (x *RoadSample) Reset() {
 	*x = RoadSample{}
-	mi := &file_grid_proto_msgTypes[62]
+	mi := &file_grid_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8182,7 +9117,7 @@ func (x *RoadSample) String() string {
 func (*RoadSample) ProtoMessage() {}
 
 func (x *RoadSample) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[62]
+	mi := &file_grid_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8195,7 +9130,7 @@ func (x *RoadSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoadSample.ProtoReflect.Descriptor instead.
 func (*RoadSample) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{62}
+	return file_grid_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RoadSample) GetAt() *timestamppb.Timestamp {
@@ -8247,7 +9182,7 @@ type RoadHistory struct {
 
 func (x *RoadHistory) Reset() {
 	*x = RoadHistory{}
-	mi := &file_grid_proto_msgTypes[63]
+	mi := &file_grid_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8259,7 +9194,7 @@ func (x *RoadHistory) String() string {
 func (*RoadHistory) ProtoMessage() {}
 
 func (x *RoadHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[63]
+	mi := &file_grid_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8272,7 +9207,7 @@ func (x *RoadHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoadHistory.ProtoReflect.Descriptor instead.
 func (*RoadHistory) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{63}
+	return file_grid_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RoadHistory) GetRoad() string {
@@ -8322,7 +9257,7 @@ type GetMeshTelemetryRequest struct {
 
 func (x *GetMeshTelemetryRequest) Reset() {
 	*x = GetMeshTelemetryRequest{}
-	mi := &file_grid_proto_msgTypes[64]
+	mi := &file_grid_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8334,7 +9269,7 @@ func (x *GetMeshTelemetryRequest) String() string {
 func (*GetMeshTelemetryRequest) ProtoMessage() {}
 
 func (x *GetMeshTelemetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[64]
+	mi := &file_grid_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8347,7 +9282,7 @@ func (x *GetMeshTelemetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMeshTelemetryRequest.ProtoReflect.Descriptor instead.
 func (*GetMeshTelemetryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{64}
+	return file_grid_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *GetMeshTelemetryRequest) GetNode() string {
@@ -8418,7 +9353,7 @@ type MeshTelemetryArchive struct {
 
 func (x *MeshTelemetryArchive) Reset() {
 	*x = MeshTelemetryArchive{}
-	mi := &file_grid_proto_msgTypes[65]
+	mi := &file_grid_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8430,7 +9365,7 @@ func (x *MeshTelemetryArchive) String() string {
 func (*MeshTelemetryArchive) ProtoMessage() {}
 
 func (x *MeshTelemetryArchive) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[65]
+	mi := &file_grid_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8443,7 +9378,7 @@ func (x *MeshTelemetryArchive) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshTelemetryArchive.ProtoReflect.Descriptor instead.
 func (*MeshTelemetryArchive) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{65}
+	return file_grid_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *MeshTelemetryArchive) GetNode() string {
@@ -8536,7 +9471,7 @@ type MeshPushedReading struct {
 
 func (x *MeshPushedReading) Reset() {
 	*x = MeshPushedReading{}
-	mi := &file_grid_proto_msgTypes[66]
+	mi := &file_grid_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8548,7 +9483,7 @@ func (x *MeshPushedReading) String() string {
 func (*MeshPushedReading) ProtoMessage() {}
 
 func (x *MeshPushedReading) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[66]
+	mi := &file_grid_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8561,7 +9496,7 @@ func (x *MeshPushedReading) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshPushedReading.ProtoReflect.Descriptor instead.
 func (*MeshPushedReading) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{66}
+	return file_grid_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *MeshPushedReading) GetAt() *timestamppb.Timestamp {
@@ -8614,7 +9549,7 @@ type MeshTelemetryCoverage struct {
 
 func (x *MeshTelemetryCoverage) Reset() {
 	*x = MeshTelemetryCoverage{}
-	mi := &file_grid_proto_msgTypes[67]
+	mi := &file_grid_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8626,7 +9561,7 @@ func (x *MeshTelemetryCoverage) String() string {
 func (*MeshTelemetryCoverage) ProtoMessage() {}
 
 func (x *MeshTelemetryCoverage) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[67]
+	mi := &file_grid_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8639,7 +9574,7 @@ func (x *MeshTelemetryCoverage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshTelemetryCoverage.ProtoReflect.Descriptor instead.
 func (*MeshTelemetryCoverage) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{67}
+	return file_grid_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *MeshTelemetryCoverage) GetFrom() *timestamppb.Timestamp {
@@ -8682,7 +9617,7 @@ type MeshTelemetrySample struct {
 
 func (x *MeshTelemetrySample) Reset() {
 	*x = MeshTelemetrySample{}
-	mi := &file_grid_proto_msgTypes[68]
+	mi := &file_grid_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8694,7 +9629,7 @@ func (x *MeshTelemetrySample) String() string {
 func (*MeshTelemetrySample) ProtoMessage() {}
 
 func (x *MeshTelemetrySample) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[68]
+	mi := &file_grid_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8707,7 +9642,7 @@ func (x *MeshTelemetrySample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MeshTelemetrySample.ProtoReflect.Descriptor instead.
 func (*MeshTelemetrySample) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{68}
+	return file_grid_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *MeshTelemetrySample) GetReading() *MeshAdminTelemetry {
@@ -8735,7 +9670,7 @@ type GetPlaceSummaryRequest struct {
 
 func (x *GetPlaceSummaryRequest) Reset() {
 	*x = GetPlaceSummaryRequest{}
-	mi := &file_grid_proto_msgTypes[69]
+	mi := &file_grid_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8747,7 +9682,7 @@ func (x *GetPlaceSummaryRequest) String() string {
 func (*GetPlaceSummaryRequest) ProtoMessage() {}
 
 func (x *GetPlaceSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[69]
+	mi := &file_grid_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8760,7 +9695,7 @@ func (x *GetPlaceSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlaceSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetPlaceSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{69}
+	return file_grid_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GetPlaceSummaryRequest) GetPlace() string {
@@ -8824,7 +9759,7 @@ type PlaceSummary struct {
 
 func (x *PlaceSummary) Reset() {
 	*x = PlaceSummary{}
-	mi := &file_grid_proto_msgTypes[70]
+	mi := &file_grid_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8836,7 +9771,7 @@ func (x *PlaceSummary) String() string {
 func (*PlaceSummary) ProtoMessage() {}
 
 func (x *PlaceSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[70]
+	mi := &file_grid_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8849,7 +9784,7 @@ func (x *PlaceSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceSummary.ProtoReflect.Descriptor instead.
 func (*PlaceSummary) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{70}
+	return file_grid_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *PlaceSummary) GetPlace() string {
@@ -8951,7 +9886,7 @@ type SummaryStats struct {
 
 func (x *SummaryStats) Reset() {
 	*x = SummaryStats{}
-	mi := &file_grid_proto_msgTypes[71]
+	mi := &file_grid_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8963,7 +9898,7 @@ func (x *SummaryStats) String() string {
 func (*SummaryStats) ProtoMessage() {}
 
 func (x *SummaryStats) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[71]
+	mi := &file_grid_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8976,7 +9911,7 @@ func (x *SummaryStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummaryStats.ProtoReflect.Descriptor instead.
 func (*SummaryStats) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{71}
+	return file_grid_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SummaryStats) GetHighestSeverity() string {
@@ -9057,7 +9992,7 @@ type SummaryTopEvent struct {
 
 func (x *SummaryTopEvent) Reset() {
 	*x = SummaryTopEvent{}
-	mi := &file_grid_proto_msgTypes[72]
+	mi := &file_grid_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9069,7 +10004,7 @@ func (x *SummaryTopEvent) String() string {
 func (*SummaryTopEvent) ProtoMessage() {}
 
 func (x *SummaryTopEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[72]
+	mi := &file_grid_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9082,7 +10017,7 @@ func (x *SummaryTopEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummaryTopEvent.ProtoReflect.Descriptor instead.
 func (*SummaryTopEvent) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{72}
+	return file_grid_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SummaryTopEvent) GetId() string {
@@ -9165,7 +10100,7 @@ type SummaryDomain struct {
 
 func (x *SummaryDomain) Reset() {
 	*x = SummaryDomain{}
-	mi := &file_grid_proto_msgTypes[73]
+	mi := &file_grid_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9177,7 +10112,7 @@ func (x *SummaryDomain) String() string {
 func (*SummaryDomain) ProtoMessage() {}
 
 func (x *SummaryDomain) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[73]
+	mi := &file_grid_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9190,7 +10125,7 @@ func (x *SummaryDomain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummaryDomain.ProtoReflect.Descriptor instead.
 func (*SummaryDomain) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{73}
+	return file_grid_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SummaryDomain) GetDomain() string {
@@ -9273,7 +10208,7 @@ type SummaryMeshHeard struct {
 
 func (x *SummaryMeshHeard) Reset() {
 	*x = SummaryMeshHeard{}
-	mi := &file_grid_proto_msgTypes[74]
+	mi := &file_grid_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9285,7 +10220,7 @@ func (x *SummaryMeshHeard) String() string {
 func (*SummaryMeshHeard) ProtoMessage() {}
 
 func (x *SummaryMeshHeard) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[74]
+	mi := &file_grid_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9298,7 +10233,7 @@ func (x *SummaryMeshHeard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummaryMeshHeard.ProtoReflect.Descriptor instead.
 func (*SummaryMeshHeard) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{74}
+	return file_grid_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SummaryMeshHeard) GetBest() float64 {
@@ -9393,7 +10328,7 @@ type SummaryDomainHeadline struct {
 
 func (x *SummaryDomainHeadline) Reset() {
 	*x = SummaryDomainHeadline{}
-	mi := &file_grid_proto_msgTypes[75]
+	mi := &file_grid_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9405,7 +10340,7 @@ func (x *SummaryDomainHeadline) String() string {
 func (*SummaryDomainHeadline) ProtoMessage() {}
 
 func (x *SummaryDomainHeadline) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[75]
+	mi := &file_grid_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9418,7 +10353,7 @@ func (x *SummaryDomainHeadline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummaryDomainHeadline.ProtoReflect.Descriptor instead.
 func (*SummaryDomainHeadline) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{75}
+	return file_grid_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SummaryDomainHeadline) GetId() string {
@@ -9471,7 +10406,7 @@ type SummarySourceHealth struct {
 
 func (x *SummarySourceHealth) Reset() {
 	*x = SummarySourceHealth{}
-	mi := &file_grid_proto_msgTypes[76]
+	mi := &file_grid_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9483,7 +10418,7 @@ func (x *SummarySourceHealth) String() string {
 func (*SummarySourceHealth) ProtoMessage() {}
 
 func (x *SummarySourceHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[76]
+	mi := &file_grid_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9496,7 +10431,7 @@ func (x *SummarySourceHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SummarySourceHealth.ProtoReflect.Descriptor instead.
 func (*SummarySourceHealth) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{76}
+	return file_grid_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *SummarySourceHealth) GetId() string {
@@ -9587,7 +10522,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_grid_proto_msgTypes[77]
+	mi := &file_grid_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9599,7 +10534,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[77]
+	mi := &file_grid_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9612,7 +10547,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{77}
+	return file_grid_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ListEventsRequest) GetPlace() string {
@@ -9714,7 +10649,7 @@ type GetEventRequest struct {
 
 func (x *GetEventRequest) Reset() {
 	*x = GetEventRequest{}
-	mi := &file_grid_proto_msgTypes[78]
+	mi := &file_grid_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9726,7 +10661,7 @@ func (x *GetEventRequest) String() string {
 func (*GetEventRequest) ProtoMessage() {}
 
 func (x *GetEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[78]
+	mi := &file_grid_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9739,7 +10674,7 @@ func (x *GetEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventRequest.ProtoReflect.Descriptor instead.
 func (*GetEventRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{78}
+	return file_grid_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *GetEventRequest) GetId() string {
@@ -9775,7 +10710,7 @@ type ListRelatedEventsRequest struct {
 
 func (x *ListRelatedEventsRequest) Reset() {
 	*x = ListRelatedEventsRequest{}
-	mi := &file_grid_proto_msgTypes[79]
+	mi := &file_grid_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9787,7 +10722,7 @@ func (x *ListRelatedEventsRequest) String() string {
 func (*ListRelatedEventsRequest) ProtoMessage() {}
 
 func (x *ListRelatedEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[79]
+	mi := &file_grid_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9800,7 +10735,7 @@ func (x *ListRelatedEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRelatedEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListRelatedEventsRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{79}
+	return file_grid_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *ListRelatedEventsRequest) GetId() string {
@@ -9821,7 +10756,7 @@ type RelatedEventList struct {
 
 func (x *RelatedEventList) Reset() {
 	*x = RelatedEventList{}
-	mi := &file_grid_proto_msgTypes[80]
+	mi := &file_grid_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9833,7 +10768,7 @@ func (x *RelatedEventList) String() string {
 func (*RelatedEventList) ProtoMessage() {}
 
 func (x *RelatedEventList) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[80]
+	mi := &file_grid_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9846,7 +10781,7 @@ func (x *RelatedEventList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelatedEventList.ProtoReflect.Descriptor instead.
 func (*RelatedEventList) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{80}
+	return file_grid_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *RelatedEventList) GetEventId() string {
@@ -9884,7 +10819,7 @@ type RelatedEvent struct {
 
 func (x *RelatedEvent) Reset() {
 	*x = RelatedEvent{}
-	mi := &file_grid_proto_msgTypes[81]
+	mi := &file_grid_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9896,7 +10831,7 @@ func (x *RelatedEvent) String() string {
 func (*RelatedEvent) ProtoMessage() {}
 
 func (x *RelatedEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[81]
+	mi := &file_grid_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9909,7 +10844,7 @@ func (x *RelatedEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelatedEvent.ProtoReflect.Descriptor instead.
 func (*RelatedEvent) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{81}
+	return file_grid_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *RelatedEvent) GetEvent() *Event {
@@ -9951,7 +10886,7 @@ type GetEventTimelineRequest struct {
 
 func (x *GetEventTimelineRequest) Reset() {
 	*x = GetEventTimelineRequest{}
-	mi := &file_grid_proto_msgTypes[82]
+	mi := &file_grid_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9963,7 +10898,7 @@ func (x *GetEventTimelineRequest) String() string {
 func (*GetEventTimelineRequest) ProtoMessage() {}
 
 func (x *GetEventTimelineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[82]
+	mi := &file_grid_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9976,7 +10911,7 @@ func (x *GetEventTimelineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventTimelineRequest.ProtoReflect.Descriptor instead.
 func (*GetEventTimelineRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{82}
+	return file_grid_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *GetEventTimelineRequest) GetId() string {
@@ -10004,7 +10939,7 @@ type EventTimeline struct {
 
 func (x *EventTimeline) Reset() {
 	*x = EventTimeline{}
-	mi := &file_grid_proto_msgTypes[83]
+	mi := &file_grid_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10016,7 +10951,7 @@ func (x *EventTimeline) String() string {
 func (*EventTimeline) ProtoMessage() {}
 
 func (x *EventTimeline) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[83]
+	mi := &file_grid_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10029,7 +10964,7 @@ func (x *EventTimeline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventTimeline.ProtoReflect.Descriptor instead.
 func (*EventTimeline) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{83}
+	return file_grid_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *EventTimeline) GetEventId() string {
@@ -10078,7 +11013,7 @@ type TimelineEntry struct {
 
 func (x *TimelineEntry) Reset() {
 	*x = TimelineEntry{}
-	mi := &file_grid_proto_msgTypes[84]
+	mi := &file_grid_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10090,7 +11025,7 @@ func (x *TimelineEntry) String() string {
 func (*TimelineEntry) ProtoMessage() {}
 
 func (x *TimelineEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[84]
+	mi := &file_grid_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10103,7 +11038,7 @@ func (x *TimelineEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimelineEntry.ProtoReflect.Descriptor instead.
 func (*TimelineEntry) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{84}
+	return file_grid_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *TimelineEntry) GetAt() *timestamppb.Timestamp {
@@ -10195,7 +11130,7 @@ type GetEventHistoryRequest struct {
 
 func (x *GetEventHistoryRequest) Reset() {
 	*x = GetEventHistoryRequest{}
-	mi := &file_grid_proto_msgTypes[85]
+	mi := &file_grid_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10207,7 +11142,7 @@ func (x *GetEventHistoryRequest) String() string {
 func (*GetEventHistoryRequest) ProtoMessage() {}
 
 func (x *GetEventHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[85]
+	mi := &file_grid_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10220,7 +11155,7 @@ func (x *GetEventHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetEventHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{85}
+	return file_grid_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *GetEventHistoryRequest) GetId() string {
@@ -10309,7 +11244,7 @@ type ListHistoryRequest struct {
 
 func (x *ListHistoryRequest) Reset() {
 	*x = ListHistoryRequest{}
-	mi := &file_grid_proto_msgTypes[86]
+	mi := &file_grid_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10321,7 +11256,7 @@ func (x *ListHistoryRequest) String() string {
 func (*ListHistoryRequest) ProtoMessage() {}
 
 func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[86]
+	mi := &file_grid_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10334,7 +11269,7 @@ func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ListHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{86}
+	return file_grid_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ListHistoryRequest) GetPlace() string {
@@ -10444,7 +11379,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_grid_proto_msgTypes[87]
+	mi := &file_grid_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10456,7 +11391,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[87]
+	mi := &file_grid_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10469,7 +11404,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{87}
+	return file_grid_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *SearchRequest) GetQ() string {
@@ -10527,7 +11462,7 @@ type SearchResults struct {
 
 func (x *SearchResults) Reset() {
 	*x = SearchResults{}
-	mi := &file_grid_proto_msgTypes[88]
+	mi := &file_grid_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10539,7 +11474,7 @@ func (x *SearchResults) String() string {
 func (*SearchResults) ProtoMessage() {}
 
 func (x *SearchResults) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[88]
+	mi := &file_grid_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10552,7 +11487,7 @@ func (x *SearchResults) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResults.ProtoReflect.Descriptor instead.
 func (*SearchResults) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{88}
+	return file_grid_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *SearchResults) GetHits() []*SearchHit {
@@ -10594,7 +11529,7 @@ type SearchKindTotal struct {
 
 func (x *SearchKindTotal) Reset() {
 	*x = SearchKindTotal{}
-	mi := &file_grid_proto_msgTypes[89]
+	mi := &file_grid_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10606,7 +11541,7 @@ func (x *SearchKindTotal) String() string {
 func (*SearchKindTotal) ProtoMessage() {}
 
 func (x *SearchKindTotal) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[89]
+	mi := &file_grid_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10619,7 +11554,7 @@ func (x *SearchKindTotal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchKindTotal.ProtoReflect.Descriptor instead.
 func (*SearchKindTotal) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{89}
+	return file_grid_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *SearchKindTotal) GetKind() SearchKind {
@@ -10666,7 +11601,7 @@ type SearchHit struct {
 
 func (x *SearchHit) Reset() {
 	*x = SearchHit{}
-	mi := &file_grid_proto_msgTypes[90]
+	mi := &file_grid_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10678,7 +11613,7 @@ func (x *SearchHit) String() string {
 func (*SearchHit) ProtoMessage() {}
 
 func (x *SearchHit) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[90]
+	mi := &file_grid_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10691,7 +11626,7 @@ func (x *SearchHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchHit.ProtoReflect.Descriptor instead.
 func (*SearchHit) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{90}
+	return file_grid_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *SearchHit) GetKind() SearchKind {
@@ -10764,7 +11699,7 @@ type SearchHitEvent struct {
 
 func (x *SearchHitEvent) Reset() {
 	*x = SearchHitEvent{}
-	mi := &file_grid_proto_msgTypes[91]
+	mi := &file_grid_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10776,7 +11711,7 @@ func (x *SearchHitEvent) String() string {
 func (*SearchHitEvent) ProtoMessage() {}
 
 func (x *SearchHitEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[91]
+	mi := &file_grid_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10789,7 +11724,7 @@ func (x *SearchHitEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchHitEvent.ProtoReflect.Descriptor instead.
 func (*SearchHitEvent) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{91}
+	return file_grid_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *SearchHitEvent) GetLayer() Layer {
@@ -10844,7 +11779,7 @@ type ListPlacesRequest struct {
 
 func (x *ListPlacesRequest) Reset() {
 	*x = ListPlacesRequest{}
-	mi := &file_grid_proto_msgTypes[92]
+	mi := &file_grid_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10856,7 +11791,7 @@ func (x *ListPlacesRequest) String() string {
 func (*ListPlacesRequest) ProtoMessage() {}
 
 func (x *ListPlacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[92]
+	mi := &file_grid_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10869,7 +11804,7 @@ func (x *ListPlacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPlacesRequest.ProtoReflect.Descriptor instead.
 func (*ListPlacesRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{92}
+	return file_grid_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ListPlacesRequest) GetKind() string {
@@ -10906,7 +11841,7 @@ type GetPlaceRequest struct {
 
 func (x *GetPlaceRequest) Reset() {
 	*x = GetPlaceRequest{}
-	mi := &file_grid_proto_msgTypes[93]
+	mi := &file_grid_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10918,7 +11853,7 @@ func (x *GetPlaceRequest) String() string {
 func (*GetPlaceRequest) ProtoMessage() {}
 
 func (x *GetPlaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[93]
+	mi := &file_grid_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10931,7 +11866,7 @@ func (x *GetPlaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlaceRequest.ProtoReflect.Descriptor instead.
 func (*GetPlaceRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{93}
+	return file_grid_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *GetPlaceRequest) GetPlace() string {
@@ -10971,7 +11906,7 @@ type ResolvePlaceRequest struct {
 
 func (x *ResolvePlaceRequest) Reset() {
 	*x = ResolvePlaceRequest{}
-	mi := &file_grid_proto_msgTypes[94]
+	mi := &file_grid_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10983,7 +11918,7 @@ func (x *ResolvePlaceRequest) String() string {
 func (*ResolvePlaceRequest) ProtoMessage() {}
 
 func (x *ResolvePlaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[94]
+	mi := &file_grid_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10996,7 +11931,7 @@ func (x *ResolvePlaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolvePlaceRequest.ProtoReflect.Descriptor instead.
 func (*ResolvePlaceRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{94}
+	return file_grid_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ResolvePlaceRequest) GetLat() string {
@@ -11043,7 +11978,7 @@ type ResolveQuery struct {
 
 func (x *ResolveQuery) Reset() {
 	*x = ResolveQuery{}
-	mi := &file_grid_proto_msgTypes[95]
+	mi := &file_grid_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11055,7 +11990,7 @@ func (x *ResolveQuery) String() string {
 func (*ResolveQuery) ProtoMessage() {}
 
 func (x *ResolveQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[95]
+	mi := &file_grid_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11068,7 +12003,7 @@ func (x *ResolveQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveQuery.ProtoReflect.Descriptor instead.
 func (*ResolveQuery) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{95}
+	return file_grid_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ResolveQuery) GetLat() float64 {
@@ -11106,7 +12041,7 @@ type ResolvePlaceResponse struct {
 
 func (x *ResolvePlaceResponse) Reset() {
 	*x = ResolvePlaceResponse{}
-	mi := &file_grid_proto_msgTypes[96]
+	mi := &file_grid_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11118,7 +12053,7 @@ func (x *ResolvePlaceResponse) String() string {
 func (*ResolvePlaceResponse) ProtoMessage() {}
 
 func (x *ResolvePlaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[96]
+	mi := &file_grid_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11131,7 +12066,7 @@ func (x *ResolvePlaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolvePlaceResponse.ProtoReflect.Descriptor instead.
 func (*ResolvePlaceResponse) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{96}
+	return file_grid_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ResolvePlaceResponse) GetQuery() *ResolveQuery {
@@ -11160,7 +12095,7 @@ type ListScannersRequest struct {
 
 func (x *ListScannersRequest) Reset() {
 	*x = ListScannersRequest{}
-	mi := &file_grid_proto_msgTypes[97]
+	mi := &file_grid_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11172,7 +12107,7 @@ func (x *ListScannersRequest) String() string {
 func (*ListScannersRequest) ProtoMessage() {}
 
 func (x *ListScannersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[97]
+	mi := &file_grid_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11185,7 +12120,7 @@ func (x *ListScannersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScannersRequest.ProtoReflect.Descriptor instead.
 func (*ListScannersRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{97}
+	return file_grid_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ListScannersRequest) GetPlace() string {
@@ -11212,7 +12147,7 @@ type Scanner struct {
 
 func (x *Scanner) Reset() {
 	*x = Scanner{}
-	mi := &file_grid_proto_msgTypes[98]
+	mi := &file_grid_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11224,7 +12159,7 @@ func (x *Scanner) String() string {
 func (*Scanner) ProtoMessage() {}
 
 func (x *Scanner) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[98]
+	mi := &file_grid_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11237,7 +12172,7 @@ func (x *Scanner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Scanner.ProtoReflect.Descriptor instead.
 func (*Scanner) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{98}
+	return file_grid_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *Scanner) GetFeedId() string {
@@ -11279,7 +12214,7 @@ type ScannerList struct {
 
 func (x *ScannerList) Reset() {
 	*x = ScannerList{}
-	mi := &file_grid_proto_msgTypes[99]
+	mi := &file_grid_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11291,7 +12226,7 @@ func (x *ScannerList) String() string {
 func (*ScannerList) ProtoMessage() {}
 
 func (x *ScannerList) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[99]
+	mi := &file_grid_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11304,7 +12239,7 @@ func (x *ScannerList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScannerList.ProtoReflect.Descriptor instead.
 func (*ScannerList) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{99}
+	return file_grid_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *ScannerList) GetScanners() []*Scanner {
@@ -11326,7 +12261,7 @@ type ListCamerasRequest struct {
 
 func (x *ListCamerasRequest) Reset() {
 	*x = ListCamerasRequest{}
-	mi := &file_grid_proto_msgTypes[100]
+	mi := &file_grid_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11338,7 +12273,7 @@ func (x *ListCamerasRequest) String() string {
 func (*ListCamerasRequest) ProtoMessage() {}
 
 func (x *ListCamerasRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[100]
+	mi := &file_grid_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11351,7 +12286,7 @@ func (x *ListCamerasRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCamerasRequest.ProtoReflect.Descriptor instead.
 func (*ListCamerasRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{100}
+	return file_grid_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *ListCamerasRequest) GetPlace() string {
@@ -11398,7 +12333,7 @@ type Camera struct {
 
 func (x *Camera) Reset() {
 	*x = Camera{}
-	mi := &file_grid_proto_msgTypes[101]
+	mi := &file_grid_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11410,7 +12345,7 @@ func (x *Camera) String() string {
 func (*Camera) ProtoMessage() {}
 
 func (x *Camera) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[101]
+	mi := &file_grid_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11423,7 +12358,7 @@ func (x *Camera) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Camera.ProtoReflect.Descriptor instead.
 func (*Camera) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{101}
+	return file_grid_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *Camera) GetId() string {
@@ -11536,7 +12471,7 @@ type CameraList struct {
 
 func (x *CameraList) Reset() {
 	*x = CameraList{}
-	mi := &file_grid_proto_msgTypes[102]
+	mi := &file_grid_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11548,7 +12483,7 @@ func (x *CameraList) String() string {
 func (*CameraList) ProtoMessage() {}
 
 func (x *CameraList) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[102]
+	mi := &file_grid_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11561,7 +12496,7 @@ func (x *CameraList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CameraList.ProtoReflect.Descriptor instead.
 func (*CameraList) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{102}
+	return file_grid_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *CameraList) GetCameras() []*Camera {
@@ -11604,7 +12539,7 @@ type GetConditionsRequest struct {
 
 func (x *GetConditionsRequest) Reset() {
 	*x = GetConditionsRequest{}
-	mi := &file_grid_proto_msgTypes[103]
+	mi := &file_grid_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11616,7 +12551,7 @@ func (x *GetConditionsRequest) String() string {
 func (*GetConditionsRequest) ProtoMessage() {}
 
 func (x *GetConditionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[103]
+	mi := &file_grid_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11629,7 +12564,7 @@ func (x *GetConditionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConditionsRequest.ProtoReflect.Descriptor instead.
 func (*GetConditionsRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{103}
+	return file_grid_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *GetConditionsRequest) GetPlace() string {
@@ -11678,7 +12613,7 @@ type WeatherConditions struct {
 
 func (x *WeatherConditions) Reset() {
 	*x = WeatherConditions{}
-	mi := &file_grid_proto_msgTypes[104]
+	mi := &file_grid_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11690,7 +12625,7 @@ func (x *WeatherConditions) String() string {
 func (*WeatherConditions) ProtoMessage() {}
 
 func (x *WeatherConditions) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[104]
+	mi := &file_grid_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11703,7 +12638,7 @@ func (x *WeatherConditions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WeatherConditions.ProtoReflect.Descriptor instead.
 func (*WeatherConditions) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{104}
+	return file_grid_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *WeatherConditions) GetLocationId() string {
@@ -11808,7 +12743,7 @@ type FireWeatherConditions struct {
 
 func (x *FireWeatherConditions) Reset() {
 	*x = FireWeatherConditions{}
-	mi := &file_grid_proto_msgTypes[105]
+	mi := &file_grid_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11820,7 +12755,7 @@ func (x *FireWeatherConditions) String() string {
 func (*FireWeatherConditions) ProtoMessage() {}
 
 func (x *FireWeatherConditions) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[105]
+	mi := &file_grid_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11833,7 +12768,7 @@ func (x *FireWeatherConditions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FireWeatherConditions.ProtoReflect.Descriptor instead.
 func (*FireWeatherConditions) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{105}
+	return file_grid_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *FireWeatherConditions) GetState() string {
@@ -11899,7 +12834,7 @@ type ForecastPeriod struct {
 
 func (x *ForecastPeriod) Reset() {
 	*x = ForecastPeriod{}
-	mi := &file_grid_proto_msgTypes[106]
+	mi := &file_grid_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11911,7 +12846,7 @@ func (x *ForecastPeriod) String() string {
 func (*ForecastPeriod) ProtoMessage() {}
 
 func (x *ForecastPeriod) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[106]
+	mi := &file_grid_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11924,7 +12859,7 @@ func (x *ForecastPeriod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForecastPeriod.ProtoReflect.Descriptor instead.
 func (*ForecastPeriod) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{106}
+	return file_grid_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *ForecastPeriod) GetTime() *timestamppb.Timestamp {
@@ -12039,7 +12974,7 @@ type DailyForecastPeriod struct {
 
 func (x *DailyForecastPeriod) Reset() {
 	*x = DailyForecastPeriod{}
-	mi := &file_grid_proto_msgTypes[107]
+	mi := &file_grid_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12051,7 +12986,7 @@ func (x *DailyForecastPeriod) String() string {
 func (*DailyForecastPeriod) ProtoMessage() {}
 
 func (x *DailyForecastPeriod) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[107]
+	mi := &file_grid_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12064,7 +12999,7 @@ func (x *DailyForecastPeriod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DailyForecastPeriod.ProtoReflect.Descriptor instead.
 func (*DailyForecastPeriod) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{107}
+	return file_grid_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *DailyForecastPeriod) GetName() string {
@@ -12156,7 +13091,7 @@ type WeatherLocation struct {
 
 func (x *WeatherLocation) Reset() {
 	*x = WeatherLocation{}
-	mi := &file_grid_proto_msgTypes[108]
+	mi := &file_grid_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12168,7 +13103,7 @@ func (x *WeatherLocation) String() string {
 func (*WeatherLocation) ProtoMessage() {}
 
 func (x *WeatherLocation) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[108]
+	mi := &file_grid_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12181,7 +13116,7 @@ func (x *WeatherLocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WeatherLocation.ProtoReflect.Descriptor instead.
 func (*WeatherLocation) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{108}
+	return file_grid_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *WeatherLocation) GetId() string {
@@ -12263,7 +13198,7 @@ type WeatherForecast struct {
 
 func (x *WeatherForecast) Reset() {
 	*x = WeatherForecast{}
-	mi := &file_grid_proto_msgTypes[109]
+	mi := &file_grid_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12275,7 +13210,7 @@ func (x *WeatherForecast) String() string {
 func (*WeatherForecast) ProtoMessage() {}
 
 func (x *WeatherForecast) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[109]
+	mi := &file_grid_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12288,7 +13223,7 @@ func (x *WeatherForecast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WeatherForecast.ProtoReflect.Descriptor instead.
 func (*WeatherForecast) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{109}
+	return file_grid_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *WeatherForecast) GetLocationId() string {
@@ -12393,7 +13328,7 @@ type Conditions struct {
 
 func (x *Conditions) Reset() {
 	*x = Conditions{}
-	mi := &file_grid_proto_msgTypes[110]
+	mi := &file_grid_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12405,7 +13340,7 @@ func (x *Conditions) String() string {
 func (*Conditions) ProtoMessage() {}
 
 func (x *Conditions) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[110]
+	mi := &file_grid_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12418,7 +13353,7 @@ func (x *Conditions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Conditions.ProtoReflect.Descriptor instead.
 func (*Conditions) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{110}
+	return file_grid_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *Conditions) GetWeather() []*WeatherConditions {
@@ -12472,7 +13407,7 @@ type ListSourcesRequest struct {
 
 func (x *ListSourcesRequest) Reset() {
 	*x = ListSourcesRequest{}
-	mi := &file_grid_proto_msgTypes[111]
+	mi := &file_grid_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12484,7 +13419,7 @@ func (x *ListSourcesRequest) String() string {
 func (*ListSourcesRequest) ProtoMessage() {}
 
 func (x *ListSourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[111]
+	mi := &file_grid_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12497,7 +13432,7 @@ func (x *ListSourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSourcesRequest.ProtoReflect.Descriptor instead.
 func (*ListSourcesRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{111}
+	return file_grid_proto_rawDescGZIP(), []int{121}
 }
 
 // GetStatsRequest optionally narrows the totals to one place.
@@ -12512,7 +13447,7 @@ type GetStatsRequest struct {
 
 func (x *GetStatsRequest) Reset() {
 	*x = GetStatsRequest{}
-	mi := &file_grid_proto_msgTypes[112]
+	mi := &file_grid_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12524,7 +13459,7 @@ func (x *GetStatsRequest) String() string {
 func (*GetStatsRequest) ProtoMessage() {}
 
 func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[112]
+	mi := &file_grid_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12537,7 +13472,7 @@ func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatsRequest) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{112}
+	return file_grid_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *GetStatsRequest) GetPlace() string {
@@ -12578,7 +13513,7 @@ type Stats struct {
 
 func (x *Stats) Reset() {
 	*x = Stats{}
-	mi := &file_grid_proto_msgTypes[113]
+	mi := &file_grid_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12590,7 +13525,7 @@ func (x *Stats) String() string {
 func (*Stats) ProtoMessage() {}
 
 func (x *Stats) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[113]
+	mi := &file_grid_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12603,7 +13538,7 @@ func (x *Stats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stats.ProtoReflect.Descriptor instead.
 func (*Stats) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{113}
+	return file_grid_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *Stats) GetPlace() string {
@@ -12684,7 +13619,7 @@ type LayerStats struct {
 
 func (x *LayerStats) Reset() {
 	*x = LayerStats{}
-	mi := &file_grid_proto_msgTypes[114]
+	mi := &file_grid_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12696,7 +13631,7 @@ func (x *LayerStats) String() string {
 func (*LayerStats) ProtoMessage() {}
 
 func (x *LayerStats) ProtoReflect() protoreflect.Message {
-	mi := &file_grid_proto_msgTypes[114]
+	mi := &file_grid_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12709,7 +13644,7 @@ func (x *LayerStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LayerStats.ProtoReflect.Descriptor instead.
 func (*LayerStats) Descriptor() ([]byte, []int) {
-	return file_grid_proto_rawDescGZIP(), []int{114}
+	return file_grid_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *LayerStats) GetLayer() Layer {
@@ -13154,7 +14089,70 @@ const file_grid_proto_rawDesc = "" +
 	"\x06places\x18\x01 \x03(\v2\x0e.grid.v1.PlaceR\x06places\"7\n" +
 	"\n" +
 	"SourceList\x12)\n" +
-	"\asources\x18\x01 \x03(\v2\x0f.grid.v1.SourceR\asources\"\x8b\x02\n" +
+	"\asources\x18\x01 \x03(\v2\x0f.grid.v1.SourceR\asources\"\xa7\x02\n" +
+	"\x16ListMeshPacketsRequest\x12.\n" +
+	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12)\n" +
+	"\x05place\x18\x03 \x01(\tB\x13\x92A\x10J\x0e\"ebbetts-pass\"R\x05place\x12$\n" +
+	"\tradius_km\x18\x04 \x01(\x01B\a\x92A\x04J\x0210R\bradiusKm\x12@\n" +
+	"\x04kind\x18\x05 \x01(\x0e2\x17.grid.v1.MeshPacketKindB\x13\x92A\x10J\x0e\"CHANNEL_TEXT\"R\x04kind\x12\x1e\n" +
+	"\x05limit\x18\x06 \x01(\x05B\b\x92A\x05J\x03100R\x05limit\"\xb8\x02\n" +
+	"\x0eMeshPacketList\x124\n" +
+	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x04from\x120\n" +
+	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x02to\x129\n" +
+	"\n" +
+	"kept_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tkeptSince\x12-\n" +
+	"\apackets\x18\x04 \x03(\v2\x13.grid.v1.MeshPacketR\apackets\x12\x1c\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x126\n" +
+	"\x05scope\x18\x06 \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\"\x87\x03\n" +
+	"\n" +
+	"MeshPacket\x12+\n" +
+	"\x04hash\x18\x01 \x01(\tB\x17\x92A\x14J\x12\"d8a02454762c254b\"R\x04hash\x12F\n" +
+	"\x0efirst_heard_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\ffirstHeardAt\x12@\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x17.grid.v1.MeshPacketKindB\x13\x92A\x10J\x0e\"CHANNEL_TEXT\"R\x04kind\x12<\n" +
+	"\x05route\x18\x04 \x01(\x0e2\x18.grid.v1.MeshPacketRouteB\f\x92A\tJ\a\"FLOOD\"R\x05route\x12\x1c\n" +
+	"\treceivers\x18\x05 \x01(\x05R\treceivers\x126\n" +
+	"\bmax_hops\x18\x06 \x01(\v2\x1b.google.protobuf.Int32ValueR\amaxHops\x12.\n" +
+	"\x05check\x18\a \x01(\v2\x18.grid.v1.MeshPacketCheckR\x05check\"\x9e\x01\n" +
+	"\x0fMeshPacketCheck\x12\x1f\n" +
+	"\x02id\x18\x01 \x01(\tB\x0f\x92A\fJ\n" +
+	"\"7f3a9c21\"R\x02id\x129\n" +
+	"\asent_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x06sentAt\x12/\n" +
+	"\x06sender\x18\x03 \x01(\v2\x17.grid.v1.MeshPacketNodeR\x06sender\"\xa3\x01\n" +
+	"\x0eMeshPacketNode\x12`\n" +
+	"\x02id\x18\x01 \x01(\tBP\x92AMJK\"meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71\"R\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\tplace_ids\x18\x03 \x03(\tR\bplaceIds\"V\n" +
+	"\x14GetMeshPacketRequest\x12\x12\n" +
+	"\x04hash\x18\x01 \x01(\tR\x04hash\x12*\n" +
+	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"\x8e\x02\n" +
+	"\x10MeshPacketDetail\x121\n" +
+	"\x06packet\x18\x01 \x01(\v2\x13.grid.v1.MeshPacketB\x04\xe2A\x01\x02R\x06packet\x12/\n" +
+	"\x06copies\x18\x02 \x03(\v2\x17.grid.v1.MeshPacketCopyR\x06copies\x124\n" +
+	"\tnot_heard\x18\x03 \x03(\v2\x17.grid.v1.MeshPacketNodeR\bnotHeard\x121\n" +
+	"\aunknown\x18\x04 \x03(\v2\x17.grid.v1.MeshPacketNodeR\aunknown\x12-\n" +
+	"\x05links\x18\x05 \x03(\v2\x17.grid.v1.MeshPacketLinkR\x05links\"\xa6\x02\n" +
+	"\x0eMeshPacketCopy\x123\n" +
+	"\x05radio\x18\x01 \x01(\v2\x17.grid.v1.MeshPacketNodeB\x04\xe2A\x01\x02R\x05radio\x12;\n" +
+	"\bheard_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\aheardAt\x12/\n" +
+	"\x04hops\x18\x03 \x01(\v2\x1b.google.protobuf.Int32ValueR\x04hops\x12*\n" +
+	"\x04path\x18\x04 \x03(\v2\x16.grid.v1.MeshPacketHopR\x04path\x12\x10\n" +
+	"\x03snr\x18\x05 \x01(\x01R\x03snr\x12\x12\n" +
+	"\x04rssi\x18\x06 \x01(\x05R\x04rssi\x12\x1f\n" +
+	"\vtimes_heard\x18\a \x01(\x05R\n" +
+	"timesHeard\"\x81\x01\n" +
+	"\rMeshPacketHop\x12#\n" +
+	"\x06prefix\x18\x01 \x01(\tB\v\x92A\bJ\x06\"51e2\"R\x06prefix\x12+\n" +
+	"\x04node\x18\x02 \x01(\v2\x17.grid.v1.MeshPacketNodeR\x04node\x12\x1e\n" +
+	"\n" +
+	"candidates\x18\x03 \x01(\x05R\n" +
+	"candidates\"\xa9\x01\n" +
+	"\x0eMeshPacketLink\x120\n" +
+	"\x04from\x18\x01 \x01(\v2\x16.grid.v1.MeshPacketHopB\x04\xe2A\x01\x02R\x04from\x12,\n" +
+	"\x02to\x18\x02 \x01(\v2\x16.grid.v1.MeshPacketHopB\x04\xe2A\x01\x02R\x02to\x12\x1f\n" +
+	"\vto_receiver\x18\x03 \x01(\bR\n" +
+	"toReceiver\x12\x16\n" +
+	"\x06copies\x18\x04 \x01(\x05R\x06copies\"\x8b\x02\n" +
 	"\x16GetMeshDeliveryRequest\x12.\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12)\n" +
@@ -13799,7 +14797,18 @@ const file_grid_proto_rawDesc = "" +
 	"\x19REVISION_KIND_UNSPECIFIED\x10\x00\x12\n" +
 	"\n" +
 	"\x06CHANGE\x10\x01\x12\v\n" +
-	"\aREADING\x10\x02*b\n" +
+	"\aREADING\x10\x02*s\n" +
+	"\x0eMeshPacketKind\x12 \n" +
+	"\x1cMESH_PACKET_KIND_UNSPECIFIED\x10\x00\x12\n" +
+	"\n" +
+	"\x06ADVERT\x10\x01\x12\x10\n" +
+	"\fCHANNEL_TEXT\x10\x02\x12\x10\n" +
+	"\fCHANNEL_DATA\x10\x03\x12\x0f\n" +
+	"\vRADIO_CHECK\x10\x04*P\n" +
+	"\x0fMeshPacketRoute\x12!\n" +
+	"\x1dMESH_PACKET_ROUTE_UNSPECIFIED\x10\x00\x12\t\n" +
+	"\x05FLOOD\x10\x01\x12\x0f\n" +
+	"\vNOT_FLOODED\x10\x02*b\n" +
 	"\x16MeshDeliveryBucketSize\x12)\n" +
 	"%MESH_DELIVERY_BUCKET_SIZE_UNSPECIFIED\x10\x00\x12\b\n" +
 	"\x04HOUR\x10\x01\x12\a\n" +
@@ -13853,7 +14862,7 @@ const file_grid_proto_rawDesc = "" +
 	"\tMESH_NODE\x10\x04\x12\n" +
 	"\n" +
 	"\x06CAMERA\x10\x05\x12\v\n" +
-	"\aSCANNER\x10\x062\xba,\n" +
+	"\aSCANNER\x10\x062\x9d1\n" +
 	"\vGridService\x12\xa2\x05\n" +
 	"\n" +
 	"ListEvents\x12\x1a.grid.v1.ListEventsRequest\x1a\x12.grid.v1.EventList\"\xe3\x04\x92A\xc9\x04\n" +
@@ -13980,7 +14989,17 @@ const file_grid_proto_rawDesc = "" +
 	"\x03400\x12\x97\x01\n" +
 	"\x94\x01INVALID_ARGUMENT: `from` not before `to`; `bucket` not one of HOUR, DAY, WINDOW; `bucket=HOUR` over more than 7 days; or `radiusKm` outside 0 to 50.J$\n" +
 	"\x03404\x12\x1d\n" +
-	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/delivery\x1ap\x92Am\x12kEvery /api/v1 RPC. The resource tags (Places, Events, Conditions, Sources, Mesh) group the same operations.B\xd1c\x92A\x93c\x12\xae[\n" +
+	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/delivery\x12\xc5\x02\n" +
+	"\x0fListMeshPackets\x12\x1f.grid.v1.ListMeshPacketsRequest\x1a\x17.grid.v1.MeshPacketList\"\xf7\x01\x92A\xd7\x01\n" +
+	"\x04MeshJ\xa8\x01\n" +
+	"\x03400\x12\xa0\x01\n" +
+	"\x9d\x01INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; or `radiusKm` outside 0 to 50.J$\n" +
+	"\x03404\x12\x1d\n" +
+	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x16\x12\x14/api/v1/mesh/packets\x12\x98\x02\n" +
+	"\rGetMeshPacket\x12\x1d.grid.v1.GetMeshPacketRequest\x1a\x19.grid.v1.MeshPacketDetail\"\xcc\x01\x92A\xa5\x01\n" +
+	"\x04MeshJ\x9c\x01\n" +
+	"\x03404\x12\x94\x01\n" +
+	"\x91\x01NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node.\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/mesh/packets/{hash}\x1ap\x92Am\x12kEvery /api/v1 RPC. The resource tags (Places, Events, Conditions, Sources, Mesh) group the same operations.B\xa7d\x92A\xe9c\x12\xae[\n" +
 	"\fThe Grid API\x12\xfaYPublic, read-only JSON API of **The Grid**, the S.I.E.R.R.A. data service. It gathers hazard and situational-awareness feeds for California's central Sierra Nevada, centred on Calaveras and Tuolumne counties: the Highway 4 / Ebbetts Pass corridor (Angels Camp, Murphys, Arnold, Dorrington, Bear Valley) and the Highway 49/108 towns (Sonora, Columbia, Twain Harte). Neighbouring counties (Alpine, Amador, El Dorado, Mariposa, San Joaquin, Stanislaus) are in the place directory because hazards cross county lines.\n" +
 	"\n" +
 	"Upstream sources: CAL FIRE and FIRIS (wildfires and perimeters), Cal OES / Genasys (evacuation zones), the National Weather Service (alerts, fire weather, forecasts), USGS (earthquakes), CHP and Caltrans (incidents, lane closures, chain control, cameras, message signs), PG&E (outages and Public Safety Power Shutoffs), county burn lines and CAL FIRE burn permits, the MeshCore community radio mesh, Google Routes and OpenWeatherMap.\n" +
@@ -14051,8 +15070,8 @@ const file_grid_proto_rawDesc = "" +
 	"\x06Events\x12\x8b\x01Hazard and ambient-state events from the grid event store: the cross-layer feed, one event, its revision history, and the revision archive.j\x9e\x01\n" +
 	"\n" +
 	"Conditions\x12\x8f\x01Current, non-event state: weather, forecasts and fire weather, plus reference data (traffic cameras and scanner feeds). None of it is an event.jp\n" +
-	"\aSources\x12eThe upstream source registry and per-source health, which tells a client how far to trust each layer.j\x92\x02\n" +
-	"\x04Mesh\x12\x89\x02The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery.rQ\n" +
+	"\aSources\x12eThe upstream source registry and per-source health, which tells a client how far to trust each layer.j\xe8\x02\n" +
+	"\x04Mesh\x12\xdf\x02The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery; single broadcast packets and how far each went are ListMeshPackets and GetMeshPacket.rQ\n" +
 	"-The Grid: overview, conventions and changelog\x12 https://data.sierragridteam.org/Z8github.com/sierragridteam/sierra-data/api/grid/v1;gridv1b\x06proto3"
 
 var (
@@ -14067,8 +15086,8 @@ func file_grid_proto_rawDescGZIP() []byte {
 	return file_grid_proto_rawDescData
 }
 
-var file_grid_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
-var file_grid_proto_msgTypes = make([]protoimpl.MessageInfo, 118)
+var file_grid_proto_enumTypes = make([]protoimpl.EnumInfo, 21)
+var file_grid_proto_msgTypes = make([]protoimpl.MessageInfo, 128)
 var file_grid_proto_goTypes = []any{
 	(Layer)(0),                       // 0: grid.v1.Layer
 	(Severity)(0),                    // 1: grid.v1.Severity
@@ -14082,455 +15101,499 @@ var file_grid_proto_goTypes = []any{
 	(BurnPermission)(0),              // 9: grid.v1.BurnPermission
 	(EventNature)(0),                 // 10: grid.v1.EventNature
 	(RevisionKind)(0),                // 11: grid.v1.RevisionKind
-	(MeshDeliveryBucketSize)(0),      // 12: grid.v1.MeshDeliveryBucketSize
-	(MeshSenderEvidence)(0),          // 13: grid.v1.MeshSenderEvidence
-	(MeshDeliveryScopeKind)(0),       // 14: grid.v1.MeshDeliveryScopeKind
-	(RelationConfidence)(0),          // 15: grid.v1.RelationConfidence
-	(TimelineClock)(0),               // 16: grid.v1.TimelineClock
-	(TimelineKind)(0),                // 17: grid.v1.TimelineKind
-	(SearchKind)(0),                  // 18: grid.v1.SearchKind
-	(*Event)(nil),                    // 19: grid.v1.Event
-	(*Geometry)(nil),                 // 20: grid.v1.Geometry
-	(*BoundingBox)(nil),              // 21: grid.v1.BoundingBox
-	(*LatLng)(nil),                   // 22: grid.v1.LatLng
-	(*Provenance)(nil),               // 23: grid.v1.Provenance
-	(*Enhancement)(nil),              // 24: grid.v1.Enhancement
-	(*Source)(nil),                   // 25: grid.v1.Source
-	(*Place)(nil),                    // 26: grid.v1.Place
-	(*WildfireDetail)(nil),           // 27: grid.v1.WildfireDetail
-	(*EvacuationDetail)(nil),         // 28: grid.v1.EvacuationDetail
-	(*WeatherAlertDetail)(nil),       // 29: grid.v1.WeatherAlertDetail
-	(*FireWeatherDetail)(nil),        // 30: grid.v1.FireWeatherDetail
-	(*EarthquakeDetail)(nil),         // 31: grid.v1.EarthquakeDetail
-	(*RoadIncidentDetail)(nil),       // 32: grid.v1.RoadIncidentDetail
-	(*IncidentLogEntry)(nil),         // 33: grid.v1.IncidentLogEntry
-	(*LaneClosureDetail)(nil),        // 34: grid.v1.LaneClosureDetail
-	(*MeshDetail)(nil),               // 35: grid.v1.MeshDetail
-	(*MeshTelemetry)(nil),            // 36: grid.v1.MeshTelemetry
-	(*MeshAdminTelemetry)(nil),       // 37: grid.v1.MeshAdminTelemetry
-	(*PowerDetail)(nil),              // 38: grid.v1.PowerDetail
-	(*BurnStatusDetail)(nil),         // 39: grid.v1.BurnStatusDetail
-	(*RoadSegmentDetail)(nil),        // 40: grid.v1.RoadSegmentDetail
-	(*WeatherDetail)(nil),            // 41: grid.v1.WeatherDetail
-	(*RoadSegmentChain)(nil),         // 42: grid.v1.RoadSegmentChain
-	(*RoadSegmentCause)(nil),         // 43: grid.v1.RoadSegmentCause
-	(*RoadSegmentBeyond)(nil),        // 44: grid.v1.RoadSegmentBeyond
-	(*ChainControlDetail)(nil),       // 45: grid.v1.ChainControlDetail
-	(*ChainControlPlace)(nil),        // 46: grid.v1.ChainControlPlace
-	(*ChainControlSign)(nil),         // 47: grid.v1.ChainControlSign
-	(*SourceHealthDetail)(nil),       // 48: grid.v1.SourceHealthDetail
-	(*BurnLineReading)(nil),          // 49: grid.v1.BurnLineReading
-	(*BurnObservation)(nil),          // 50: grid.v1.BurnObservation
-	(*EventList)(nil),                // 51: grid.v1.EventList
-	(*EventCount)(nil),               // 52: grid.v1.EventCount
-	(*SearchMatch)(nil),              // 53: grid.v1.SearchMatch
-	(*SearchMatchPart)(nil),          // 54: grid.v1.SearchMatchPart
-	(*SearchInfo)(nil),               // 55: grid.v1.SearchInfo
-	(*EventRevision)(nil),            // 56: grid.v1.EventRevision
-	(*EventRevisionList)(nil),        // 57: grid.v1.EventRevisionList
-	(*EventHistoryMatch)(nil),        // 58: grid.v1.EventHistoryMatch
-	(*PlaceList)(nil),                // 59: grid.v1.PlaceList
-	(*SourceList)(nil),               // 60: grid.v1.SourceList
-	(*GetMeshDeliveryRequest)(nil),   // 61: grid.v1.GetMeshDeliveryRequest
-	(*MeshDelivery)(nil),             // 62: grid.v1.MeshDelivery
-	(*MeshDeliveryReach)(nil),        // 63: grid.v1.MeshDeliveryReach
-	(*MeshDeliveryScope)(nil),        // 64: grid.v1.MeshDeliveryScope
-	(*MeshDeliveryReceiver)(nil),     // 65: grid.v1.MeshDeliveryReceiver
-	(*MeshDeliveryBucket)(nil),       // 66: grid.v1.MeshDeliveryBucket
-	(*MeshDeliveryPlace)(nil),        // 67: grid.v1.MeshDeliveryPlace
-	(*MeshDeliveryPlaceBucket)(nil),  // 68: grid.v1.MeshDeliveryPlaceBucket
-	(*MeshDeliveryActivity)(nil),     // 69: grid.v1.MeshDeliveryActivity
-	(*MeshDeliveryOrigin)(nil),       // 70: grid.v1.MeshDeliveryOrigin
-	(*MeshDeliveryOriginCounts)(nil), // 71: grid.v1.MeshDeliveryOriginCounts
-	(*MeshDeliveryStream)(nil),       // 72: grid.v1.MeshDeliveryStream
-	(*GetRoadHistoryRequest)(nil),    // 73: grid.v1.GetRoadHistoryRequest
-	(*GetEventSamplesRequest)(nil),   // 74: grid.v1.GetEventSamplesRequest
-	(*EventSamples)(nil),             // 75: grid.v1.EventSamples
-	(*SampleCoverage)(nil),           // 76: grid.v1.SampleCoverage
-	(*SampleGap)(nil),                // 77: grid.v1.SampleGap
-	(*RoadSamplePoint)(nil),          // 78: grid.v1.RoadSamplePoint
-	(*WeatherSamplePoint)(nil),       // 79: grid.v1.WeatherSamplePoint
-	(*WeatherSampleCondition)(nil),   // 80: grid.v1.WeatherSampleCondition
-	(*RoadSample)(nil),               // 81: grid.v1.RoadSample
-	(*RoadHistory)(nil),              // 82: grid.v1.RoadHistory
-	(*GetMeshTelemetryRequest)(nil),  // 83: grid.v1.GetMeshTelemetryRequest
-	(*MeshTelemetryArchive)(nil),     // 84: grid.v1.MeshTelemetryArchive
-	(*MeshPushedReading)(nil),        // 85: grid.v1.MeshPushedReading
-	(*MeshTelemetryCoverage)(nil),    // 86: grid.v1.MeshTelemetryCoverage
-	(*MeshTelemetrySample)(nil),      // 87: grid.v1.MeshTelemetrySample
-	(*GetPlaceSummaryRequest)(nil),   // 88: grid.v1.GetPlaceSummaryRequest
-	(*PlaceSummary)(nil),             // 89: grid.v1.PlaceSummary
-	(*SummaryStats)(nil),             // 90: grid.v1.SummaryStats
-	(*SummaryTopEvent)(nil),          // 91: grid.v1.SummaryTopEvent
-	(*SummaryDomain)(nil),            // 92: grid.v1.SummaryDomain
-	(*SummaryMeshHeard)(nil),         // 93: grid.v1.SummaryMeshHeard
-	(*SummaryDomainHeadline)(nil),    // 94: grid.v1.SummaryDomainHeadline
-	(*SummarySourceHealth)(nil),      // 95: grid.v1.SummarySourceHealth
-	(*ListEventsRequest)(nil),        // 96: grid.v1.ListEventsRequest
-	(*GetEventRequest)(nil),          // 97: grid.v1.GetEventRequest
-	(*ListRelatedEventsRequest)(nil), // 98: grid.v1.ListRelatedEventsRequest
-	(*RelatedEventList)(nil),         // 99: grid.v1.RelatedEventList
-	(*RelatedEvent)(nil),             // 100: grid.v1.RelatedEvent
-	(*GetEventTimelineRequest)(nil),  // 101: grid.v1.GetEventTimelineRequest
-	(*EventTimeline)(nil),            // 102: grid.v1.EventTimeline
-	(*TimelineEntry)(nil),            // 103: grid.v1.TimelineEntry
-	(*GetEventHistoryRequest)(nil),   // 104: grid.v1.GetEventHistoryRequest
-	(*ListHistoryRequest)(nil),       // 105: grid.v1.ListHistoryRequest
-	(*SearchRequest)(nil),            // 106: grid.v1.SearchRequest
-	(*SearchResults)(nil),            // 107: grid.v1.SearchResults
-	(*SearchKindTotal)(nil),          // 108: grid.v1.SearchKindTotal
-	(*SearchHit)(nil),                // 109: grid.v1.SearchHit
-	(*SearchHitEvent)(nil),           // 110: grid.v1.SearchHitEvent
-	(*ListPlacesRequest)(nil),        // 111: grid.v1.ListPlacesRequest
-	(*GetPlaceRequest)(nil),          // 112: grid.v1.GetPlaceRequest
-	(*ResolvePlaceRequest)(nil),      // 113: grid.v1.ResolvePlaceRequest
-	(*ResolveQuery)(nil),             // 114: grid.v1.ResolveQuery
-	(*ResolvePlaceResponse)(nil),     // 115: grid.v1.ResolvePlaceResponse
-	(*ListScannersRequest)(nil),      // 116: grid.v1.ListScannersRequest
-	(*Scanner)(nil),                  // 117: grid.v1.Scanner
-	(*ScannerList)(nil),              // 118: grid.v1.ScannerList
-	(*ListCamerasRequest)(nil),       // 119: grid.v1.ListCamerasRequest
-	(*Camera)(nil),                   // 120: grid.v1.Camera
-	(*CameraList)(nil),               // 121: grid.v1.CameraList
-	(*GetConditionsRequest)(nil),     // 122: grid.v1.GetConditionsRequest
-	(*WeatherConditions)(nil),        // 123: grid.v1.WeatherConditions
-	(*FireWeatherConditions)(nil),    // 124: grid.v1.FireWeatherConditions
-	(*ForecastPeriod)(nil),           // 125: grid.v1.ForecastPeriod
-	(*DailyForecastPeriod)(nil),      // 126: grid.v1.DailyForecastPeriod
-	(*WeatherLocation)(nil),          // 127: grid.v1.WeatherLocation
-	(*WeatherForecast)(nil),          // 128: grid.v1.WeatherForecast
-	(*Conditions)(nil),               // 129: grid.v1.Conditions
-	(*ListSourcesRequest)(nil),       // 130: grid.v1.ListSourcesRequest
-	(*GetStatsRequest)(nil),          // 131: grid.v1.GetStatsRequest
-	(*Stats)(nil),                    // 132: grid.v1.Stats
-	(*LayerStats)(nil),               // 133: grid.v1.LayerStats
-	nil,                              // 134: grid.v1.RoadIncidentDetail.MetadataEntry
-	nil,                              // 135: grid.v1.EventList.MatchesEntry
-	nil,                              // 136: grid.v1.SummaryStats.SeverityCountsEntry
-	(*timestamppb.Timestamp)(nil),    // 137: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),          // 138: google.protobuf.Struct
-	(*wrapperspb.DoubleValue)(nil),   // 139: google.protobuf.DoubleValue
-	(*wrapperspb.Int32Value)(nil),    // 140: google.protobuf.Int32Value
-	(*wrapperspb.UInt32Value)(nil),   // 141: google.protobuf.UInt32Value
-	(*wrapperspb.Int64Value)(nil),    // 142: google.protobuf.Int64Value
+	(MeshPacketKind)(0),              // 12: grid.v1.MeshPacketKind
+	(MeshPacketRoute)(0),             // 13: grid.v1.MeshPacketRoute
+	(MeshDeliveryBucketSize)(0),      // 14: grid.v1.MeshDeliveryBucketSize
+	(MeshSenderEvidence)(0),          // 15: grid.v1.MeshSenderEvidence
+	(MeshDeliveryScopeKind)(0),       // 16: grid.v1.MeshDeliveryScopeKind
+	(RelationConfidence)(0),          // 17: grid.v1.RelationConfidence
+	(TimelineClock)(0),               // 18: grid.v1.TimelineClock
+	(TimelineKind)(0),                // 19: grid.v1.TimelineKind
+	(SearchKind)(0),                  // 20: grid.v1.SearchKind
+	(*Event)(nil),                    // 21: grid.v1.Event
+	(*Geometry)(nil),                 // 22: grid.v1.Geometry
+	(*BoundingBox)(nil),              // 23: grid.v1.BoundingBox
+	(*LatLng)(nil),                   // 24: grid.v1.LatLng
+	(*Provenance)(nil),               // 25: grid.v1.Provenance
+	(*Enhancement)(nil),              // 26: grid.v1.Enhancement
+	(*Source)(nil),                   // 27: grid.v1.Source
+	(*Place)(nil),                    // 28: grid.v1.Place
+	(*WildfireDetail)(nil),           // 29: grid.v1.WildfireDetail
+	(*EvacuationDetail)(nil),         // 30: grid.v1.EvacuationDetail
+	(*WeatherAlertDetail)(nil),       // 31: grid.v1.WeatherAlertDetail
+	(*FireWeatherDetail)(nil),        // 32: grid.v1.FireWeatherDetail
+	(*EarthquakeDetail)(nil),         // 33: grid.v1.EarthquakeDetail
+	(*RoadIncidentDetail)(nil),       // 34: grid.v1.RoadIncidentDetail
+	(*IncidentLogEntry)(nil),         // 35: grid.v1.IncidentLogEntry
+	(*LaneClosureDetail)(nil),        // 36: grid.v1.LaneClosureDetail
+	(*MeshDetail)(nil),               // 37: grid.v1.MeshDetail
+	(*MeshTelemetry)(nil),            // 38: grid.v1.MeshTelemetry
+	(*MeshAdminTelemetry)(nil),       // 39: grid.v1.MeshAdminTelemetry
+	(*PowerDetail)(nil),              // 40: grid.v1.PowerDetail
+	(*BurnStatusDetail)(nil),         // 41: grid.v1.BurnStatusDetail
+	(*RoadSegmentDetail)(nil),        // 42: grid.v1.RoadSegmentDetail
+	(*WeatherDetail)(nil),            // 43: grid.v1.WeatherDetail
+	(*RoadSegmentChain)(nil),         // 44: grid.v1.RoadSegmentChain
+	(*RoadSegmentCause)(nil),         // 45: grid.v1.RoadSegmentCause
+	(*RoadSegmentBeyond)(nil),        // 46: grid.v1.RoadSegmentBeyond
+	(*ChainControlDetail)(nil),       // 47: grid.v1.ChainControlDetail
+	(*ChainControlPlace)(nil),        // 48: grid.v1.ChainControlPlace
+	(*ChainControlSign)(nil),         // 49: grid.v1.ChainControlSign
+	(*SourceHealthDetail)(nil),       // 50: grid.v1.SourceHealthDetail
+	(*BurnLineReading)(nil),          // 51: grid.v1.BurnLineReading
+	(*BurnObservation)(nil),          // 52: grid.v1.BurnObservation
+	(*EventList)(nil),                // 53: grid.v1.EventList
+	(*EventCount)(nil),               // 54: grid.v1.EventCount
+	(*SearchMatch)(nil),              // 55: grid.v1.SearchMatch
+	(*SearchMatchPart)(nil),          // 56: grid.v1.SearchMatchPart
+	(*SearchInfo)(nil),               // 57: grid.v1.SearchInfo
+	(*EventRevision)(nil),            // 58: grid.v1.EventRevision
+	(*EventRevisionList)(nil),        // 59: grid.v1.EventRevisionList
+	(*EventHistoryMatch)(nil),        // 60: grid.v1.EventHistoryMatch
+	(*PlaceList)(nil),                // 61: grid.v1.PlaceList
+	(*SourceList)(nil),               // 62: grid.v1.SourceList
+	(*ListMeshPacketsRequest)(nil),   // 63: grid.v1.ListMeshPacketsRequest
+	(*MeshPacketList)(nil),           // 64: grid.v1.MeshPacketList
+	(*MeshPacket)(nil),               // 65: grid.v1.MeshPacket
+	(*MeshPacketCheck)(nil),          // 66: grid.v1.MeshPacketCheck
+	(*MeshPacketNode)(nil),           // 67: grid.v1.MeshPacketNode
+	(*GetMeshPacketRequest)(nil),     // 68: grid.v1.GetMeshPacketRequest
+	(*MeshPacketDetail)(nil),         // 69: grid.v1.MeshPacketDetail
+	(*MeshPacketCopy)(nil),           // 70: grid.v1.MeshPacketCopy
+	(*MeshPacketHop)(nil),            // 71: grid.v1.MeshPacketHop
+	(*MeshPacketLink)(nil),           // 72: grid.v1.MeshPacketLink
+	(*GetMeshDeliveryRequest)(nil),   // 73: grid.v1.GetMeshDeliveryRequest
+	(*MeshDelivery)(nil),             // 74: grid.v1.MeshDelivery
+	(*MeshDeliveryReach)(nil),        // 75: grid.v1.MeshDeliveryReach
+	(*MeshDeliveryScope)(nil),        // 76: grid.v1.MeshDeliveryScope
+	(*MeshDeliveryReceiver)(nil),     // 77: grid.v1.MeshDeliveryReceiver
+	(*MeshDeliveryBucket)(nil),       // 78: grid.v1.MeshDeliveryBucket
+	(*MeshDeliveryPlace)(nil),        // 79: grid.v1.MeshDeliveryPlace
+	(*MeshDeliveryPlaceBucket)(nil),  // 80: grid.v1.MeshDeliveryPlaceBucket
+	(*MeshDeliveryActivity)(nil),     // 81: grid.v1.MeshDeliveryActivity
+	(*MeshDeliveryOrigin)(nil),       // 82: grid.v1.MeshDeliveryOrigin
+	(*MeshDeliveryOriginCounts)(nil), // 83: grid.v1.MeshDeliveryOriginCounts
+	(*MeshDeliveryStream)(nil),       // 84: grid.v1.MeshDeliveryStream
+	(*GetRoadHistoryRequest)(nil),    // 85: grid.v1.GetRoadHistoryRequest
+	(*GetEventSamplesRequest)(nil),   // 86: grid.v1.GetEventSamplesRequest
+	(*EventSamples)(nil),             // 87: grid.v1.EventSamples
+	(*SampleCoverage)(nil),           // 88: grid.v1.SampleCoverage
+	(*SampleGap)(nil),                // 89: grid.v1.SampleGap
+	(*RoadSamplePoint)(nil),          // 90: grid.v1.RoadSamplePoint
+	(*WeatherSamplePoint)(nil),       // 91: grid.v1.WeatherSamplePoint
+	(*WeatherSampleCondition)(nil),   // 92: grid.v1.WeatherSampleCondition
+	(*RoadSample)(nil),               // 93: grid.v1.RoadSample
+	(*RoadHistory)(nil),              // 94: grid.v1.RoadHistory
+	(*GetMeshTelemetryRequest)(nil),  // 95: grid.v1.GetMeshTelemetryRequest
+	(*MeshTelemetryArchive)(nil),     // 96: grid.v1.MeshTelemetryArchive
+	(*MeshPushedReading)(nil),        // 97: grid.v1.MeshPushedReading
+	(*MeshTelemetryCoverage)(nil),    // 98: grid.v1.MeshTelemetryCoverage
+	(*MeshTelemetrySample)(nil),      // 99: grid.v1.MeshTelemetrySample
+	(*GetPlaceSummaryRequest)(nil),   // 100: grid.v1.GetPlaceSummaryRequest
+	(*PlaceSummary)(nil),             // 101: grid.v1.PlaceSummary
+	(*SummaryStats)(nil),             // 102: grid.v1.SummaryStats
+	(*SummaryTopEvent)(nil),          // 103: grid.v1.SummaryTopEvent
+	(*SummaryDomain)(nil),            // 104: grid.v1.SummaryDomain
+	(*SummaryMeshHeard)(nil),         // 105: grid.v1.SummaryMeshHeard
+	(*SummaryDomainHeadline)(nil),    // 106: grid.v1.SummaryDomainHeadline
+	(*SummarySourceHealth)(nil),      // 107: grid.v1.SummarySourceHealth
+	(*ListEventsRequest)(nil),        // 108: grid.v1.ListEventsRequest
+	(*GetEventRequest)(nil),          // 109: grid.v1.GetEventRequest
+	(*ListRelatedEventsRequest)(nil), // 110: grid.v1.ListRelatedEventsRequest
+	(*RelatedEventList)(nil),         // 111: grid.v1.RelatedEventList
+	(*RelatedEvent)(nil),             // 112: grid.v1.RelatedEvent
+	(*GetEventTimelineRequest)(nil),  // 113: grid.v1.GetEventTimelineRequest
+	(*EventTimeline)(nil),            // 114: grid.v1.EventTimeline
+	(*TimelineEntry)(nil),            // 115: grid.v1.TimelineEntry
+	(*GetEventHistoryRequest)(nil),   // 116: grid.v1.GetEventHistoryRequest
+	(*ListHistoryRequest)(nil),       // 117: grid.v1.ListHistoryRequest
+	(*SearchRequest)(nil),            // 118: grid.v1.SearchRequest
+	(*SearchResults)(nil),            // 119: grid.v1.SearchResults
+	(*SearchKindTotal)(nil),          // 120: grid.v1.SearchKindTotal
+	(*SearchHit)(nil),                // 121: grid.v1.SearchHit
+	(*SearchHitEvent)(nil),           // 122: grid.v1.SearchHitEvent
+	(*ListPlacesRequest)(nil),        // 123: grid.v1.ListPlacesRequest
+	(*GetPlaceRequest)(nil),          // 124: grid.v1.GetPlaceRequest
+	(*ResolvePlaceRequest)(nil),      // 125: grid.v1.ResolvePlaceRequest
+	(*ResolveQuery)(nil),             // 126: grid.v1.ResolveQuery
+	(*ResolvePlaceResponse)(nil),     // 127: grid.v1.ResolvePlaceResponse
+	(*ListScannersRequest)(nil),      // 128: grid.v1.ListScannersRequest
+	(*Scanner)(nil),                  // 129: grid.v1.Scanner
+	(*ScannerList)(nil),              // 130: grid.v1.ScannerList
+	(*ListCamerasRequest)(nil),       // 131: grid.v1.ListCamerasRequest
+	(*Camera)(nil),                   // 132: grid.v1.Camera
+	(*CameraList)(nil),               // 133: grid.v1.CameraList
+	(*GetConditionsRequest)(nil),     // 134: grid.v1.GetConditionsRequest
+	(*WeatherConditions)(nil),        // 135: grid.v1.WeatherConditions
+	(*FireWeatherConditions)(nil),    // 136: grid.v1.FireWeatherConditions
+	(*ForecastPeriod)(nil),           // 137: grid.v1.ForecastPeriod
+	(*DailyForecastPeriod)(nil),      // 138: grid.v1.DailyForecastPeriod
+	(*WeatherLocation)(nil),          // 139: grid.v1.WeatherLocation
+	(*WeatherForecast)(nil),          // 140: grid.v1.WeatherForecast
+	(*Conditions)(nil),               // 141: grid.v1.Conditions
+	(*ListSourcesRequest)(nil),       // 142: grid.v1.ListSourcesRequest
+	(*GetStatsRequest)(nil),          // 143: grid.v1.GetStatsRequest
+	(*Stats)(nil),                    // 144: grid.v1.Stats
+	(*LayerStats)(nil),               // 145: grid.v1.LayerStats
+	nil,                              // 146: grid.v1.RoadIncidentDetail.MetadataEntry
+	nil,                              // 147: grid.v1.EventList.MatchesEntry
+	nil,                              // 148: grid.v1.SummaryStats.SeverityCountsEntry
+	(*timestamppb.Timestamp)(nil),    // 149: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),          // 150: google.protobuf.Struct
+	(*wrapperspb.DoubleValue)(nil),   // 151: google.protobuf.DoubleValue
+	(*wrapperspb.Int32Value)(nil),    // 152: google.protobuf.Int32Value
+	(*wrapperspb.UInt32Value)(nil),   // 153: google.protobuf.UInt32Value
+	(*wrapperspb.Int64Value)(nil),    // 154: google.protobuf.Int64Value
 }
 var file_grid_proto_depIdxs = []int32{
 	0,   // 0: grid.v1.Event.layer:type_name -> grid.v1.Layer
 	1,   // 1: grid.v1.Event.severity:type_name -> grid.v1.Severity
 	2,   // 2: grid.v1.Event.status:type_name -> grid.v1.EventStatus
-	20,  // 3: grid.v1.Event.geometry:type_name -> grid.v1.Geometry
-	23,  // 4: grid.v1.Event.provenance:type_name -> grid.v1.Provenance
-	137, // 5: grid.v1.Event.effective:type_name -> google.protobuf.Timestamp
-	137, // 6: grid.v1.Event.expires:type_name -> google.protobuf.Timestamp
-	137, // 7: grid.v1.Event.observed_at:type_name -> google.protobuf.Timestamp
-	137, // 8: grid.v1.Event.ingested_at:type_name -> google.protobuf.Timestamp
-	24,  // 9: grid.v1.Event.enhancement:type_name -> grid.v1.Enhancement
-	27,  // 10: grid.v1.Event.wildfire:type_name -> grid.v1.WildfireDetail
-	28,  // 11: grid.v1.Event.evacuation:type_name -> grid.v1.EvacuationDetail
-	29,  // 12: grid.v1.Event.weather_alert:type_name -> grid.v1.WeatherAlertDetail
-	30,  // 13: grid.v1.Event.fire_weather:type_name -> grid.v1.FireWeatherDetail
-	31,  // 14: grid.v1.Event.earthquake:type_name -> grid.v1.EarthquakeDetail
-	32,  // 15: grid.v1.Event.road_incident:type_name -> grid.v1.RoadIncidentDetail
-	35,  // 16: grid.v1.Event.mesh:type_name -> grid.v1.MeshDetail
-	38,  // 17: grid.v1.Event.power:type_name -> grid.v1.PowerDetail
-	39,  // 18: grid.v1.Event.burn_status:type_name -> grid.v1.BurnStatusDetail
-	48,  // 19: grid.v1.Event.source_health:type_name -> grid.v1.SourceHealthDetail
-	45,  // 20: grid.v1.Event.chain_control:type_name -> grid.v1.ChainControlDetail
-	40,  // 21: grid.v1.Event.road_segment:type_name -> grid.v1.RoadSegmentDetail
-	41,  // 22: grid.v1.Event.weather:type_name -> grid.v1.WeatherDetail
+	22,  // 3: grid.v1.Event.geometry:type_name -> grid.v1.Geometry
+	25,  // 4: grid.v1.Event.provenance:type_name -> grid.v1.Provenance
+	149, // 5: grid.v1.Event.effective:type_name -> google.protobuf.Timestamp
+	149, // 6: grid.v1.Event.expires:type_name -> google.protobuf.Timestamp
+	149, // 7: grid.v1.Event.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 8: grid.v1.Event.ingested_at:type_name -> google.protobuf.Timestamp
+	26,  // 9: grid.v1.Event.enhancement:type_name -> grid.v1.Enhancement
+	29,  // 10: grid.v1.Event.wildfire:type_name -> grid.v1.WildfireDetail
+	30,  // 11: grid.v1.Event.evacuation:type_name -> grid.v1.EvacuationDetail
+	31,  // 12: grid.v1.Event.weather_alert:type_name -> grid.v1.WeatherAlertDetail
+	32,  // 13: grid.v1.Event.fire_weather:type_name -> grid.v1.FireWeatherDetail
+	33,  // 14: grid.v1.Event.earthquake:type_name -> grid.v1.EarthquakeDetail
+	34,  // 15: grid.v1.Event.road_incident:type_name -> grid.v1.RoadIncidentDetail
+	37,  // 16: grid.v1.Event.mesh:type_name -> grid.v1.MeshDetail
+	40,  // 17: grid.v1.Event.power:type_name -> grid.v1.PowerDetail
+	41,  // 18: grid.v1.Event.burn_status:type_name -> grid.v1.BurnStatusDetail
+	50,  // 19: grid.v1.Event.source_health:type_name -> grid.v1.SourceHealthDetail
+	47,  // 20: grid.v1.Event.chain_control:type_name -> grid.v1.ChainControlDetail
+	42,  // 21: grid.v1.Event.road_segment:type_name -> grid.v1.RoadSegmentDetail
+	43,  // 22: grid.v1.Event.weather:type_name -> grid.v1.WeatherDetail
 	10,  // 23: grid.v1.Event.nature:type_name -> grid.v1.EventNature
-	21,  // 24: grid.v1.Geometry.bbox:type_name -> grid.v1.BoundingBox
-	22,  // 25: grid.v1.Geometry.centroid:type_name -> grid.v1.LatLng
-	138, // 26: grid.v1.Geometry.object:type_name -> google.protobuf.Struct
-	137, // 27: grid.v1.Provenance.fetched_at:type_name -> google.protobuf.Timestamp
-	137, // 28: grid.v1.Enhancement.enhanced_at:type_name -> google.protobuf.Timestamp
+	23,  // 24: grid.v1.Geometry.bbox:type_name -> grid.v1.BoundingBox
+	24,  // 25: grid.v1.Geometry.centroid:type_name -> grid.v1.LatLng
+	150, // 26: grid.v1.Geometry.object:type_name -> google.protobuf.Struct
+	149, // 27: grid.v1.Provenance.fetched_at:type_name -> google.protobuf.Timestamp
+	149, // 28: grid.v1.Enhancement.enhanced_at:type_name -> google.protobuf.Timestamp
 	3,   // 29: grid.v1.Source.kind:type_name -> grid.v1.SourceKind
-	137, // 30: grid.v1.Source.last_success_at:type_name -> google.protobuf.Timestamp
-	137, // 31: grid.v1.Source.last_attempt_at:type_name -> google.protobuf.Timestamp
+	149, // 30: grid.v1.Source.last_success_at:type_name -> google.protobuf.Timestamp
+	149, // 31: grid.v1.Source.last_attempt_at:type_name -> google.protobuf.Timestamp
 	4,   // 32: grid.v1.Source.status:type_name -> grid.v1.SourceStatus
 	5,   // 33: grid.v1.Place.kind:type_name -> grid.v1.PlaceKind
-	20,  // 34: grid.v1.Place.geometry:type_name -> grid.v1.Geometry
-	134, // 35: grid.v1.RoadIncidentDetail.metadata:type_name -> grid.v1.RoadIncidentDetail.MetadataEntry
-	34,  // 36: grid.v1.RoadIncidentDetail.closure:type_name -> grid.v1.LaneClosureDetail
-	33,  // 37: grid.v1.RoadIncidentDetail.log:type_name -> grid.v1.IncidentLogEntry
-	137, // 38: grid.v1.IncidentLogEntry.at:type_name -> google.protobuf.Timestamp
-	137, // 39: grid.v1.LaneClosureDetail.planned_start:type_name -> google.protobuf.Timestamp
-	137, // 40: grid.v1.LaneClosureDetail.planned_end:type_name -> google.protobuf.Timestamp
-	137, // 41: grid.v1.LaneClosureDetail.set_up_at:type_name -> google.protobuf.Timestamp
-	22,  // 42: grid.v1.LaneClosureDetail.begin:type_name -> grid.v1.LatLng
-	22,  // 43: grid.v1.LaneClosureDetail.end:type_name -> grid.v1.LatLng
-	36,  // 44: grid.v1.MeshDetail.telemetry:type_name -> grid.v1.MeshTelemetry
+	22,  // 34: grid.v1.Place.geometry:type_name -> grid.v1.Geometry
+	146, // 35: grid.v1.RoadIncidentDetail.metadata:type_name -> grid.v1.RoadIncidentDetail.MetadataEntry
+	36,  // 36: grid.v1.RoadIncidentDetail.closure:type_name -> grid.v1.LaneClosureDetail
+	35,  // 37: grid.v1.RoadIncidentDetail.log:type_name -> grid.v1.IncidentLogEntry
+	149, // 38: grid.v1.IncidentLogEntry.at:type_name -> google.protobuf.Timestamp
+	149, // 39: grid.v1.LaneClosureDetail.planned_start:type_name -> google.protobuf.Timestamp
+	149, // 40: grid.v1.LaneClosureDetail.planned_end:type_name -> google.protobuf.Timestamp
+	149, // 41: grid.v1.LaneClosureDetail.set_up_at:type_name -> google.protobuf.Timestamp
+	24,  // 42: grid.v1.LaneClosureDetail.begin:type_name -> grid.v1.LatLng
+	24,  // 43: grid.v1.LaneClosureDetail.end:type_name -> grid.v1.LatLng
+	38,  // 44: grid.v1.MeshDetail.telemetry:type_name -> grid.v1.MeshTelemetry
 	6,   // 45: grid.v1.MeshDetail.reachability:type_name -> grid.v1.MeshReachability
-	139, // 46: grid.v1.MeshTelemetry.snr:type_name -> google.protobuf.DoubleValue
-	140, // 47: grid.v1.MeshTelemetry.rssi:type_name -> google.protobuf.Int32Value
-	141, // 48: grid.v1.MeshTelemetry.hop_count:type_name -> google.protobuf.UInt32Value
-	137, // 49: grid.v1.MeshTelemetry.last_advert_at:type_name -> google.protobuf.Timestamp
-	37,  // 50: grid.v1.MeshTelemetry.admin:type_name -> grid.v1.MeshAdminTelemetry
-	137, // 51: grid.v1.MeshTelemetry.last_heard_at:type_name -> google.protobuf.Timestamp
-	137, // 52: grid.v1.MeshTelemetry.last_relayed_at:type_name -> google.protobuf.Timestamp
-	137, // 53: grid.v1.MeshAdminTelemetry.reported_at:type_name -> google.protobuf.Timestamp
-	137, // 54: grid.v1.MeshAdminTelemetry.last_success_at:type_name -> google.protobuf.Timestamp
-	137, // 55: grid.v1.MeshAdminTelemetry.last_attempt_at:type_name -> google.protobuf.Timestamp
-	137, // 56: grid.v1.MeshAdminTelemetry.read_at:type_name -> google.protobuf.Timestamp
-	139, // 57: grid.v1.MeshAdminTelemetry.battery_volts:type_name -> google.protobuf.DoubleValue
-	139, // 58: grid.v1.MeshAdminTelemetry.battery_percent:type_name -> google.protobuf.DoubleValue
-	139, // 59: grid.v1.MeshAdminTelemetry.temperature_c:type_name -> google.protobuf.DoubleValue
-	139, // 60: grid.v1.MeshAdminTelemetry.humidity:type_name -> google.protobuf.DoubleValue
-	139, // 61: grid.v1.MeshAdminTelemetry.pressure:type_name -> google.protobuf.DoubleValue
-	140, // 62: grid.v1.MeshAdminTelemetry.noise_floor_dbm:type_name -> google.protobuf.Int32Value
-	139, // 63: grid.v1.MeshAdminTelemetry.last_snr_db:type_name -> google.protobuf.DoubleValue
-	140, // 64: grid.v1.MeshAdminTelemetry.last_rssi_dbm:type_name -> google.protobuf.Int32Value
-	140, // 65: grid.v1.MeshAdminTelemetry.tx_queue_len:type_name -> google.protobuf.Int32Value
-	137, // 66: grid.v1.PowerDetail.estimated_restoration:type_name -> google.protobuf.Timestamp
-	137, // 67: grid.v1.PowerDetail.de_energization_start:type_name -> google.protobuf.Timestamp
-	137, // 68: grid.v1.PowerDetail.de_energization_end:type_name -> google.protobuf.Timestamp
-	137, // 69: grid.v1.PowerDetail.all_clear:type_name -> google.protobuf.Timestamp
+	151, // 46: grid.v1.MeshTelemetry.snr:type_name -> google.protobuf.DoubleValue
+	152, // 47: grid.v1.MeshTelemetry.rssi:type_name -> google.protobuf.Int32Value
+	153, // 48: grid.v1.MeshTelemetry.hop_count:type_name -> google.protobuf.UInt32Value
+	149, // 49: grid.v1.MeshTelemetry.last_advert_at:type_name -> google.protobuf.Timestamp
+	39,  // 50: grid.v1.MeshTelemetry.admin:type_name -> grid.v1.MeshAdminTelemetry
+	149, // 51: grid.v1.MeshTelemetry.last_heard_at:type_name -> google.protobuf.Timestamp
+	149, // 52: grid.v1.MeshTelemetry.last_relayed_at:type_name -> google.protobuf.Timestamp
+	149, // 53: grid.v1.MeshAdminTelemetry.reported_at:type_name -> google.protobuf.Timestamp
+	149, // 54: grid.v1.MeshAdminTelemetry.last_success_at:type_name -> google.protobuf.Timestamp
+	149, // 55: grid.v1.MeshAdminTelemetry.last_attempt_at:type_name -> google.protobuf.Timestamp
+	149, // 56: grid.v1.MeshAdminTelemetry.read_at:type_name -> google.protobuf.Timestamp
+	151, // 57: grid.v1.MeshAdminTelemetry.battery_volts:type_name -> google.protobuf.DoubleValue
+	151, // 58: grid.v1.MeshAdminTelemetry.battery_percent:type_name -> google.protobuf.DoubleValue
+	151, // 59: grid.v1.MeshAdminTelemetry.temperature_c:type_name -> google.protobuf.DoubleValue
+	151, // 60: grid.v1.MeshAdminTelemetry.humidity:type_name -> google.protobuf.DoubleValue
+	151, // 61: grid.v1.MeshAdminTelemetry.pressure:type_name -> google.protobuf.DoubleValue
+	152, // 62: grid.v1.MeshAdminTelemetry.noise_floor_dbm:type_name -> google.protobuf.Int32Value
+	151, // 63: grid.v1.MeshAdminTelemetry.last_snr_db:type_name -> google.protobuf.DoubleValue
+	152, // 64: grid.v1.MeshAdminTelemetry.last_rssi_dbm:type_name -> google.protobuf.Int32Value
+	152, // 65: grid.v1.MeshAdminTelemetry.tx_queue_len:type_name -> google.protobuf.Int32Value
+	149, // 66: grid.v1.PowerDetail.estimated_restoration:type_name -> google.protobuf.Timestamp
+	149, // 67: grid.v1.PowerDetail.de_energization_start:type_name -> google.protobuf.Timestamp
+	149, // 68: grid.v1.PowerDetail.de_energization_end:type_name -> google.protobuf.Timestamp
+	149, // 69: grid.v1.PowerDetail.all_clear:type_name -> google.protobuf.Timestamp
 	7,   // 70: grid.v1.BurnStatusDetail.burn_day:type_name -> grid.v1.BurnDay
 	8,   // 71: grid.v1.BurnStatusDetail.calfire_status:type_name -> grid.v1.CalfireBurnStatus
 	9,   // 72: grid.v1.BurnStatusDetail.permission:type_name -> grid.v1.BurnPermission
-	137, // 73: grid.v1.BurnStatusDetail.calfire_effective:type_name -> google.protobuf.Timestamp
-	49,  // 74: grid.v1.BurnStatusDetail.burn_lines:type_name -> grid.v1.BurnLineReading
-	137, // 75: grid.v1.BurnStatusDetail.calfire_observed_at:type_name -> google.protobuf.Timestamp
-	44,  // 76: grid.v1.RoadSegmentDetail.beyond:type_name -> grid.v1.RoadSegmentBeyond
-	43,  // 77: grid.v1.RoadSegmentDetail.causes:type_name -> grid.v1.RoadSegmentCause
-	42,  // 78: grid.v1.RoadSegmentDetail.chains:type_name -> grid.v1.RoadSegmentChain
-	46,  // 79: grid.v1.ChainControlDetail.from:type_name -> grid.v1.ChainControlPlace
-	46,  // 80: grid.v1.ChainControlDetail.to:type_name -> grid.v1.ChainControlPlace
-	47,  // 81: grid.v1.ChainControlDetail.signs:type_name -> grid.v1.ChainControlSign
-	22,  // 82: grid.v1.ChainControlPlace.location:type_name -> grid.v1.LatLng
-	137, // 83: grid.v1.ChainControlSign.since:type_name -> google.protobuf.Timestamp
-	22,  // 84: grid.v1.ChainControlSign.location:type_name -> grid.v1.LatLng
+	149, // 73: grid.v1.BurnStatusDetail.calfire_effective:type_name -> google.protobuf.Timestamp
+	51,  // 74: grid.v1.BurnStatusDetail.burn_lines:type_name -> grid.v1.BurnLineReading
+	149, // 75: grid.v1.BurnStatusDetail.calfire_observed_at:type_name -> google.protobuf.Timestamp
+	46,  // 76: grid.v1.RoadSegmentDetail.beyond:type_name -> grid.v1.RoadSegmentBeyond
+	45,  // 77: grid.v1.RoadSegmentDetail.causes:type_name -> grid.v1.RoadSegmentCause
+	44,  // 78: grid.v1.RoadSegmentDetail.chains:type_name -> grid.v1.RoadSegmentChain
+	48,  // 79: grid.v1.ChainControlDetail.from:type_name -> grid.v1.ChainControlPlace
+	48,  // 80: grid.v1.ChainControlDetail.to:type_name -> grid.v1.ChainControlPlace
+	49,  // 81: grid.v1.ChainControlDetail.signs:type_name -> grid.v1.ChainControlSign
+	24,  // 82: grid.v1.ChainControlPlace.location:type_name -> grid.v1.LatLng
+	149, // 83: grid.v1.ChainControlSign.since:type_name -> google.protobuf.Timestamp
+	24,  // 84: grid.v1.ChainControlSign.location:type_name -> grid.v1.LatLng
 	4,   // 85: grid.v1.SourceHealthDetail.status:type_name -> grid.v1.SourceStatus
-	137, // 86: grid.v1.SourceHealthDetail.since:type_name -> google.protobuf.Timestamp
-	137, // 87: grid.v1.SourceHealthDetail.last_success_at:type_name -> google.protobuf.Timestamp
+	149, // 86: grid.v1.SourceHealthDetail.since:type_name -> google.protobuf.Timestamp
+	149, // 87: grid.v1.SourceHealthDetail.last_success_at:type_name -> google.protobuf.Timestamp
 	7,   // 88: grid.v1.BurnLineReading.burn_day:type_name -> grid.v1.BurnDay
-	50,  // 89: grid.v1.BurnLineReading.observation:type_name -> grid.v1.BurnObservation
-	137, // 90: grid.v1.BurnObservation.observed_at:type_name -> google.protobuf.Timestamp
-	19,  // 91: grid.v1.EventList.events:type_name -> grid.v1.Event
-	140, // 92: grid.v1.EventList.total_matches:type_name -> google.protobuf.Int32Value
-	52,  // 93: grid.v1.EventList.counts:type_name -> grid.v1.EventCount
-	135, // 94: grid.v1.EventList.matches:type_name -> grid.v1.EventList.MatchesEntry
-	55,  // 95: grid.v1.EventList.search:type_name -> grid.v1.SearchInfo
+	52,  // 89: grid.v1.BurnLineReading.observation:type_name -> grid.v1.BurnObservation
+	149, // 90: grid.v1.BurnObservation.observed_at:type_name -> google.protobuf.Timestamp
+	21,  // 91: grid.v1.EventList.events:type_name -> grid.v1.Event
+	152, // 92: grid.v1.EventList.total_matches:type_name -> google.protobuf.Int32Value
+	54,  // 93: grid.v1.EventList.counts:type_name -> grid.v1.EventCount
+	147, // 94: grid.v1.EventList.matches:type_name -> grid.v1.EventList.MatchesEntry
+	57,  // 95: grid.v1.EventList.search:type_name -> grid.v1.SearchInfo
 	0,   // 96: grid.v1.EventCount.layer:type_name -> grid.v1.Layer
-	54,  // 97: grid.v1.SearchMatch.parts:type_name -> grid.v1.SearchMatchPart
-	137, // 98: grid.v1.SearchInfo.since:type_name -> google.protobuf.Timestamp
-	137, // 99: grid.v1.EventRevision.observed_at:type_name -> google.protobuf.Timestamp
-	137, // 100: grid.v1.EventRevision.ingested_at:type_name -> google.protobuf.Timestamp
-	19,  // 101: grid.v1.EventRevision.event:type_name -> grid.v1.Event
-	53,  // 102: grid.v1.EventRevision.match:type_name -> grid.v1.SearchMatch
+	56,  // 97: grid.v1.SearchMatch.parts:type_name -> grid.v1.SearchMatchPart
+	149, // 98: grid.v1.SearchInfo.since:type_name -> google.protobuf.Timestamp
+	149, // 99: grid.v1.EventRevision.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 100: grid.v1.EventRevision.ingested_at:type_name -> google.protobuf.Timestamp
+	21,  // 101: grid.v1.EventRevision.event:type_name -> grid.v1.Event
+	55,  // 102: grid.v1.EventRevision.match:type_name -> grid.v1.SearchMatch
 	11,  // 103: grid.v1.EventRevision.kind:type_name -> grid.v1.RevisionKind
-	56,  // 104: grid.v1.EventRevisionList.revisions:type_name -> grid.v1.EventRevision
-	140, // 105: grid.v1.EventRevisionList.total_matches:type_name -> google.protobuf.Int32Value
-	58,  // 106: grid.v1.EventRevisionList.collapsed:type_name -> grid.v1.EventHistoryMatch
-	55,  // 107: grid.v1.EventRevisionList.search:type_name -> grid.v1.SearchInfo
-	56,  // 108: grid.v1.EventHistoryMatch.first:type_name -> grid.v1.EventRevision
-	137, // 109: grid.v1.EventHistoryMatch.last_observed_at:type_name -> google.protobuf.Timestamp
-	26,  // 110: grid.v1.PlaceList.places:type_name -> grid.v1.Place
-	25,  // 111: grid.v1.SourceList.sources:type_name -> grid.v1.Source
-	137, // 112: grid.v1.GetMeshDeliveryRequest.from:type_name -> google.protobuf.Timestamp
-	137, // 113: grid.v1.GetMeshDeliveryRequest.to:type_name -> google.protobuf.Timestamp
-	12,  // 114: grid.v1.GetMeshDeliveryRequest.bucket:type_name -> grid.v1.MeshDeliveryBucketSize
-	137, // 115: grid.v1.MeshDelivery.from:type_name -> google.protobuf.Timestamp
-	137, // 116: grid.v1.MeshDelivery.to:type_name -> google.protobuf.Timestamp
-	12,  // 117: grid.v1.MeshDelivery.bucket:type_name -> grid.v1.MeshDeliveryBucketSize
-	65,  // 118: grid.v1.MeshDelivery.receivers:type_name -> grid.v1.MeshDeliveryReceiver
-	67,  // 119: grid.v1.MeshDelivery.places:type_name -> grid.v1.MeshDeliveryPlace
-	69,  // 120: grid.v1.MeshDelivery.activity:type_name -> grid.v1.MeshDeliveryActivity
-	72,  // 121: grid.v1.MeshDelivery.stream:type_name -> grid.v1.MeshDeliveryStream
-	64,  // 122: grid.v1.MeshDelivery.scope:type_name -> grid.v1.MeshDeliveryScope
-	63,  // 123: grid.v1.MeshDelivery.reach:type_name -> grid.v1.MeshDeliveryReach
-	139, // 124: grid.v1.MeshDeliveryReach.share_delivered:type_name -> google.protobuf.DoubleValue
-	139, // 125: grid.v1.MeshDeliveryReach.median_hops:type_name -> google.protobuf.DoubleValue
-	140, // 126: grid.v1.MeshDeliveryReach.median_delay_ms:type_name -> google.protobuf.Int32Value
-	137, // 127: grid.v1.MeshDeliveryReach.last_sent_at:type_name -> google.protobuf.Timestamp
-	13,  // 128: grid.v1.MeshDeliveryReach.sender_evidence:type_name -> grid.v1.MeshSenderEvidence
-	14,  // 129: grid.v1.MeshDeliveryScope.kind:type_name -> grid.v1.MeshDeliveryScopeKind
-	139, // 130: grid.v1.MeshDeliveryScope.radius_km:type_name -> google.protobuf.DoubleValue
-	66,  // 131: grid.v1.MeshDeliveryReceiver.buckets:type_name -> grid.v1.MeshDeliveryBucket
-	137, // 132: grid.v1.MeshDeliveryReceiver.last_heard_hour:type_name -> google.protobuf.Timestamp
-	137, // 133: grid.v1.MeshDeliveryBucket.start:type_name -> google.protobuf.Timestamp
-	139, // 134: grid.v1.MeshDeliveryBucket.share_heard:type_name -> google.protobuf.DoubleValue
-	68,  // 135: grid.v1.MeshDeliveryPlace.buckets:type_name -> grid.v1.MeshDeliveryPlaceBucket
-	137, // 136: grid.v1.MeshDeliveryPlaceBucket.start:type_name -> google.protobuf.Timestamp
-	139, // 137: grid.v1.MeshDeliveryPlaceBucket.share_heard_best:type_name -> google.protobuf.DoubleValue
-	139, // 138: grid.v1.MeshDeliveryPlaceBucket.share_heard_worst:type_name -> google.protobuf.DoubleValue
-	137, // 139: grid.v1.MeshDeliveryActivity.start:type_name -> google.protobuf.Timestamp
-	70,  // 140: grid.v1.MeshDeliveryActivity.origin:type_name -> grid.v1.MeshDeliveryOrigin
-	71,  // 141: grid.v1.MeshDeliveryOrigin.channel:type_name -> grid.v1.MeshDeliveryOriginCounts
-	71,  // 142: grid.v1.MeshDeliveryOrigin.direct:type_name -> grid.v1.MeshDeliveryOriginCounts
-	71,  // 143: grid.v1.MeshDeliveryOrigin.other:type_name -> grid.v1.MeshDeliveryOriginCounts
-	137, // 144: grid.v1.MeshDeliveryStream.last_received_at:type_name -> google.protobuf.Timestamp
-	137, // 145: grid.v1.MeshDeliveryStream.rolled_up_through:type_name -> google.protobuf.Timestamp
-	137, // 146: grid.v1.GetRoadHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	137, // 147: grid.v1.GetRoadHistoryRequest.to:type_name -> google.protobuf.Timestamp
-	137, // 148: grid.v1.GetEventSamplesRequest.from:type_name -> google.protobuf.Timestamp
-	137, // 149: grid.v1.GetEventSamplesRequest.to:type_name -> google.protobuf.Timestamp
-	0,   // 150: grid.v1.EventSamples.layer:type_name -> grid.v1.Layer
-	137, // 151: grid.v1.EventSamples.from:type_name -> google.protobuf.Timestamp
-	137, // 152: grid.v1.EventSamples.to:type_name -> google.protobuf.Timestamp
-	76,  // 153: grid.v1.EventSamples.coverage:type_name -> grid.v1.SampleCoverage
-	77,  // 154: grid.v1.EventSamples.gaps:type_name -> grid.v1.SampleGap
-	78,  // 155: grid.v1.EventSamples.road:type_name -> grid.v1.RoadSamplePoint
-	79,  // 156: grid.v1.EventSamples.weather:type_name -> grid.v1.WeatherSamplePoint
-	137, // 157: grid.v1.SampleCoverage.first:type_name -> google.protobuf.Timestamp
-	137, // 158: grid.v1.SampleCoverage.last:type_name -> google.protobuf.Timestamp
-	137, // 159: grid.v1.SampleGap.from:type_name -> google.protobuf.Timestamp
-	137, // 160: grid.v1.SampleGap.to:type_name -> google.protobuf.Timestamp
-	137, // 161: grid.v1.RoadSamplePoint.at:type_name -> google.protobuf.Timestamp
-	139, // 162: grid.v1.RoadSamplePoint.duration_minutes:type_name -> google.protobuf.DoubleValue
-	140, // 163: grid.v1.RoadSamplePoint.duration_minutes_min:type_name -> google.protobuf.Int32Value
-	140, // 164: grid.v1.RoadSamplePoint.duration_minutes_max:type_name -> google.protobuf.Int32Value
-	139, // 165: grid.v1.RoadSamplePoint.delay_minutes:type_name -> google.protobuf.DoubleValue
-	140, // 166: grid.v1.RoadSamplePoint.delay_minutes_max:type_name -> google.protobuf.Int32Value
-	137, // 167: grid.v1.WeatherSamplePoint.at:type_name -> google.protobuf.Timestamp
-	139, // 168: grid.v1.WeatherSamplePoint.temperature_celsius:type_name -> google.protobuf.DoubleValue
-	139, // 169: grid.v1.WeatherSamplePoint.temperature_celsius_min:type_name -> google.protobuf.DoubleValue
-	139, // 170: grid.v1.WeatherSamplePoint.temperature_celsius_max:type_name -> google.protobuf.DoubleValue
-	139, // 171: grid.v1.WeatherSamplePoint.feels_like_celsius:type_name -> google.protobuf.DoubleValue
-	139, // 172: grid.v1.WeatherSamplePoint.feels_like_celsius_min:type_name -> google.protobuf.DoubleValue
-	139, // 173: grid.v1.WeatherSamplePoint.humidity_percent:type_name -> google.protobuf.DoubleValue
-	139, // 174: grid.v1.WeatherSamplePoint.wind_speed_kmh:type_name -> google.protobuf.DoubleValue
-	139, // 175: grid.v1.WeatherSamplePoint.wind_speed_kmh_max:type_name -> google.protobuf.DoubleValue
-	139, // 176: grid.v1.WeatherSamplePoint.wind_gust_kmh_max:type_name -> google.protobuf.DoubleValue
-	140, // 177: grid.v1.WeatherSamplePoint.wind_direction_degrees:type_name -> google.protobuf.Int32Value
-	139, // 178: grid.v1.WeatherSamplePoint.visibility_km:type_name -> google.protobuf.DoubleValue
-	139, // 179: grid.v1.WeatherSamplePoint.visibility_km_min:type_name -> google.protobuf.DoubleValue
-	139, // 180: grid.v1.WeatherSamplePoint.rain_mm_per_hour:type_name -> google.protobuf.DoubleValue
-	139, // 181: grid.v1.WeatherSamplePoint.rain_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
-	139, // 182: grid.v1.WeatherSamplePoint.snow_mm_per_hour:type_name -> google.protobuf.DoubleValue
-	139, // 183: grid.v1.WeatherSamplePoint.snow_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
-	80,  // 184: grid.v1.WeatherSamplePoint.conditions:type_name -> grid.v1.WeatherSampleCondition
-	137, // 185: grid.v1.RoadSample.at:type_name -> google.protobuf.Timestamp
-	140, // 186: grid.v1.RoadSample.duration_minutes:type_name -> google.protobuf.Int32Value
-	140, // 187: grid.v1.RoadSample.delay_minutes:type_name -> google.protobuf.Int32Value
-	137, // 188: grid.v1.RoadHistory.from:type_name -> google.protobuf.Timestamp
-	137, // 189: grid.v1.RoadHistory.to:type_name -> google.protobuf.Timestamp
-	81,  // 190: grid.v1.RoadHistory.samples:type_name -> grid.v1.RoadSample
-	137, // 191: grid.v1.GetMeshTelemetryRequest.from:type_name -> google.protobuf.Timestamp
-	137, // 192: grid.v1.GetMeshTelemetryRequest.to:type_name -> google.protobuf.Timestamp
-	137, // 193: grid.v1.MeshTelemetryArchive.from:type_name -> google.protobuf.Timestamp
-	137, // 194: grid.v1.MeshTelemetryArchive.to:type_name -> google.protobuf.Timestamp
-	86,  // 195: grid.v1.MeshTelemetryArchive.coverage:type_name -> grid.v1.MeshTelemetryCoverage
-	142, // 196: grid.v1.MeshTelemetryArchive.cadence_seconds:type_name -> google.protobuf.Int64Value
-	137, // 197: grid.v1.MeshTelemetryArchive.reboots:type_name -> google.protobuf.Timestamp
-	87,  // 198: grid.v1.MeshTelemetryArchive.samples:type_name -> grid.v1.MeshTelemetrySample
-	85,  // 199: grid.v1.MeshTelemetryArchive.pushed:type_name -> grid.v1.MeshPushedReading
-	137, // 200: grid.v1.MeshPushedReading.at:type_name -> google.protobuf.Timestamp
-	139, // 201: grid.v1.MeshPushedReading.battery_volts:type_name -> google.protobuf.DoubleValue
-	139, // 202: grid.v1.MeshPushedReading.temperature_c:type_name -> google.protobuf.DoubleValue
-	137, // 203: grid.v1.MeshPushedReading.received_at:type_name -> google.protobuf.Timestamp
-	137, // 204: grid.v1.MeshTelemetryCoverage.from:type_name -> google.protobuf.Timestamp
-	137, // 205: grid.v1.MeshTelemetryCoverage.to:type_name -> google.protobuf.Timestamp
-	37,  // 206: grid.v1.MeshTelemetrySample.reading:type_name -> grid.v1.MeshAdminTelemetry
-	137, // 207: grid.v1.MeshTelemetrySample.received_at:type_name -> google.protobuf.Timestamp
-	137, // 208: grid.v1.PlaceSummary.generated_at:type_name -> google.protobuf.Timestamp
-	90,  // 209: grid.v1.PlaceSummary.summary:type_name -> grid.v1.SummaryStats
-	92,  // 210: grid.v1.PlaceSummary.domains:type_name -> grid.v1.SummaryDomain
-	95,  // 211: grid.v1.PlaceSummary.sources:type_name -> grid.v1.SummarySourceHealth
-	136, // 212: grid.v1.SummaryStats.severity_counts:type_name -> grid.v1.SummaryStats.SeverityCountsEntry
-	140, // 213: grid.v1.SummaryStats.active_evacuations:type_name -> google.protobuf.Int32Value
-	91,  // 214: grid.v1.SummaryStats.top_events:type_name -> grid.v1.SummaryTopEvent
-	94,  // 215: grid.v1.SummaryDomain.headlines:type_name -> grid.v1.SummaryDomainHeadline
-	93,  // 216: grid.v1.SummaryDomain.mesh_heard:type_name -> grid.v1.SummaryMeshHeard
-	137, // 217: grid.v1.SummaryMeshHeard.as_of:type_name -> google.protobuf.Timestamp
-	137, // 218: grid.v1.SummarySourceHealth.last_success_at:type_name -> google.protobuf.Timestamp
-	100, // 219: grid.v1.RelatedEventList.related:type_name -> grid.v1.RelatedEvent
-	19,  // 220: grid.v1.RelatedEvent.event:type_name -> grid.v1.Event
-	15,  // 221: grid.v1.RelatedEvent.confidence:type_name -> grid.v1.RelationConfidence
-	103, // 222: grid.v1.EventTimeline.entries:type_name -> grid.v1.TimelineEntry
-	137, // 223: grid.v1.TimelineEntry.at:type_name -> google.protobuf.Timestamp
-	17,  // 224: grid.v1.TimelineEntry.kind:type_name -> grid.v1.TimelineKind
-	16,  // 225: grid.v1.TimelineEntry.clock:type_name -> grid.v1.TimelineClock
-	109, // 226: grid.v1.SearchResults.hits:type_name -> grid.v1.SearchHit
-	108, // 227: grid.v1.SearchResults.totals:type_name -> grid.v1.SearchKindTotal
-	18,  // 228: grid.v1.SearchResults.unavailable:type_name -> grid.v1.SearchKind
-	55,  // 229: grid.v1.SearchResults.search:type_name -> grid.v1.SearchInfo
-	18,  // 230: grid.v1.SearchKindTotal.kind:type_name -> grid.v1.SearchKind
-	18,  // 231: grid.v1.SearchHit.kind:type_name -> grid.v1.SearchKind
-	53,  // 232: grid.v1.SearchHit.match:type_name -> grid.v1.SearchMatch
-	110, // 233: grid.v1.SearchHit.event:type_name -> grid.v1.SearchHitEvent
-	0,   // 234: grid.v1.SearchHitEvent.layer:type_name -> grid.v1.Layer
-	2,   // 235: grid.v1.SearchHitEvent.status:type_name -> grid.v1.EventStatus
-	1,   // 236: grid.v1.SearchHitEvent.severity:type_name -> grid.v1.Severity
-	137, // 237: grid.v1.SearchHitEvent.observed_at:type_name -> google.protobuf.Timestamp
-	114, // 238: grid.v1.ResolvePlaceResponse.query:type_name -> grid.v1.ResolveQuery
-	26,  // 239: grid.v1.ResolvePlaceResponse.places:type_name -> grid.v1.Place
-	117, // 240: grid.v1.ScannerList.scanners:type_name -> grid.v1.Scanner
-	22,  // 241: grid.v1.Camera.location:type_name -> grid.v1.LatLng
-	120, // 242: grid.v1.CameraList.cameras:type_name -> grid.v1.Camera
-	137, // 243: grid.v1.CameraList.last_source_update:type_name -> google.protobuf.Timestamp
-	137, // 244: grid.v1.WeatherConditions.observed_at:type_name -> google.protobuf.Timestamp
-	137, // 245: grid.v1.ForecastPeriod.time:type_name -> google.protobuf.Timestamp
-	140, // 246: grid.v1.ForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
-	139, // 247: grid.v1.ForecastPeriod.precipitation_mm:type_name -> google.protobuf.DoubleValue
-	139, // 248: grid.v1.ForecastPeriod.snowfall_mm:type_name -> google.protobuf.DoubleValue
-	140, // 249: grid.v1.ForecastPeriod.snow_level_meters:type_name -> google.protobuf.Int32Value
-	140, // 250: grid.v1.ForecastPeriod.sky_cover_percent:type_name -> google.protobuf.Int32Value
-	137, // 251: grid.v1.DailyForecastPeriod.start:type_name -> google.protobuf.Timestamp
-	137, // 252: grid.v1.DailyForecastPeriod.end:type_name -> google.protobuf.Timestamp
-	140, // 253: grid.v1.DailyForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
-	140, // 254: grid.v1.WeatherLocation.elevation_meters:type_name -> google.protobuf.Int32Value
-	137, // 255: grid.v1.WeatherForecast.issued_at:type_name -> google.protobuf.Timestamp
-	125, // 256: grid.v1.WeatherForecast.periods:type_name -> grid.v1.ForecastPeriod
-	137, // 257: grid.v1.WeatherForecast.peak_wind_gust_at:type_name -> google.protobuf.Timestamp
-	140, // 258: grid.v1.WeatherForecast.grid_elevation_meters:type_name -> google.protobuf.Int32Value
-	126, // 259: grid.v1.WeatherForecast.daily:type_name -> grid.v1.DailyForecastPeriod
-	123, // 260: grid.v1.Conditions.weather:type_name -> grid.v1.WeatherConditions
-	124, // 261: grid.v1.Conditions.fire_weather:type_name -> grid.v1.FireWeatherConditions
-	137, // 262: grid.v1.Conditions.last_updated:type_name -> google.protobuf.Timestamp
-	128, // 263: grid.v1.Conditions.forecast:type_name -> grid.v1.WeatherForecast
-	127, // 264: grid.v1.Conditions.locations:type_name -> grid.v1.WeatherLocation
-	4,   // 265: grid.v1.Conditions.weather_status:type_name -> grid.v1.SourceStatus
-	137, // 266: grid.v1.Stats.since:type_name -> google.protobuf.Timestamp
-	133, // 267: grid.v1.Stats.layers:type_name -> grid.v1.LayerStats
-	137, // 268: grid.v1.Stats.computed_at:type_name -> google.protobuf.Timestamp
-	0,   // 269: grid.v1.LayerStats.layer:type_name -> grid.v1.Layer
-	53,  // 270: grid.v1.EventList.MatchesEntry.value:type_name -> grid.v1.SearchMatch
-	96,  // 271: grid.v1.GridService.ListEvents:input_type -> grid.v1.ListEventsRequest
-	97,  // 272: grid.v1.GridService.GetEvent:input_type -> grid.v1.GetEventRequest
-	101, // 273: grid.v1.GridService.GetEventTimeline:input_type -> grid.v1.GetEventTimelineRequest
-	74,  // 274: grid.v1.GridService.GetEventSamples:input_type -> grid.v1.GetEventSamplesRequest
-	98,  // 275: grid.v1.GridService.ListRelatedEvents:input_type -> grid.v1.ListRelatedEventsRequest
-	104, // 276: grid.v1.GridService.GetEventHistory:input_type -> grid.v1.GetEventHistoryRequest
-	105, // 277: grid.v1.GridService.ListHistory:input_type -> grid.v1.ListHistoryRequest
-	106, // 278: grid.v1.GridService.Search:input_type -> grid.v1.SearchRequest
-	111, // 279: grid.v1.GridService.ListPlaces:input_type -> grid.v1.ListPlacesRequest
-	113, // 280: grid.v1.GridService.ResolvePlace:input_type -> grid.v1.ResolvePlaceRequest
-	112, // 281: grid.v1.GridService.GetPlace:input_type -> grid.v1.GetPlaceRequest
-	88,  // 282: grid.v1.GridService.GetPlaceSummary:input_type -> grid.v1.GetPlaceSummaryRequest
-	116, // 283: grid.v1.GridService.ListScanners:input_type -> grid.v1.ListScannersRequest
-	119, // 284: grid.v1.GridService.ListCameras:input_type -> grid.v1.ListCamerasRequest
-	122, // 285: grid.v1.GridService.GetConditions:input_type -> grid.v1.GetConditionsRequest
-	130, // 286: grid.v1.GridService.ListSources:input_type -> grid.v1.ListSourcesRequest
-	131, // 287: grid.v1.GridService.GetStats:input_type -> grid.v1.GetStatsRequest
-	73,  // 288: grid.v1.GridService.GetRoadHistory:input_type -> grid.v1.GetRoadHistoryRequest
-	83,  // 289: grid.v1.GridService.GetMeshTelemetry:input_type -> grid.v1.GetMeshTelemetryRequest
-	61,  // 290: grid.v1.GridService.GetMeshDelivery:input_type -> grid.v1.GetMeshDeliveryRequest
-	51,  // 291: grid.v1.GridService.ListEvents:output_type -> grid.v1.EventList
-	19,  // 292: grid.v1.GridService.GetEvent:output_type -> grid.v1.Event
-	102, // 293: grid.v1.GridService.GetEventTimeline:output_type -> grid.v1.EventTimeline
-	75,  // 294: grid.v1.GridService.GetEventSamples:output_type -> grid.v1.EventSamples
-	99,  // 295: grid.v1.GridService.ListRelatedEvents:output_type -> grid.v1.RelatedEventList
-	57,  // 296: grid.v1.GridService.GetEventHistory:output_type -> grid.v1.EventRevisionList
-	57,  // 297: grid.v1.GridService.ListHistory:output_type -> grid.v1.EventRevisionList
-	107, // 298: grid.v1.GridService.Search:output_type -> grid.v1.SearchResults
-	59,  // 299: grid.v1.GridService.ListPlaces:output_type -> grid.v1.PlaceList
-	115, // 300: grid.v1.GridService.ResolvePlace:output_type -> grid.v1.ResolvePlaceResponse
-	26,  // 301: grid.v1.GridService.GetPlace:output_type -> grid.v1.Place
-	89,  // 302: grid.v1.GridService.GetPlaceSummary:output_type -> grid.v1.PlaceSummary
-	118, // 303: grid.v1.GridService.ListScanners:output_type -> grid.v1.ScannerList
-	121, // 304: grid.v1.GridService.ListCameras:output_type -> grid.v1.CameraList
-	129, // 305: grid.v1.GridService.GetConditions:output_type -> grid.v1.Conditions
-	60,  // 306: grid.v1.GridService.ListSources:output_type -> grid.v1.SourceList
-	132, // 307: grid.v1.GridService.GetStats:output_type -> grid.v1.Stats
-	82,  // 308: grid.v1.GridService.GetRoadHistory:output_type -> grid.v1.RoadHistory
-	84,  // 309: grid.v1.GridService.GetMeshTelemetry:output_type -> grid.v1.MeshTelemetryArchive
-	62,  // 310: grid.v1.GridService.GetMeshDelivery:output_type -> grid.v1.MeshDelivery
-	291, // [291:311] is the sub-list for method output_type
-	271, // [271:291] is the sub-list for method input_type
-	271, // [271:271] is the sub-list for extension type_name
-	271, // [271:271] is the sub-list for extension extendee
-	0,   // [0:271] is the sub-list for field type_name
+	58,  // 104: grid.v1.EventRevisionList.revisions:type_name -> grid.v1.EventRevision
+	152, // 105: grid.v1.EventRevisionList.total_matches:type_name -> google.protobuf.Int32Value
+	60,  // 106: grid.v1.EventRevisionList.collapsed:type_name -> grid.v1.EventHistoryMatch
+	57,  // 107: grid.v1.EventRevisionList.search:type_name -> grid.v1.SearchInfo
+	58,  // 108: grid.v1.EventHistoryMatch.first:type_name -> grid.v1.EventRevision
+	149, // 109: grid.v1.EventHistoryMatch.last_observed_at:type_name -> google.protobuf.Timestamp
+	28,  // 110: grid.v1.PlaceList.places:type_name -> grid.v1.Place
+	27,  // 111: grid.v1.SourceList.sources:type_name -> grid.v1.Source
+	149, // 112: grid.v1.ListMeshPacketsRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 113: grid.v1.ListMeshPacketsRequest.to:type_name -> google.protobuf.Timestamp
+	12,  // 114: grid.v1.ListMeshPacketsRequest.kind:type_name -> grid.v1.MeshPacketKind
+	149, // 115: grid.v1.MeshPacketList.from:type_name -> google.protobuf.Timestamp
+	149, // 116: grid.v1.MeshPacketList.to:type_name -> google.protobuf.Timestamp
+	149, // 117: grid.v1.MeshPacketList.kept_since:type_name -> google.protobuf.Timestamp
+	65,  // 118: grid.v1.MeshPacketList.packets:type_name -> grid.v1.MeshPacket
+	76,  // 119: grid.v1.MeshPacketList.scope:type_name -> grid.v1.MeshDeliveryScope
+	149, // 120: grid.v1.MeshPacket.first_heard_at:type_name -> google.protobuf.Timestamp
+	12,  // 121: grid.v1.MeshPacket.kind:type_name -> grid.v1.MeshPacketKind
+	13,  // 122: grid.v1.MeshPacket.route:type_name -> grid.v1.MeshPacketRoute
+	152, // 123: grid.v1.MeshPacket.max_hops:type_name -> google.protobuf.Int32Value
+	66,  // 124: grid.v1.MeshPacket.check:type_name -> grid.v1.MeshPacketCheck
+	149, // 125: grid.v1.MeshPacketCheck.sent_at:type_name -> google.protobuf.Timestamp
+	67,  // 126: grid.v1.MeshPacketCheck.sender:type_name -> grid.v1.MeshPacketNode
+	149, // 127: grid.v1.GetMeshPacketRequest.at:type_name -> google.protobuf.Timestamp
+	65,  // 128: grid.v1.MeshPacketDetail.packet:type_name -> grid.v1.MeshPacket
+	70,  // 129: grid.v1.MeshPacketDetail.copies:type_name -> grid.v1.MeshPacketCopy
+	67,  // 130: grid.v1.MeshPacketDetail.not_heard:type_name -> grid.v1.MeshPacketNode
+	67,  // 131: grid.v1.MeshPacketDetail.unknown:type_name -> grid.v1.MeshPacketNode
+	72,  // 132: grid.v1.MeshPacketDetail.links:type_name -> grid.v1.MeshPacketLink
+	67,  // 133: grid.v1.MeshPacketCopy.radio:type_name -> grid.v1.MeshPacketNode
+	149, // 134: grid.v1.MeshPacketCopy.heard_at:type_name -> google.protobuf.Timestamp
+	152, // 135: grid.v1.MeshPacketCopy.hops:type_name -> google.protobuf.Int32Value
+	71,  // 136: grid.v1.MeshPacketCopy.path:type_name -> grid.v1.MeshPacketHop
+	67,  // 137: grid.v1.MeshPacketHop.node:type_name -> grid.v1.MeshPacketNode
+	71,  // 138: grid.v1.MeshPacketLink.from:type_name -> grid.v1.MeshPacketHop
+	71,  // 139: grid.v1.MeshPacketLink.to:type_name -> grid.v1.MeshPacketHop
+	149, // 140: grid.v1.GetMeshDeliveryRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 141: grid.v1.GetMeshDeliveryRequest.to:type_name -> google.protobuf.Timestamp
+	14,  // 142: grid.v1.GetMeshDeliveryRequest.bucket:type_name -> grid.v1.MeshDeliveryBucketSize
+	149, // 143: grid.v1.MeshDelivery.from:type_name -> google.protobuf.Timestamp
+	149, // 144: grid.v1.MeshDelivery.to:type_name -> google.protobuf.Timestamp
+	14,  // 145: grid.v1.MeshDelivery.bucket:type_name -> grid.v1.MeshDeliveryBucketSize
+	77,  // 146: grid.v1.MeshDelivery.receivers:type_name -> grid.v1.MeshDeliveryReceiver
+	79,  // 147: grid.v1.MeshDelivery.places:type_name -> grid.v1.MeshDeliveryPlace
+	81,  // 148: grid.v1.MeshDelivery.activity:type_name -> grid.v1.MeshDeliveryActivity
+	84,  // 149: grid.v1.MeshDelivery.stream:type_name -> grid.v1.MeshDeliveryStream
+	76,  // 150: grid.v1.MeshDelivery.scope:type_name -> grid.v1.MeshDeliveryScope
+	75,  // 151: grid.v1.MeshDelivery.reach:type_name -> grid.v1.MeshDeliveryReach
+	151, // 152: grid.v1.MeshDeliveryReach.share_delivered:type_name -> google.protobuf.DoubleValue
+	151, // 153: grid.v1.MeshDeliveryReach.median_hops:type_name -> google.protobuf.DoubleValue
+	152, // 154: grid.v1.MeshDeliveryReach.median_delay_ms:type_name -> google.protobuf.Int32Value
+	149, // 155: grid.v1.MeshDeliveryReach.last_sent_at:type_name -> google.protobuf.Timestamp
+	15,  // 156: grid.v1.MeshDeliveryReach.sender_evidence:type_name -> grid.v1.MeshSenderEvidence
+	16,  // 157: grid.v1.MeshDeliveryScope.kind:type_name -> grid.v1.MeshDeliveryScopeKind
+	151, // 158: grid.v1.MeshDeliveryScope.radius_km:type_name -> google.protobuf.DoubleValue
+	78,  // 159: grid.v1.MeshDeliveryReceiver.buckets:type_name -> grid.v1.MeshDeliveryBucket
+	149, // 160: grid.v1.MeshDeliveryReceiver.last_heard_hour:type_name -> google.protobuf.Timestamp
+	149, // 161: grid.v1.MeshDeliveryBucket.start:type_name -> google.protobuf.Timestamp
+	151, // 162: grid.v1.MeshDeliveryBucket.share_heard:type_name -> google.protobuf.DoubleValue
+	80,  // 163: grid.v1.MeshDeliveryPlace.buckets:type_name -> grid.v1.MeshDeliveryPlaceBucket
+	149, // 164: grid.v1.MeshDeliveryPlaceBucket.start:type_name -> google.protobuf.Timestamp
+	151, // 165: grid.v1.MeshDeliveryPlaceBucket.share_heard_best:type_name -> google.protobuf.DoubleValue
+	151, // 166: grid.v1.MeshDeliveryPlaceBucket.share_heard_worst:type_name -> google.protobuf.DoubleValue
+	149, // 167: grid.v1.MeshDeliveryActivity.start:type_name -> google.protobuf.Timestamp
+	82,  // 168: grid.v1.MeshDeliveryActivity.origin:type_name -> grid.v1.MeshDeliveryOrigin
+	83,  // 169: grid.v1.MeshDeliveryOrigin.channel:type_name -> grid.v1.MeshDeliveryOriginCounts
+	83,  // 170: grid.v1.MeshDeliveryOrigin.direct:type_name -> grid.v1.MeshDeliveryOriginCounts
+	83,  // 171: grid.v1.MeshDeliveryOrigin.other:type_name -> grid.v1.MeshDeliveryOriginCounts
+	149, // 172: grid.v1.MeshDeliveryStream.last_received_at:type_name -> google.protobuf.Timestamp
+	149, // 173: grid.v1.MeshDeliveryStream.rolled_up_through:type_name -> google.protobuf.Timestamp
+	149, // 174: grid.v1.GetRoadHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 175: grid.v1.GetRoadHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	149, // 176: grid.v1.GetEventSamplesRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 177: grid.v1.GetEventSamplesRequest.to:type_name -> google.protobuf.Timestamp
+	0,   // 178: grid.v1.EventSamples.layer:type_name -> grid.v1.Layer
+	149, // 179: grid.v1.EventSamples.from:type_name -> google.protobuf.Timestamp
+	149, // 180: grid.v1.EventSamples.to:type_name -> google.protobuf.Timestamp
+	88,  // 181: grid.v1.EventSamples.coverage:type_name -> grid.v1.SampleCoverage
+	89,  // 182: grid.v1.EventSamples.gaps:type_name -> grid.v1.SampleGap
+	90,  // 183: grid.v1.EventSamples.road:type_name -> grid.v1.RoadSamplePoint
+	91,  // 184: grid.v1.EventSamples.weather:type_name -> grid.v1.WeatherSamplePoint
+	149, // 185: grid.v1.SampleCoverage.first:type_name -> google.protobuf.Timestamp
+	149, // 186: grid.v1.SampleCoverage.last:type_name -> google.protobuf.Timestamp
+	149, // 187: grid.v1.SampleGap.from:type_name -> google.protobuf.Timestamp
+	149, // 188: grid.v1.SampleGap.to:type_name -> google.protobuf.Timestamp
+	149, // 189: grid.v1.RoadSamplePoint.at:type_name -> google.protobuf.Timestamp
+	151, // 190: grid.v1.RoadSamplePoint.duration_minutes:type_name -> google.protobuf.DoubleValue
+	152, // 191: grid.v1.RoadSamplePoint.duration_minutes_min:type_name -> google.protobuf.Int32Value
+	152, // 192: grid.v1.RoadSamplePoint.duration_minutes_max:type_name -> google.protobuf.Int32Value
+	151, // 193: grid.v1.RoadSamplePoint.delay_minutes:type_name -> google.protobuf.DoubleValue
+	152, // 194: grid.v1.RoadSamplePoint.delay_minutes_max:type_name -> google.protobuf.Int32Value
+	149, // 195: grid.v1.WeatherSamplePoint.at:type_name -> google.protobuf.Timestamp
+	151, // 196: grid.v1.WeatherSamplePoint.temperature_celsius:type_name -> google.protobuf.DoubleValue
+	151, // 197: grid.v1.WeatherSamplePoint.temperature_celsius_min:type_name -> google.protobuf.DoubleValue
+	151, // 198: grid.v1.WeatherSamplePoint.temperature_celsius_max:type_name -> google.protobuf.DoubleValue
+	151, // 199: grid.v1.WeatherSamplePoint.feels_like_celsius:type_name -> google.protobuf.DoubleValue
+	151, // 200: grid.v1.WeatherSamplePoint.feels_like_celsius_min:type_name -> google.protobuf.DoubleValue
+	151, // 201: grid.v1.WeatherSamplePoint.humidity_percent:type_name -> google.protobuf.DoubleValue
+	151, // 202: grid.v1.WeatherSamplePoint.wind_speed_kmh:type_name -> google.protobuf.DoubleValue
+	151, // 203: grid.v1.WeatherSamplePoint.wind_speed_kmh_max:type_name -> google.protobuf.DoubleValue
+	151, // 204: grid.v1.WeatherSamplePoint.wind_gust_kmh_max:type_name -> google.protobuf.DoubleValue
+	152, // 205: grid.v1.WeatherSamplePoint.wind_direction_degrees:type_name -> google.protobuf.Int32Value
+	151, // 206: grid.v1.WeatherSamplePoint.visibility_km:type_name -> google.protobuf.DoubleValue
+	151, // 207: grid.v1.WeatherSamplePoint.visibility_km_min:type_name -> google.protobuf.DoubleValue
+	151, // 208: grid.v1.WeatherSamplePoint.rain_mm_per_hour:type_name -> google.protobuf.DoubleValue
+	151, // 209: grid.v1.WeatherSamplePoint.rain_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
+	151, // 210: grid.v1.WeatherSamplePoint.snow_mm_per_hour:type_name -> google.protobuf.DoubleValue
+	151, // 211: grid.v1.WeatherSamplePoint.snow_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
+	92,  // 212: grid.v1.WeatherSamplePoint.conditions:type_name -> grid.v1.WeatherSampleCondition
+	149, // 213: grid.v1.RoadSample.at:type_name -> google.protobuf.Timestamp
+	152, // 214: grid.v1.RoadSample.duration_minutes:type_name -> google.protobuf.Int32Value
+	152, // 215: grid.v1.RoadSample.delay_minutes:type_name -> google.protobuf.Int32Value
+	149, // 216: grid.v1.RoadHistory.from:type_name -> google.protobuf.Timestamp
+	149, // 217: grid.v1.RoadHistory.to:type_name -> google.protobuf.Timestamp
+	93,  // 218: grid.v1.RoadHistory.samples:type_name -> grid.v1.RoadSample
+	149, // 219: grid.v1.GetMeshTelemetryRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 220: grid.v1.GetMeshTelemetryRequest.to:type_name -> google.protobuf.Timestamp
+	149, // 221: grid.v1.MeshTelemetryArchive.from:type_name -> google.protobuf.Timestamp
+	149, // 222: grid.v1.MeshTelemetryArchive.to:type_name -> google.protobuf.Timestamp
+	98,  // 223: grid.v1.MeshTelemetryArchive.coverage:type_name -> grid.v1.MeshTelemetryCoverage
+	154, // 224: grid.v1.MeshTelemetryArchive.cadence_seconds:type_name -> google.protobuf.Int64Value
+	149, // 225: grid.v1.MeshTelemetryArchive.reboots:type_name -> google.protobuf.Timestamp
+	99,  // 226: grid.v1.MeshTelemetryArchive.samples:type_name -> grid.v1.MeshTelemetrySample
+	97,  // 227: grid.v1.MeshTelemetryArchive.pushed:type_name -> grid.v1.MeshPushedReading
+	149, // 228: grid.v1.MeshPushedReading.at:type_name -> google.protobuf.Timestamp
+	151, // 229: grid.v1.MeshPushedReading.battery_volts:type_name -> google.protobuf.DoubleValue
+	151, // 230: grid.v1.MeshPushedReading.temperature_c:type_name -> google.protobuf.DoubleValue
+	149, // 231: grid.v1.MeshPushedReading.received_at:type_name -> google.protobuf.Timestamp
+	149, // 232: grid.v1.MeshTelemetryCoverage.from:type_name -> google.protobuf.Timestamp
+	149, // 233: grid.v1.MeshTelemetryCoverage.to:type_name -> google.protobuf.Timestamp
+	39,  // 234: grid.v1.MeshTelemetrySample.reading:type_name -> grid.v1.MeshAdminTelemetry
+	149, // 235: grid.v1.MeshTelemetrySample.received_at:type_name -> google.protobuf.Timestamp
+	149, // 236: grid.v1.PlaceSummary.generated_at:type_name -> google.protobuf.Timestamp
+	102, // 237: grid.v1.PlaceSummary.summary:type_name -> grid.v1.SummaryStats
+	104, // 238: grid.v1.PlaceSummary.domains:type_name -> grid.v1.SummaryDomain
+	107, // 239: grid.v1.PlaceSummary.sources:type_name -> grid.v1.SummarySourceHealth
+	148, // 240: grid.v1.SummaryStats.severity_counts:type_name -> grid.v1.SummaryStats.SeverityCountsEntry
+	152, // 241: grid.v1.SummaryStats.active_evacuations:type_name -> google.protobuf.Int32Value
+	103, // 242: grid.v1.SummaryStats.top_events:type_name -> grid.v1.SummaryTopEvent
+	106, // 243: grid.v1.SummaryDomain.headlines:type_name -> grid.v1.SummaryDomainHeadline
+	105, // 244: grid.v1.SummaryDomain.mesh_heard:type_name -> grid.v1.SummaryMeshHeard
+	149, // 245: grid.v1.SummaryMeshHeard.as_of:type_name -> google.protobuf.Timestamp
+	149, // 246: grid.v1.SummarySourceHealth.last_success_at:type_name -> google.protobuf.Timestamp
+	112, // 247: grid.v1.RelatedEventList.related:type_name -> grid.v1.RelatedEvent
+	21,  // 248: grid.v1.RelatedEvent.event:type_name -> grid.v1.Event
+	17,  // 249: grid.v1.RelatedEvent.confidence:type_name -> grid.v1.RelationConfidence
+	115, // 250: grid.v1.EventTimeline.entries:type_name -> grid.v1.TimelineEntry
+	149, // 251: grid.v1.TimelineEntry.at:type_name -> google.protobuf.Timestamp
+	19,  // 252: grid.v1.TimelineEntry.kind:type_name -> grid.v1.TimelineKind
+	18,  // 253: grid.v1.TimelineEntry.clock:type_name -> grid.v1.TimelineClock
+	121, // 254: grid.v1.SearchResults.hits:type_name -> grid.v1.SearchHit
+	120, // 255: grid.v1.SearchResults.totals:type_name -> grid.v1.SearchKindTotal
+	20,  // 256: grid.v1.SearchResults.unavailable:type_name -> grid.v1.SearchKind
+	57,  // 257: grid.v1.SearchResults.search:type_name -> grid.v1.SearchInfo
+	20,  // 258: grid.v1.SearchKindTotal.kind:type_name -> grid.v1.SearchKind
+	20,  // 259: grid.v1.SearchHit.kind:type_name -> grid.v1.SearchKind
+	55,  // 260: grid.v1.SearchHit.match:type_name -> grid.v1.SearchMatch
+	122, // 261: grid.v1.SearchHit.event:type_name -> grid.v1.SearchHitEvent
+	0,   // 262: grid.v1.SearchHitEvent.layer:type_name -> grid.v1.Layer
+	2,   // 263: grid.v1.SearchHitEvent.status:type_name -> grid.v1.EventStatus
+	1,   // 264: grid.v1.SearchHitEvent.severity:type_name -> grid.v1.Severity
+	149, // 265: grid.v1.SearchHitEvent.observed_at:type_name -> google.protobuf.Timestamp
+	126, // 266: grid.v1.ResolvePlaceResponse.query:type_name -> grid.v1.ResolveQuery
+	28,  // 267: grid.v1.ResolvePlaceResponse.places:type_name -> grid.v1.Place
+	129, // 268: grid.v1.ScannerList.scanners:type_name -> grid.v1.Scanner
+	24,  // 269: grid.v1.Camera.location:type_name -> grid.v1.LatLng
+	132, // 270: grid.v1.CameraList.cameras:type_name -> grid.v1.Camera
+	149, // 271: grid.v1.CameraList.last_source_update:type_name -> google.protobuf.Timestamp
+	149, // 272: grid.v1.WeatherConditions.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 273: grid.v1.ForecastPeriod.time:type_name -> google.protobuf.Timestamp
+	152, // 274: grid.v1.ForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
+	151, // 275: grid.v1.ForecastPeriod.precipitation_mm:type_name -> google.protobuf.DoubleValue
+	151, // 276: grid.v1.ForecastPeriod.snowfall_mm:type_name -> google.protobuf.DoubleValue
+	152, // 277: grid.v1.ForecastPeriod.snow_level_meters:type_name -> google.protobuf.Int32Value
+	152, // 278: grid.v1.ForecastPeriod.sky_cover_percent:type_name -> google.protobuf.Int32Value
+	149, // 279: grid.v1.DailyForecastPeriod.start:type_name -> google.protobuf.Timestamp
+	149, // 280: grid.v1.DailyForecastPeriod.end:type_name -> google.protobuf.Timestamp
+	152, // 281: grid.v1.DailyForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
+	152, // 282: grid.v1.WeatherLocation.elevation_meters:type_name -> google.protobuf.Int32Value
+	149, // 283: grid.v1.WeatherForecast.issued_at:type_name -> google.protobuf.Timestamp
+	137, // 284: grid.v1.WeatherForecast.periods:type_name -> grid.v1.ForecastPeriod
+	149, // 285: grid.v1.WeatherForecast.peak_wind_gust_at:type_name -> google.protobuf.Timestamp
+	152, // 286: grid.v1.WeatherForecast.grid_elevation_meters:type_name -> google.protobuf.Int32Value
+	138, // 287: grid.v1.WeatherForecast.daily:type_name -> grid.v1.DailyForecastPeriod
+	135, // 288: grid.v1.Conditions.weather:type_name -> grid.v1.WeatherConditions
+	136, // 289: grid.v1.Conditions.fire_weather:type_name -> grid.v1.FireWeatherConditions
+	149, // 290: grid.v1.Conditions.last_updated:type_name -> google.protobuf.Timestamp
+	140, // 291: grid.v1.Conditions.forecast:type_name -> grid.v1.WeatherForecast
+	139, // 292: grid.v1.Conditions.locations:type_name -> grid.v1.WeatherLocation
+	4,   // 293: grid.v1.Conditions.weather_status:type_name -> grid.v1.SourceStatus
+	149, // 294: grid.v1.Stats.since:type_name -> google.protobuf.Timestamp
+	145, // 295: grid.v1.Stats.layers:type_name -> grid.v1.LayerStats
+	149, // 296: grid.v1.Stats.computed_at:type_name -> google.protobuf.Timestamp
+	0,   // 297: grid.v1.LayerStats.layer:type_name -> grid.v1.Layer
+	55,  // 298: grid.v1.EventList.MatchesEntry.value:type_name -> grid.v1.SearchMatch
+	108, // 299: grid.v1.GridService.ListEvents:input_type -> grid.v1.ListEventsRequest
+	109, // 300: grid.v1.GridService.GetEvent:input_type -> grid.v1.GetEventRequest
+	113, // 301: grid.v1.GridService.GetEventTimeline:input_type -> grid.v1.GetEventTimelineRequest
+	86,  // 302: grid.v1.GridService.GetEventSamples:input_type -> grid.v1.GetEventSamplesRequest
+	110, // 303: grid.v1.GridService.ListRelatedEvents:input_type -> grid.v1.ListRelatedEventsRequest
+	116, // 304: grid.v1.GridService.GetEventHistory:input_type -> grid.v1.GetEventHistoryRequest
+	117, // 305: grid.v1.GridService.ListHistory:input_type -> grid.v1.ListHistoryRequest
+	118, // 306: grid.v1.GridService.Search:input_type -> grid.v1.SearchRequest
+	123, // 307: grid.v1.GridService.ListPlaces:input_type -> grid.v1.ListPlacesRequest
+	125, // 308: grid.v1.GridService.ResolvePlace:input_type -> grid.v1.ResolvePlaceRequest
+	124, // 309: grid.v1.GridService.GetPlace:input_type -> grid.v1.GetPlaceRequest
+	100, // 310: grid.v1.GridService.GetPlaceSummary:input_type -> grid.v1.GetPlaceSummaryRequest
+	128, // 311: grid.v1.GridService.ListScanners:input_type -> grid.v1.ListScannersRequest
+	131, // 312: grid.v1.GridService.ListCameras:input_type -> grid.v1.ListCamerasRequest
+	134, // 313: grid.v1.GridService.GetConditions:input_type -> grid.v1.GetConditionsRequest
+	142, // 314: grid.v1.GridService.ListSources:input_type -> grid.v1.ListSourcesRequest
+	143, // 315: grid.v1.GridService.GetStats:input_type -> grid.v1.GetStatsRequest
+	85,  // 316: grid.v1.GridService.GetRoadHistory:input_type -> grid.v1.GetRoadHistoryRequest
+	95,  // 317: grid.v1.GridService.GetMeshTelemetry:input_type -> grid.v1.GetMeshTelemetryRequest
+	73,  // 318: grid.v1.GridService.GetMeshDelivery:input_type -> grid.v1.GetMeshDeliveryRequest
+	63,  // 319: grid.v1.GridService.ListMeshPackets:input_type -> grid.v1.ListMeshPacketsRequest
+	68,  // 320: grid.v1.GridService.GetMeshPacket:input_type -> grid.v1.GetMeshPacketRequest
+	53,  // 321: grid.v1.GridService.ListEvents:output_type -> grid.v1.EventList
+	21,  // 322: grid.v1.GridService.GetEvent:output_type -> grid.v1.Event
+	114, // 323: grid.v1.GridService.GetEventTimeline:output_type -> grid.v1.EventTimeline
+	87,  // 324: grid.v1.GridService.GetEventSamples:output_type -> grid.v1.EventSamples
+	111, // 325: grid.v1.GridService.ListRelatedEvents:output_type -> grid.v1.RelatedEventList
+	59,  // 326: grid.v1.GridService.GetEventHistory:output_type -> grid.v1.EventRevisionList
+	59,  // 327: grid.v1.GridService.ListHistory:output_type -> grid.v1.EventRevisionList
+	119, // 328: grid.v1.GridService.Search:output_type -> grid.v1.SearchResults
+	61,  // 329: grid.v1.GridService.ListPlaces:output_type -> grid.v1.PlaceList
+	127, // 330: grid.v1.GridService.ResolvePlace:output_type -> grid.v1.ResolvePlaceResponse
+	28,  // 331: grid.v1.GridService.GetPlace:output_type -> grid.v1.Place
+	101, // 332: grid.v1.GridService.GetPlaceSummary:output_type -> grid.v1.PlaceSummary
+	130, // 333: grid.v1.GridService.ListScanners:output_type -> grid.v1.ScannerList
+	133, // 334: grid.v1.GridService.ListCameras:output_type -> grid.v1.CameraList
+	141, // 335: grid.v1.GridService.GetConditions:output_type -> grid.v1.Conditions
+	62,  // 336: grid.v1.GridService.ListSources:output_type -> grid.v1.SourceList
+	144, // 337: grid.v1.GridService.GetStats:output_type -> grid.v1.Stats
+	94,  // 338: grid.v1.GridService.GetRoadHistory:output_type -> grid.v1.RoadHistory
+	96,  // 339: grid.v1.GridService.GetMeshTelemetry:output_type -> grid.v1.MeshTelemetryArchive
+	74,  // 340: grid.v1.GridService.GetMeshDelivery:output_type -> grid.v1.MeshDelivery
+	64,  // 341: grid.v1.GridService.ListMeshPackets:output_type -> grid.v1.MeshPacketList
+	69,  // 342: grid.v1.GridService.GetMeshPacket:output_type -> grid.v1.MeshPacketDetail
+	321, // [321:343] is the sub-list for method output_type
+	299, // [299:321] is the sub-list for method input_type
+	299, // [299:299] is the sub-list for extension type_name
+	299, // [299:299] is the sub-list for extension extendee
+	0,   // [0:299] is the sub-list for field type_name
 }
 
 func init() { file_grid_proto_init() }
@@ -14554,14 +15617,14 @@ func file_grid_proto_init() {
 		(*Event_Weather)(nil),
 	}
 	file_grid_proto_msgTypes[1].OneofWrappers = []any{}
-	file_grid_proto_msgTypes[55].OneofWrappers = []any{}
+	file_grid_proto_msgTypes[65].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_grid_proto_rawDesc), len(file_grid_proto_rawDesc)),
-			NumEnums:      19,
-			NumMessages:   118,
+			NumEnums:      21,
+			NumMessages:   128,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

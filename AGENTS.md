@@ -778,6 +778,14 @@ gateway's `EmitUnpopulated` marshaler.
   checks are left out of the activity counts); only whole hours the rollup has passed
   are answered or named; a town is scoped by radius, and a radio
   with no mesh event is never listed),
+  `GET /api/v1/mesh/packets` and `/mesh/packets/{hash}` (proto RPCs
+  `ListMeshPackets`, `GetMeshPacket`, `internal/gridapi/mesh_packets.go`:
+  single BROADCAST packets out of the raw `mesh_heard` rows, so only the
+  raw retention, and for one packet each listed radio's copy, its path by
+  key prefix, the radios that were listening and have no copy and the
+  ones nothing can be said about; a packet addressed to one node is never
+  listed or returned and its hash gets the 404 of an unknown one; no
+  content, no sender),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
   nodes, `internal/gridapi/mesh_path.go`) and `camera` (Caltrans traffic cameras,
@@ -981,6 +989,25 @@ signal; never a payload. The rules:
   `mesh_heard_origin_hourly`), which name nobody. `grid.meshcore.retired` is NOT
   the tool: it stops new records and keeps the history, like everything
   else about a retired node.
+- **Single packets are published, broadcasts only
+  (`GET /api/v1/mesh/packets`).** What is shown of a packet is what any
+  radio in range receives without a key: its hash, its kind, the key
+  prefixes of the repeaters on its path, and when and how strongly each
+  listed gateway radio received it. Never its payload (not held), never a
+  sender (not held; a path starts at the first repeater, and the code
+  never infers one), with one exception: a radio check's sender is
+  SIERRA's own gateway radio. **A packet addressed to one node is never
+  shown one by one**, by list or by hash: direct text, request, response,
+  ack, returned path, trace, and every payload type not on the allowlist
+  `store.MeshKindIsBroadcast` (advert, channel text, channel data). The
+  filter is in the SQL of both store reads, and the 404 for such a hash is
+  the 404 for an unknown one (`TestGetMeshPacketNeverReturnsADirectPacket`):
+  a timed list of when two radios exchanged packets is a record of who
+  talks to whom, and "this hash exists but is private" would confirm one.
+  Adding a kind to the allowlist is a privacy decision for the user, not
+  a code cleanup. A hosts' note: each copy also says that gateway radio
+  was on and idle at that second, which the hourly buckets already said
+  by the hour.
 - **What the public route says about a host's gateway, which hosts must
   be told before `heard` is turned on.** `GET /api/v1/mesh/delivery` lists
   each gateway radio by its node (name, key, and its position if it shares
@@ -1048,7 +1075,8 @@ signal; never a payload. The rules:
 **Radio checks** (`internal/relaychecks`, `meshRelay.telemetry.checks`,
 **off, and it stays off until hosts have agreed to their radios
 transmitting for SIERRA**): each paired gateway's radio sends a short
-message on a hashtag channel (`#sierra-test`) `perDay` (4) times a day, and
+message on a hashtag channel (`#sierra-test`) `perDay` times a day (4 a day
+while we verify it; 1 a day is the intended baseline), and
 the relay reports each one sent to the Grid's `mesh.check` stream: check id,
 sending radio's key, time, packet hash, never the text. The Grid matches the
 hash with what the other radios recorded (`mesh.heard`, so checks without

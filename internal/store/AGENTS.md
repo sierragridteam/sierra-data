@@ -870,6 +870,41 @@ three kinds (channel text, flooded direct text, other). It is the
   It holds every flood copy of the chunk in memory, 16 bytes each: about
   10 MB for a day at that rate.
 
+### Single packets (`mesh_packets.go`, migration 0015)
+
+`MeshPackets` and `MeshPacketByHash` are the only reads that return raw
+`mesh_heard` rows to a public route (`GET /api/v1/mesh/packets`).
+
+- **Broadcast kinds only, in the SQL.** Both filter on
+  `meshBroadcastKinds` (advert 4, channel text 5, channel data 6):
+  an allowlist, so a payload type nobody has classed is private. A kind a
+  caller passes that is not on it is dropped, not honoured. Do not add a
+  read of single raw rows that lacks the filter, and do not widen the list
+  without the user: see the privacy note in the root `AGENTS.md`.
+- **Only the receivers the caller names** (`receiver = ANY`): the API
+  passes the listed radios, so a retired or forgotten radio's rows are not
+  read at all, not read and dropped.
+- **A packet** is the copies of one hash within `heardCopyWindow` of the
+  first (inclusive), as the origin split groups them. The list reads from
+  a window before `from` to a window after `to` so a packet is whole and
+  one that started before `from` is not listed from its later copies.
+- **The list walks backwards in chunks** (`meshPacketChunk` rows, a
+  millisecond never split between two reads) and regroups each time the
+  rows read have doubled, stopping when `limit + 1` packets can no longer
+  change. Measured at 9 receivers x 3,000 copies an hour, 7 days held
+  (4.5M rows), last 24 h asked: 7 ms for a page of 100 or 500; 7 ms for
+  one kind with `mesh_heard_kind_heard_at` (0015), which was 190 ms for a
+  kind that is 1 row in 20 and 1.1 s for a kind with no rows that day
+  before the index; detail by hash 0.1 ms (`mesh_heard_hash`). **The slow
+  case that is left**: a `keep` that rejects nearly everything (a place
+  whose radios recorded nothing that day while others did) reads the
+  whole window, 1.5 s for 648k rows. The API answers a place with no
+  listed radio without reading; a (receiver, heard_at) index would fix the
+  rest and was not added for a case not yet seen.
+- `MeshHeardListening` is the radio checks' rule for a miss, for one
+  stretch: covered whole by joined windows, none of which lost a record.
+  Absent or false is unknown.
+
 ### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
 
 A check is a test message a gateway radio sent (the `mesh.check` ingest

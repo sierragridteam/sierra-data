@@ -391,3 +391,11 @@ func NewRelayResolver(known []KnownNode) *RelayResolver {
 func (r *RelayResolver) Hop(hop string) string {
 	return resolveByPrefix([]string{strings.ToLower(hop)}, r.idx)[0]
 }
+
+// Carriers says how many known relay-capable nodes carry a hop's prefix: 0
+// when none does, and any number for a 1-byte hop, which Hop never names
+// even when the number is 1 (256 values for a whole mesh: one known carrier
+// is a node the Grid has catalogued, not the only one there is).
+func (r *RelayResolver) Carriers(hop string) int {
+	return len(r.idx[strings.ToLower(hop)])
+}

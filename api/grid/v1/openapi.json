@@ -37,7 +37,7 @@
       "name": "Sources"
     },
     {
-      "description": "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery.",
+      "description": "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery; single broadcast packets and how far each went are ListMeshPackets and GetMeshPacket.",
       "name": "Mesh"
     },
     {
@@ -1724,6 +1724,186 @@
           }
         },
         "summary": "The MeshCore relay topology, as an edge list",
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
+    "/api/v1/mesh/packets": {
+      "get": {
+        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Never its content, and never who sent it: the Grid\ndoes not hold either. A channel packet's text is encrypted to the\nchannel and is not stored.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded within\n60 seconds of the first; the same hash heard again later is another\nentry.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
+        "operationId": "GridService_ListMeshPackets",
+        "parameters": [
+          {
+            "description": "Window start, RFC 3339. Default: 24 hours before `to`. Moved up to\n`keptSince` when earlier.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, exclusive. Default: now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional place slug or id: only packets a radio of the place recorded\n(chosen as on `GET /api/v1/mesh/delivery`, see `scope`). `receivers`\nstill counts every listed radio.",
+            "in": "query",
+            "name": "place",
+            "schema": {
+              "type": "string"
+            },
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "description": "For a `place` that is a point (a town): how far from it, in kilometres,\na radio may be. Default 10, at most 50.",
+            "in": "query",
+            "name": "radiusKm",
+            "schema": {
+              "format": "double",
+              "type": "number"
+            },
+            "x-example": 10
+          },
+          {
+            "description": "Optional: only this kind, by upper case name or number.\n\n - MESH_PACKET_KIND_UNSPECIFIED: On a request: every kind. Never returned.\n - ADVERT: A node's advert: its name, role and position, as it announces them.\n - CHANNEL_TEXT: A message on a channel. Its text is not held.\n - CHANNEL_DATA: Data on a channel (not text).\n - RADIO_CHECK: One of SIERRA's radio checks (a channel message the relay had a gateway\nradio send, see `reach` on `GET /api/v1/mesh/delivery`): the one kind\nwhose sending radio is known, in `check`.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "default": "MESH_PACKET_KIND_UNSPECIFIED",
+              "enum": [
+                "MESH_PACKET_KIND_UNSPECIFIED",
+                "ADVERT",
+                "CHANNEL_TEXT",
+                "CHANNEL_DATA",
+                "RADIO_CHECK"
+              ],
+              "type": "string"
+            },
+            "x-example": "CHANNEL_TEXT"
+          },
+          {
+            "description": "Most entries to return. Default 100, at most 500 (more is read as 500).",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "x-example": 100
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1MeshPacketList"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; or `radiusKm` outside 0 to 50."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "NOT_FOUND: unknown `place`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "An unexpected error response."
+          }
+        },
+        "summary": "ListMeshPackets lists single packets SIERRA's gateway radios recorded,\nnewest first: a diagnostic for seeing how far one broadcast went. Follow\na `hash` to `GET /api/v1/mesh/packets/{hash}` for each radio's copy.",
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
+    "/api/v1/mesh/packets/{hash}": {
+      "get": {
+        "description": "`copies` is one entry per radio that received it. `notHeard` are radios\nwhose record covers the minute from the first copy and has no copy:\nthey were listening and did not receive it. `unknown` are radios that\nwere not listening then, or whose record of that minute is incomplete:\n**never read `unknown` as missed**.\n\nA `path` lists the repeaters a copy came through, first repeater first,\neach as the key prefix the packet carries (1 to 3 bytes). A prefix is\nnamed as a node only when exactly one known repeater carries it and it\nis at least 2 bytes; otherwise `candidates` says how many known nodes\nshare it. A name is an inference: a repeater the Grid has never\ncatalogued can share a prefix with one it knows. `links` are the hops\nthose paths show, for drawing which nodes passed the packet to which.\n\n**The sender is not known and is never guessed.** A path starts at the\nfirst repeater, not at the radio that sent the packet, and a copy with\nno hops was heard straight from a sender the record does not name.\n\nThe answer for a hash that is not on record, and for one that belongs\nto a packet addressed to one node, is the same `404`.",
+        "operationId": "GridService_GetMeshPacket",
+        "parameters": [
+          {
+            "description": "The packet's hash, 16 hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional: the `firstHeardAt` of the packet wanted, when the hash was\nheard more than once (any time within the 60 seconds after it works).\nDefault: the newest.",
+            "in": "query",
+            "name": "at",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1MeshPacketDetail"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "An unexpected error response."
+          }
+        },
+        "summary": "GetMeshPacket returns one broadcast packet and what each gateway radio\nrecorded of it: which radios received it, over how many hops and along\nwhich path, which were listening and did not, and for which nothing can\nbe said.",
         "tags": [
           "Mesh"
         ]
@@ -3871,7 +4051,7 @@
         ]
       },
       "post": {
-        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n- `grid_mesh_delivery`: how well each gateway radio hears the mesh\n  (`/api/v1/mesh/delivery`): its share of the packets the other\n  receivers heard while it listened, each place's best and worst;\n  unknown is never zero. It also gives the route's\n  `activity[].origin`: the flooded packets by where they were first\n  repeated or heard, an inference that is never the sender.\n  `view: \"reach\"` gives the route's `reach`\n  instead: radio checks between pairs of gateway radios.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
+        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n- `grid_mesh_delivery`: how well each gateway radio hears the mesh\n  (`/api/v1/mesh/delivery`): its share of the packets the other\n  receivers heard while it listened, each place's best and worst;\n  unknown is never zero. It also gives the route's\n  `activity[].origin`: the flooded packets by where they were first\n  repeated or heard, an inference that is never the sender.\n  `view: \"reach\"` gives the route's `reach`\n  instead: radio checks between pairs of gateway radios.\n- `grid_mesh_packets`: single broadcast packets the gateway radios\n  recorded (`/api/v1/mesh/packets`), and with `hash` one packet's\n  copies, paths and the radios that did not receive it\n  (`/api/v1/mesh/packets/{hash}`). Never a packet addressed to one\n  node, its content or its sender; a radio that was not listening\n  is unknown, not missed.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
         "operationId": "Mcp",
         "requestBody": {
           "content": {
@@ -9142,6 +9322,372 @@
           "telemetry"
         ],
         "type": "object"
+      },
+      "v1MeshPacket": {
+        "description": "MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:\nits header, never its content or its sender.",
+        "properties": {
+          "check": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketCheck"
+              }
+            ],
+            "description": "Set for `RADIO_CHECK` only.",
+            "nullable": true,
+            "type": "object"
+          },
+          "firstHeardAt": {
+            "description": "When the first listed radio recorded it, by the relay's clock. With\n`hash` it names the packet: pass it as `at` to fetch this one when the\nhash was heard more than once.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "hash": {
+            "description": "The packet's hash as the firmware computes it, 16 hex characters: the\nsame at every radio that receives the packet. Any radio in range sees\nit.",
+            "example": "d8a02454762c254b",
+            "type": "string"
+          },
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketKind"
+              }
+            ],
+            "description": "What it is.",
+            "example": "CHANNEL_TEXT"
+          },
+          "maxHops": {
+            "description": "The most repeaters any recorded copy had come through. `null` when it\nwas not flooded. 0 means every copy was heard straight from the sender.\nIt is how far the packet is KNOWN to have gone, among radios SIERRA\nhears with: it may have gone further.",
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "receivers": {
+            "description": "How many listed radios recorded it, within 60 seconds of the first.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "route": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketRoute"
+              }
+            ],
+            "description": "How it was sent.",
+            "example": "FLOOD"
+          }
+        },
+        "required": [
+          "check",
+          "firstHeardAt",
+          "hash",
+          "kind",
+          "maxHops",
+          "receivers",
+          "route"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketCheck": {
+        "description": "MeshPacketCheck names the radio check a packet is.",
+        "properties": {
+          "id": {
+            "description": "The relay's id for the check.",
+            "example": "7f3a9c21",
+            "type": "string"
+          },
+          "sender": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketNode"
+              }
+            ],
+            "description": "The sending radio, when it is a listed one; `null` otherwise.",
+            "nullable": true,
+            "type": "object"
+          },
+          "sentAt": {
+            "description": "When the sending radio was given the message.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sender",
+          "sentAt"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketCopy": {
+        "description": "MeshPacketCopy is one radio's record of a packet: its first copy, when it\nrecorded several.",
+        "properties": {
+          "heardAt": {
+            "description": "When it recorded its first copy.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "hops": {
+            "description": "How many repeaters that copy had come through; 0 is straight from the\nsender. `null` when the packet was not flooded.",
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Those repeaters, first repeater first; empty with no hops.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacketHop"
+            },
+            "type": "array"
+          },
+          "radio": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketNode"
+              }
+            ],
+            "description": "The receiving radio."
+          },
+          "rssi": {
+            "description": "Received signal strength of that copy, dBm.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "snr": {
+            "description": "Signal-to-noise ratio of that copy, dB.",
+            "format": "double",
+            "type": "number"
+          },
+          "timesHeard": {
+            "description": "How many copies the radio recorded in all (the same packet arriving\nagain through other repeaters). Their paths are in `links`.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "heardAt",
+          "hops",
+          "path",
+          "radio",
+          "rssi",
+          "snr",
+          "timesHeard"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketDetail": {
+        "description": "MeshPacketDetail is one packet and each gateway radio's record of it.",
+        "properties": {
+          "copies": {
+            "description": "One entry per listed radio that recorded it, earliest first.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacketCopy"
+            },
+            "type": "array"
+          },
+          "links": {
+            "description": "The hops the recorded paths show, most seen first: repeater to\nrepeater, and last repeater to receiving radio. Nothing leads from the\nsender, which is not known; a copy with no hops adds no link.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacketLink"
+            },
+            "type": "array"
+          },
+          "notHeard": {
+            "description": "Listed radios that were listening through the 60 seconds from\n`firstHeardAt`, with a whole record of it, and have no copy.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacketNode"
+            },
+            "type": "array"
+          },
+          "packet": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacket"
+              }
+            ],
+            "description": "The packet, as `GET /api/v1/mesh/packets` lists it."
+          },
+          "unknown": {
+            "description": "Listed radios for which nothing can be said: not listening then, or a\nrecord of that minute that is incomplete. Not missed: unknown.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacketNode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "copies",
+          "links",
+          "notHeard",
+          "packet",
+          "unknown"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketHop": {
+        "description": "MeshPacketHop is one repeater on a path, as the packet names it.",
+        "properties": {
+          "candidates": {
+            "description": "How many known repeaters carry the prefix: 0 when none does, 2 or more\nwhen it is ambiguous. A 1-byte prefix is never named, whatever this\nsays. 1 for a receiving radio.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "node": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketNode"
+              }
+            ],
+            "description": "The node, when the prefix is at least 2 bytes and exactly one known\nrepeater carries it (or, at the end of a link, the receiving radio).\n`null` otherwise. An inference, see `GetMeshPacket`.",
+            "nullable": true,
+            "type": "object"
+          },
+          "prefix": {
+            "description": "The repeater's key prefix as carried in the packet, hex (2 to 6\ncharacters). Empty for a receiving radio at the end of a link.",
+            "example": "51e2",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidates",
+          "node",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketKind": {
+        "default": "MESH_PACKET_KIND_UNSPECIFIED",
+        "description": "MeshPacketKind is what a listed packet is. Only broadcasts have a kind\nhere: a packet addressed to one node is never listed.\n\n - MESH_PACKET_KIND_UNSPECIFIED: On a request: every kind. Never returned.\n - ADVERT: A node's advert: its name, role and position, as it announces them.\n - CHANNEL_TEXT: A message on a channel. Its text is not held.\n - CHANNEL_DATA: Data on a channel (not text).\n - RADIO_CHECK: One of SIERRA's radio checks (a channel message the relay had a gateway\nradio send, see `reach` on `GET /api/v1/mesh/delivery`): the one kind\nwhose sending radio is known, in `check`.",
+        "enum": [
+          "MESH_PACKET_KIND_UNSPECIFIED",
+          "ADVERT",
+          "CHANNEL_TEXT",
+          "CHANNEL_DATA",
+          "RADIO_CHECK"
+        ],
+        "type": "string"
+      },
+      "v1MeshPacketLink": {
+        "description": "MeshPacketLink is one hop the packet was recorded making.",
+        "properties": {
+          "copies": {
+            "description": "How many recorded copies show this hop.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketHop"
+              }
+            ],
+            "description": "The repeater that sent it on."
+          },
+          "to": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshPacketHop"
+              }
+            ],
+            "description": "The repeater that took it next, or the receiving radio when\n`toReceiver`."
+          },
+          "toReceiver": {
+            "description": "`true` when `to` is the gateway radio that recorded the copy.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "copies",
+          "from",
+          "to",
+          "toReceiver"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketList": {
+        "description": "MeshPacketList is a page of packets, newest first.",
+        "properties": {
+          "from": {
+            "description": "Start of what the answer covers: the requested start, or `keptSince`\nwhen that is later.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "keptSince": {
+            "description": "The raw record is held from here on (about 7 days back); older packets\nare gone, not absent. `null` while nothing has been removed yet.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "packets": {
+            "description": "Newest first, by `firstHeardAt`.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshPacket"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryScope"
+              }
+            ],
+            "description": "How radios were chosen for `place`."
+          },
+          "to": {
+            "description": "End of what the answer covers, exclusive; never later than now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "`true` when the window held more packets than `limit`: ask again with\n`to` set to the last entry's `firstHeardAt`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "keptSince",
+          "packets",
+          "scope",
+          "to",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketNode": {
+        "description": "MeshPacketNode is a mesh node as `GET /api/v1/mesh/delivery` names a\nradio: fetch `id` at `GET /api/v1/events/{id}` for where it is.",
+        "properties": {
+          "id": {
+            "description": "`meshcore:{public key}`.",
+            "example": "meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71",
+            "type": "string"
+          },
+          "name": {
+            "description": "The node's advertised name. Never a gateway's name.",
+            "type": "string"
+          },
+          "placeIds": {
+            "description": "Ids of the places the node attaches to; empty when it shares no\nposition.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "placeIds"
+        ],
+        "type": "object"
+      },
+      "v1MeshPacketRoute": {
+        "default": "MESH_PACKET_ROUTE_UNSPECIFIED",
+        "description": "MeshPacketRoute is how a packet was sent.\n\n - MESH_PACKET_ROUTE_UNSPECIFIED: Never returned.\n - FLOOD: Flooded: every repeater that hears it sends it on once, adding itself\nto the path.\n - NOT_FLOODED: Not flooded (a zero-hop advert, for one): heard without being repeated,\nso there are no hops to give.",
+        "enum": [
+          "MESH_PACKET_ROUTE_UNSPECIFIED",
+          "FLOOD",
+          "NOT_FLOODED"
+        ],
+        "type": "string"
       },
       "v1MeshPushedReading": {
         "description": "MeshPushedReading is telemetry a mesh node sent its monitor by itself.",

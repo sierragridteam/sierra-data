@@ -70,6 +70,9 @@ type Service struct {
 	// pointer, so a Service stays copyable; nil (a Service built without
 	// NewService) means no caching.
 	heard *heardSummaries
+	// catalog caches the mesh nodes a packet's path is named from
+	// (mesh_packets.go); nil means no caching.
+	catalog *packetCatalogCache
 }
 
 // NewService wires the /api/v1 API. hz may be nil until the map-layer endpoints
@@ -83,5 +86,6 @@ func NewService(st *store.Store, weather WeatherAPI, census CensusAPI, cfg *conf
 		Hazards: hz,
 		Now:     time.Now,
 		heard:   &heardSummaries{},
+		catalog: &packetCatalogCache{},
 	}
 }

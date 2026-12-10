@@ -2,6 +2,7 @@ package gridapi
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +158,20 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 		check("GetMeshDelivery "+req.GetBucket().String()+" "+req.GetPlace(), dlv, err)
 	}
 
+	// Single packets: the list, by place and by kind, and each packet's
+	// detail (a flooded text with a path, and a radio check).
+	for _, req := range []*gridv1.ListMeshPacketsRequest{{}, {Place: "calaveras"}, {Place: "murphys"}, {Kind: gridv1.MeshPacketKind_RADIO_CHECK}} {
+		pkts, err := g.ListMeshPackets(rpcBG(), req)
+		check("ListMeshPackets "+req.GetPlace()+" "+req.GetKind().String(), pkts, err)
+		if req.GetPlace() == "" {
+			require.NotEmpty(t, pkts.GetPackets())
+		}
+		for _, p := range pkts.GetPackets() {
+			one, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: p.GetHash(), At: p.GetFirstHeardAt()})
+			check("GetMeshPacket "+p.GetHash(), one, err)
+		}
+	}
+
 	// Text search, in each of its response forms.
 	indexSearch(t, s)
 	found, err := g.ListEvents(rpcBG(), &gridv1.ListEventsRequest{Q: "earthquake", Status: allStatuses})
@@ -303,6 +318,19 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 		Hash: "d8a02454762c254b", Channel: "#sierra-test", ReceivedAt: base}})
 	require.NoError(t, err)
 	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
+	// The check's packet as radio A recorded it, through a repeater the
+	// Grid knows, so a packet's detail has a named hop, a link and a check.
+	_, err = s.Store.UpsertEvent(ctx, &gridv1.Event{
+		Id: "meshcore:51e2" + strings.Repeat("1", 60), Layer: gridv1.Layer_MESH, Severity: gridv1.Severity_INFO,
+		Status: gridv1.EventStatus_ACTIVE, Headline: "Ridge (repeater)", ObservedAt: timestamppb.New(base.Add(-time.Hour)),
+		Provenance: &gridv1.Provenance{SourceId: "meshcore", FetchedAt: timestamppb.New(base)},
+		Detail:     &gridv1.Event_Mesh{Mesh: &gridv1.MeshDetail{PublicKey: "51e2" + strings.Repeat("1", 60), NodeType: "repeater", Name: "Ridge"}},
+	})
+	require.NoError(t, err)
+	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "b", Seq: 9, From: base.Add(-95 * time.Minute),
+		To: base.Add(-85 * time.Minute), ReceivedAt: base, Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: base.Add(-90*time.Minute + time.Second),
+			Hash: "d8a02454762c254b", Kind: 5, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90}}}})
 	require.NoError(t, err)
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}

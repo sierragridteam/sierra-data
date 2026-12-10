@@ -29,6 +29,7 @@ Public, read-only, keyless hazard/road/weather data for the central Sierra
 - grid_mesh_telemetry(node, hours?) — a monitored node's battery, temperature and noise-floor trend.
 - grid_mesh_changes(location?, hours?) — nodes first recorded, expired, back, renamed, or read through a different gateway.
 - grid_mesh_delivery(location?, hours?, view?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts with the flooded packets split by where they came in (first-hand, first repeated by a node SIERRA monitors, by another node, unknown: an inference, never the sender). view=reach: radio checks between pairs of gateway radios (of the few test messages one sent a day, how many the other received); empty while checks are off.
+- grid_mesh_packets(location?, hours?, hash?, at?) — single broadcast packets the gateway radios recorded (adverts, channel messages, radio checks; never a packet addressed to one node, never content or sender); with hash, which radios received that packet, through which repeaters, which were listening and did not, and which are unknown.
 - search(query) / fetch(id) — the generic pair some clients require by name; thin forms of grid_search and grid_event. Prefer the grid_* tools when you can call them.
 
 ## Severity scale (rank 0–4)
@@ -104,6 +105,9 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   who sent a packet; unknown is often the largest count and is not a kind
   of traffic, so no share of "local" traffic follows from it; "other"
   includes adverts and SIERRA's own monitoring requests.
+- "How far did this message go?" / "which radios got it?" — grid_mesh_packets,
+  then again with the packet's hash. Radios listed as unknown were not
+  listening: never count them as missed. The sender is not known.
 - "Does a message from <radio A> get to <radio B>?" — grid_mesh_delivery with
   view=reach. Radio checks: a few test messages a day per gateway radio, and
   whether each other gateway radio recorded them. A missed check is ONE

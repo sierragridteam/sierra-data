@@ -113,6 +113,7 @@ func (s *Server) meshTools() []tool {
 			Handler:     s.handleMeshChanges,
 		},
 		s.deliveryTool(),
+		s.packetsTool(),
 	}
 }
 

@@ -1,0 +1,14 @@
+-- Grid store schema version 15: an index for listing heard packets of one
+-- kind.
+--
+-- GET /api/v1/mesh/packets walks mesh_heard backwards in time. With no kind
+-- asked for it uses mesh_heard_heard_at (0010): 7 ms a page at 9 receivers
+-- and 3,000 copies an hour each. Asked for ONE kind it had to pass over
+-- every other row of the window on that index: 190 ms for a kind that is
+-- 1 packet in 20, 1.1 s for a kind nobody sent that day (measured on the
+-- same data, 4.5M rows held). This index makes that walk the kind's own
+-- rows.
+--
+-- Additive: one index, on a table new in version 10, which no release has
+-- run without this file, so it is not built over existing rows.
+CREATE INDEX mesh_heard_kind_heard_at ON mesh_heard (kind, heard_at);

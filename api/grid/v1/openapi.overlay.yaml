@@ -1801,6 +1801,12 @@ spec:
             repeated or heard, an inference that is never the sender.
             `view: "reach"` gives the route's `reach`
             instead: radio checks between pairs of gateway radios.
+          - `grid_mesh_packets`: single broadcast packets the gateway radios
+            recorded (`/api/v1/mesh/packets`), and with `hash` one packet's
+            copies, paths and the radios that did not receive it
+            (`/api/v1/mesh/packets/{hash}`). Never a packet addressed to one
+            node, its content or its sender; a radio that was not listening
+            is unknown, not missed.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

@@ -44,6 +44,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
 | `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location); `view: "reach"` reads the same answer's `reach` |
+| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}` |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -182,3 +183,12 @@ its data that it is not one.
 `Server.clock` pins now for the ages. `mesh_delivery_route_test.go` is the
 exception (it skips without `TEST_DATABASE_URL`). The API routes the mesh tools call are tested where they
 live (`internal/gridapi/mesh_path_test.go`).
+- **Packets: unknown is not missed, a path has no sender, a 404 says
+  nothing.** `grid_mesh_packets` keeps the API's three lists apart
+  (`received_by`, `listening_and_did_not_hear`, `unknown`) and repeats
+  beside `unknown` that it is not a miss. A hop the API did not name is
+  given as its prefix with the reason (1 byte, ambiguous, no known
+  repeater), never as a guess, and a named one says "inferred". The
+  not-found result says the hash may be a packet addressed to one node and
+  that the two cases are not told apart: it must never read as "no such
+  packet was sent".

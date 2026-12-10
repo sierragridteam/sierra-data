@@ -188,29 +188,7 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 	}
 	start := bucketStarts(bucket, from)
 
-	scope := &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ALL}
-	inScope := func(deliveryNode) bool { return true }
-	if place != nil {
-		geom, _ := geojson.Parse(place.GetGeometry().GetGeojson())
-		if geom != nil && geom.Type == "Point" {
-			// A town is a point and no node attaches to it: take the
-			// radios that say they are near it.
-			scope = &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_RADIUS, RadiusKm: wrapperspb.Double(radiusKm)}
-			inScope = func(n deliveryNode) bool {
-				return n.located && geojson.MetersBetween(n.lat, n.lng, geom.Point.Lat(), geom.Point.Lng()) <= radiusKm*1000
-			}
-		} else {
-			scope = &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ATTACHED}
-			inScope = func(n deliveryNode) bool {
-				for _, id := range n.placeIDs {
-					if id == place.GetId() {
-						return true
-					}
-				}
-				return false
-			}
-		}
-	}
+	scope, inScope := deliveryScope(place, radiusKm)
 
 	out := &gridv1.MeshDelivery{
 		From: timestamppb.New(from), To: timestamppb.New(to), Bucket: bucket,
@@ -295,6 +273,30 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 		})
 	}
 	return out, newest, nil
+}
+
+// deliveryScope is how a place chooses radios: every one with no place, the
+// radios attached to an area, county or highway, and for a point (a town,
+// which no node attaches to) the radios that say they are within radiusKm.
+func deliveryScope(place *gridv1.Place, radiusKm float64) (*gridv1.MeshDeliveryScope, func(deliveryNode) bool) {
+	if place == nil {
+		return &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ALL}, func(deliveryNode) bool { return true }
+	}
+	geom, _ := geojson.Parse(place.GetGeometry().GetGeojson())
+	if geom != nil && geom.Type == "Point" {
+		return &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_RADIUS, RadiusKm: wrapperspb.Double(radiusKm)},
+			func(n deliveryNode) bool {
+				return n.located && geojson.MetersBetween(n.lat, n.lng, geom.Point.Lat(), geom.Point.Lng()) <= radiusKm*1000
+			}
+	}
+	return &gridv1.MeshDeliveryScope{Kind: gridv1.MeshDeliveryScopeKind_ATTACHED}, func(n deliveryNode) bool {
+		for _, id := range n.placeIDs {
+			if id == place.GetId() {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // heardSummary is one place's cached summary figures.

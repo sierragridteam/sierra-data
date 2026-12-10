@@ -21,6 +21,56 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later: single packets and how far each went)
+
+### Added: `GET /api/v1/mesh/packets` and `GET /api/v1/mesh/packets/{hash}`
+
+A diagnostic: pick one broadcast packet and see which gateway radios
+received it and through which repeaters. Additive: two new routes, nothing
+existing changes.
+
+- `GET /api/v1/mesh/packets` lists packets newest first: `hash`,
+  `firstHeardAt`, `kind` (`ADVERT`, `CHANNEL_TEXT`, `CHANNEL_DATA`,
+  `RADIO_CHECK`), `route` (`FLOOD`, `NOT_FLOODED`), `receivers` (how many
+  listed gateway radios recorded it), `maxHops` (`null` when not flooded)
+  and `check` (id, send time and sending radio) on one of SIERRA's radio
+  checks. Parameters: `from`, `to` (default the last 24 hours), `place`
+  and `radiusKm` as on `/mesh/delivery`, `kind`, `limit` (100, at most
+  500); `truncated` says there were more.
+- `GET /api/v1/mesh/packets/{hash}` (`?at=` picks among reuses of a hash,
+  default the newest) adds `copies` (per receiving radio: `heardAt`,
+  `hops`, `path`, `snr`, `rssi`, `timesHeard`), `notHeard` (radios that
+  were listening through the minute and have no copy), `unknown` (radios
+  that were not listening, or whose record of the minute is incomplete)
+  and `links` (the hops the recorded paths show, `{from, to, toReceiver,
+  copies}`).
+- **`unknown` is not missed.** Only `notHeard` says a radio was listening
+  and did not receive the packet.
+- **A packet addressed to one node is never listed and never returned**:
+  a direct message, a request or response, an acknowledgement, a returned
+  path, a trace, and any kind the server does not know. Its hash answers
+  with the same `404` as a hash nobody recorded.
+- **No content and no sender.** An entry is the header any radio in range
+  receives. A `path` starts at the first repeater, and `links` never start
+  at the sender. The exception is a radio check, whose sender is SIERRA's
+  own gateway radio (already published as `reach`).
+- A path hop is `{prefix, node, candidates}`: the 1 to 3 byte key prefix
+  the packet carries; `node` only when the prefix is at least 2 bytes and
+  exactly one known repeater carries it (an inference: an uncatalogued
+  repeater can share it), otherwise `null` with `candidates` saying how
+  many known repeaters share it. A 1-byte prefix is never named.
+- This is the **raw** record, kept about 7 days: `keptSince` says from
+  when, `from` is moved up to it, and the newest entries can still gain
+  receivers as late records arrive. A packet is the copies of one hash
+  within 60 seconds of the first; the same hash later is another entry.
+- Only listed radios are read (a mesh node the Grid holds, not retired,
+  not asked to be left out), as on `/mesh/delivery`.
+
+### Added: MCP tool `grid_mesh_packets`
+
+`grid_mesh_packets(location?, hours?, hash?, at?)`: the list, or with
+`hash` one packet's detail, as a view of the two routes above. 18 tools.
+
 ## 2026-12-10 (later: where heard packets came in)
 
 ### Added: `activity[].origin` on `GET /api/v1/mesh/delivery`

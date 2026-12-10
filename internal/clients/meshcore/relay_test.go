@@ -646,3 +646,23 @@ func TestPathIsRelayHopsIsRelayHops(t *testing.T) {
 		t.Error("a flood that is not a TRACE, and nothing else")
 	}
 }
+
+// Carriers counts what Hop chooses among, and a 1-byte hop is counted and
+// still never named.
+func TestRelayResolverCarriers(t *testing.T) {
+	key := func(prefix, fill string) string { return prefix + strings.Repeat(fill, 64-len(prefix)) }
+	r := NewRelayResolver([]KnownNode{
+		{PubKey: key("51e2", "1"), Role: RoleRepeater},
+		{PubKey: key("8822", "2"), Role: RoleRepeater},
+		{PubKey: key("8822", "3"), Role: RoleRepeater},
+		{PubKey: key("8822", "4"), Role: RoleCompanion}, // cannot relay: not a carrier
+	})
+	for hop, want := range map[string]int{"51e2": 1, "51E2": 1, "8822": 2, "51": 1, "88": 2, "07ab": 0} {
+		if got := r.Carriers(hop); got != want {
+			t.Errorf("Carriers(%q) = %d, want %d", hop, got, want)
+		}
+	}
+	if got := r.Hop("51"); got != "" {
+		t.Errorf("Hop(51) = %q: a 1-byte hop is never named, one carrier or not", got)
+	}
+}

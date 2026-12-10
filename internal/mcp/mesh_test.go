@@ -1078,7 +1078,7 @@ func TestMeshToolsAreListedAndDescribed(t *testing.T) {
 		tool := v.(map[string]interface{})
 		listed[tool["name"].(string)] = tool
 	}
-	for _, name := range []string{"grid_mesh_status", "grid_mesh_node", "grid_mesh_path", "grid_mesh_telemetry", "grid_mesh_changes", "grid_mesh_delivery"} {
+	for _, name := range []string{"grid_mesh_status", "grid_mesh_node", "grid_mesh_path", "grid_mesh_telemetry", "grid_mesh_changes", "grid_mesh_delivery", "grid_mesh_packets"} {
 		tool, ok := listed[name]
 		if !ok {
 			t.Errorf("%s is not listed", name)

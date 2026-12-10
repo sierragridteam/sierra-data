@@ -211,6 +211,7 @@ type MeshRelayChecksConfig struct {
 	// removed once when the relay starts.
 	Retry []string `koanf:"retry"`
 	// PerDay is how many checks each radio sends a day (4 when 0; at most 24).
+	// 4 a day while we verify it; 1 a day is the intended baseline.
 	PerDay int `koanf:"perDay"`
 	// QuietStart and QuietEnd ("HH:MM", in TimeZone) bound a daily stretch
 	// in which nothing is sent; it may cross midnight. Both empty: none.

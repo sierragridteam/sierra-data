@@ -357,3 +357,175 @@ func trimFloat(f float64) string {
 	b, _ := json.Marshal(f)
 	return string(b)
 }
+
+// grid_mesh_packets against the real routes, on the same kind of record:
+// a channel message two radios received (one through a named repeater and
+// an ambiguous prefix), a direct message that must appear nowhere, a radio
+// that was listening and did not receive it and one that was not listening.
+func TestMeshPackets_AgainstTheRealRoutes(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(storetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := &config.Config{
+		Weather: config.WeatherConfig{Locations: []config.WeatherLocation{
+			{ID: "murphys", Name: "Murphys", Coordinates: config.Coordinates{Latitude: 38.1377, Longitude: -120.4610}}}},
+	}
+	if err := places.Seed(ctx, st, cfg); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 1, 12, 20, 0, 0, time.UTC)
+	hour := now.Truncate(time.Hour).Add(-time.Hour)
+	if err := st.SeedSources(ctx, []store.SourceSeed{{ID: "meshcore", Name: "MeshCore Mesh", PollInterval: time.Minute}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAttempt(ctx, "meshcore", nil); err != nil {
+		t.Fatal(err)
+	}
+	node := func(pk, name, role string, lat, lng float64) {
+		t.Helper()
+		ev := &gridv1.Event{
+			Id: "meshcore:" + pk, Layer: gridv1.Layer_MESH, Severity: gridv1.Severity_INFO, Status: gridv1.EventStatus_ACTIVE,
+			Headline: name, ObservedAt: timestamppb.New(now.Add(-time.Hour)),
+			Provenance: &gridv1.Provenance{SourceId: "meshcore", FetchedAt: timestamppb.New(now)},
+			Detail:     &gridv1.Event_Mesh{Mesh: &gridv1.MeshDetail{PublicKey: pk, NodeType: role, Name: name}},
+		}
+		if lat != 0 {
+			ev.Geometry = &gridv1.Geometry{
+				Geojson:  []byte(`{"type":"Point","coordinates":[` + trimFloat(lng) + `,` + trimFloat(lat) + `]}`),
+				Bbox:     &gridv1.BoundingBox{MinLat: lat, MinLng: lng, MaxLat: lat, MaxLng: lng},
+				Centroid: &gridv1.LatLng{Lat: lat, Lng: lng},
+			}
+		}
+		if _, err := st.UpsertEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rx := func(c string) string { return strings.Repeat(c, 32) }
+	node(rx("a1"), "Murphys Gateway", "companion", 38.1377, -120.4610)
+	node(rx("b2"), "Arnold Gateway", "companion", 0, 0)
+	node(rx("c3"), "Quiet Gateway", "companion", 0, 0)
+	node(rx("d4"), "Away Gateway", "companion", 0, 0)
+	node("51e2"+strings.Repeat("1", 60), "Ridge Repeater", "repeater", 0, 0)
+	node("8822"+strings.Repeat("2", 60), "Twin One", "repeater", 0, 0)
+	node("8822"+strings.Repeat("3", 60), "Twin Two", "repeater", 0, 0)
+	at := hour.Add(10 * time.Minute)
+	const text, dm = "a100000000000000", "d100000000000000"
+	win := func(r string, from, to time.Time, p ...store.MeshHeardPacket) store.MeshHeardWindow {
+		return store.MeshHeardWindow{Receiver: r, Boot: "b", Seq: from.Unix(), From: from, To: to, ReceivedAt: now.Add(-time.Minute), Packets: p}
+	}
+	if _, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		win(rx("a1"), hour, hour.Add(time.Hour),
+			store.MeshHeardPacket{Idx: 0, HeardAt: at, Hash: text, Kind: 5, Route: 1, Hops: 2, HashSize: 2, Path: "51e28822", SNR: 7.25, RSSI: -91},
+			store.MeshHeardPacket{Idx: 1, HeardAt: at, Hash: dm, Kind: 2, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90}),
+		win(rx("b2"), hour, hour.Add(time.Hour),
+			store.MeshHeardPacket{Idx: 0, HeardAt: at.Add(time.Second), Hash: text, Kind: 5, Route: 1, SNR: 5, RSSI: -90},
+			store.MeshHeardPacket{Idx: 1, HeardAt: at, Hash: dm, Kind: 2, Route: 1, SNR: 5, RSSI: -90}),
+		win(rx("c3"), hour, hour.Add(time.Hour)),
+		win(rx("d4"), hour.Add(-2*time.Hour), hour.Add(-time.Hour)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now); err != nil {
+		t.Fatal(err)
+	}
+	svc := gridapi.NewService(st, nil, nil, cfg, nil)
+	svc.Now = func() time.Time { return now }
+	mux := runtime.NewServeMux(runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.JSONPb{MarshalOptions: prefab.JSONMarshalOptions}))
+	if err := gridv1.RegisterGridServiceHandlerServer(ctx, mux, gridapi.NewGridServer(svc)); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewHandler(mux)
+	srv.clock = func() time.Time { return now }
+
+	res := structured(t, srv, "grid_mesh_packets", `{}`)
+	packets := res["packets"].([]interface{})
+	if len(packets) != 1 {
+		t.Fatalf("packets = %v, want the channel message alone (never the direct message)", packets)
+	}
+	p := packets[0].(map[string]interface{})
+	if p["hash"] != text || p["kind"] != "channel message" || p["received_by_gateway_radios"] != float64(2) || p["most_hops_seen"] != float64(2) || p["flooded"] != true {
+		t.Errorf("packet = %v", p)
+	}
+	whole, _ := json.Marshal(res)
+	if strings.Contains(string(whole), dm) {
+		t.Errorf("the direct message's hash is in the list: %s", whole)
+	}
+	for _, say := range []string{"addressed to one node", "Who sent a packet"} {
+		if !strings.Contains(res["not_published"].(string), say) {
+			t.Errorf("not_published must say %q: %v", say, res["not_published"])
+		}
+	}
+	// A place: Murphys' radio recorded it; the count stays every radio's.
+	res = structured(t, srv, "grid_mesh_packets", `{"location":"murphys"}`)
+	if n := len(res["packets"].([]interface{})); n != 1 {
+		t.Errorf("murphys: %d packets, want 1", n)
+	}
+	if s, _ := res["scope"].(string); !strings.Contains(s, "10 km") {
+		t.Errorf("scope = %q, want the radius said", s)
+	}
+
+	// One packet: who received it and through what, who did not, who is unknown.
+	res = structured(t, srv, "grid_mesh_packets", `{"hash":"`+strings.ToUpper(text)+`","at":"`+p["first_heard_at"].(string)+`"}`)
+	if res["found"] != true {
+		t.Fatalf("detail = %v", res)
+	}
+	got := res["received_by"].([]interface{})
+	if len(got) != 2 {
+		t.Fatalf("received_by = %v", got)
+	}
+	first := got[0].(map[string]interface{})
+	if first["radio"] != "Murphys Gateway" || first["hops"] != float64(2) || first["snr_db"] != 7.25 || first["rssi_dbm"] != float64(-91) {
+		t.Errorf("first copy = %v", first)
+	}
+	through := first["came_through"].([]interface{})
+	if len(through) != 2 || !strings.Contains(through[0].(string), "Ridge Repeater") || !strings.Contains(through[0].(string), "inferred") {
+		t.Errorf("came_through = %v, want the named repeater first, said to be inferred", through)
+	}
+	if s := through[1].(string); !strings.Contains(s, "ambiguous: 2") || strings.Contains(s, "Twin") {
+		t.Errorf("came_through[1] = %q: a prefix two repeaters carry names neither", s)
+	}
+	second := got[1].(map[string]interface{})
+	if second["hops"] != float64(0) || !strings.Contains(second["how"].(string), "does not name") {
+		t.Errorf("second copy = %v: no hops is straight from a sender nobody names", second)
+	}
+	if l := res["listening_and_did_not_hear"].([]interface{}); len(l) != 1 || l[0] != "Quiet Gateway" {
+		t.Errorf("listening_and_did_not_hear = %v", l)
+	}
+	if u := res["unknown"].([]interface{}); len(u) != 1 || u[0] != "Away Gateway" {
+		t.Errorf("unknown = %v", u)
+	}
+	if !strings.Contains(res["unknown_note"].(string), "do not count them as missed") {
+		t.Errorf("unknown_note = %v", res["unknown_note"])
+	}
+	links := res["hops_seen"].([]interface{})
+	if len(links) != 2 {
+		t.Fatalf("hops_seen = %v, want repeater to prefix and prefix to radio", links)
+	}
+	for _, v := range links {
+		if l := v.(map[string]interface{}); strings.Contains(l["from"].(string), "Gateway") {
+			t.Errorf("a link starts at a gateway radio: %v", l)
+		}
+	}
+
+	// The direct message, a hash nobody recorded and the text at another
+	// time: one answer, which does not say which it was.
+	var msg string
+	for i, args := range []string{`{"hash":"0000000000000000"}`, `{"hash":"` + dm + `"}`} {
+		res = structured(t, srv, "grid_mesh_packets", args)
+		if res["found"] != false {
+			t.Fatalf("%s: %v", args, res)
+		}
+		if i == 0 {
+			msg = res["message"].(string)
+		}
+		if res["message"] != msg || !strings.Contains(msg, "not told apart") {
+			t.Errorf("%s: message = %v", args, res["message"])
+		}
+	}
+	if out := call(t, srv, "tools/call", `{"name":"grid_mesh_packets","arguments":{"hash":"`+text+`","at":"yesterday"}}`); out["isError"] != true {
+		t.Errorf("a time that is not a time must be an error: %v", out)
+	}
+}

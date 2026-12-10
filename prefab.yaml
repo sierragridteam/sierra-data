@@ -1160,6 +1160,8 @@ meshRelay:
       # Gateway names whose radio gets another go after its host deleted a
       # kept channel (see above). Normally empty.
       retry: []
+      # Checks each radio sends a day. 4 a day while we verify it; 1 a day
+      # is the intended baseline (every cost above scales with it).
       perDay: 4
       # A daily stretch with no sends, "HH:MM" in timeZone; "" for none.
       quietStart: ""
