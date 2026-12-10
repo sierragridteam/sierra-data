@@ -1153,10 +1153,12 @@ spec:
           report is answered `202` even when every message was skipped
           (`accepted: 0`, the warnings say why), and that answer settles
           every message it carried. So a `400` always means the envelope or
-          the server (malformed JSON, `schema_version`, a limit below, the
-          stream not enabled): keep the report, it is not a message's fault.
+          the server (malformed JSON, `schema_version`, the stream not
+          enabled): keep the report, it is not a message's fault.
           At most 200 messages and 2,400 records a report, 64 records a
-          message; a report over a limit is refused whole (400). This stream's rate
+          message, and a server may allow fewer messages; a report over a
+          limit is refused whole with `413`, like a body that is too large:
+          send it again in smaller reports. This stream's rate
           limit is one accepted report per 5 seconds, or the reporter's
           minimum interval if that is shorter.
           Records are staged durably and are not published by any route yet.
@@ -1638,7 +1640,7 @@ spec:
           "204":
             description: "`?preflight=true` and the token is granted this stream. No body."
           "400":
-            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. A `mesh.heard` report with no usable entries is the exception, answered 202 with zero accepted (see MeshHeardReport).
+            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` differs in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport).
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
@@ -1667,7 +1669,7 @@ spec:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
                 example: {"code": 5, "codeName": "NOT_FOUND", "message": "unknown stream \"mesh.repeaters\"", "details": []}
           "413":
-            description: Body over the size limit (1 MiB by default).
+            description: Body over the size limit (1 MiB by default). Also a `mesh.heard` report carrying more messages or records than allowed (the other streams answer 400 for too many entries); send it again in smaller reports.
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}

@@ -975,14 +975,21 @@ signal; never a payload. The rules:
   a proxy), and the forwarder keeps the report whole, backs off (to 10 min)
   and logs the Grid's reason and the counts. It halved such a report once,
   to find "the bad message", and a wrong schema version emptied a full
-  queue one message at a time. Only a 413 halves (it is about size), and a
-  single message answered 413 is dropped, which the shared limits rule out.
+  queue one message at a time. Only a 413 halves: the Grid answers it for a
+  report over a count or size limit (too many messages or records, a body
+  too large), and its own limit can be below the forwarder's report size
+  (`grid.ingest.maxItems` under 180), which as a 400 would hold the queue
+  for good. A single message answered 413 is dropped, which the shared
+  limits rule out.
   Anything else (429, 5xx, 401/403/404, no answer) keeps the report too.
 - It posts every 10 s; the Grid limits this stream to one report per 5 s
   whatever the reporter's `minInterval` (`meshheard.MinInterval`).
 - **What can still be lost:** the queue is memory. On a stop the forwarder
-  has ONE deadline of 8 s from the stop signal, for the gateway read and
-  the posting together. It waits out the Grid's 5 s limit when the wait
+  has ONE deadline of 8 s from the stop signal itself, for the gateway read
+  and the posting together: a step that is reading the gateway list when
+  the signal comes gives up on the read at once (it is left pending, and
+  waited for inside the deadline), so `Run` returns within those 8 s
+  whatever it was doing, inside the 10 s the relay waits for its workers. It waits out the Grid's 5 s limit when the wait
   fits, so it sends one report of up to 180 messages (ten seconds' worth,
   normally everything), two at most; it does not empty a long queue. Any
   answer but a 202 or a rate limit ends it at once.

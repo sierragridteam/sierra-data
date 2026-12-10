@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,26 +185,74 @@ func TestTheRealGridAnswersForMessagesItSkips(t *testing.T) {
 	assert.Equal(t, 1, windows)
 }
 
-// What the real handler does refuse is the envelope. If one that breaks a
-// limit ever leaves (a rule one end has and the other lost), nothing is
-// dropped: the report is kept, whole.
+// What the real handler does refuse with a 400 is the envelope or itself:
+// here a Grid on which the stream is not enabled. Nothing is dropped and
+// the report is kept, whole.
 func TestTheRealGridsEnvelopeRefusalDropsNothing(t *testing.T) {
+	reg, err := pushingest.NewRegistry(config.IngestConfig{Reporters: []config.Reporter{{
+		ID: "relay", TokenSha256: pushingest.TokenHash(gridToken), Streams: []string{pushingest.MeshHeardStream}, MinInterval: time.Nanosecond,
+	}}})
+	require.NoError(t, err)
+	var posts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		reg.ServeStream(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/ingest/"))
+	}))
+	t.Cleanup(srv.Close)
+	f := against(t, srv.URL, func(c *Config) { c.MaxMessages = 32 })
+	for seq := uint64(1); seq <= 40; seq++ {
+		require.NoError(t, f.Heard(recent(seq, 1)))
+	}
+	for i := 0; i < 4; i++ {
+		require.False(t, f.step(context.Background(), time.Second).ok)
+		require.Equal(t, 40, f.Queued())
+	}
+	assert.EqualValues(t, 4, posts.Load(), "one post a step, never halved")
+}
+
+// The Grid's own limit on a report (grid.ingest.maxItems) can be set below
+// the size the forwarder builds its reports to. The Grid answers 413 for
+// that, not 400, so the forwarder halves the report and everything gets
+// through; kept whole, as a 400 is, it would hold the queue for good.
+func TestAGridLimitBelowTheReportSizeIsHalvedInto(t *testing.T) {
+	st := &memStore{}
+	reg, err := pushingest.NewRegistry(config.IngestConfig{MaxItems: 100, Reporters: []config.Reporter{{
+		ID: "relay", TokenSha256: pushingest.TokenHash(gridToken), Streams: []string{pushingest.MeshHeardStream}, MinInterval: time.Nanosecond,
+	}}}, pushingest.WithMeshHeard(st, nil, 0))
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reg.ServeStream(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/ingest/"))
+	}))
+	t.Cleanup(srv.Close)
+	f := against(t, srv.URL)
+	for seq := uint64(1); seq <= 150; seq++ {
+		require.NoError(t, f.Heard(recent(seq, 0)))
+	}
+	for i := 0; f.Queued() > 0; i++ {
+		require.Less(t, i, 20, "the queue drains")
+		require.True(t, f.step(context.Background(), time.Second).ok)
+	}
+	windows, _ := st.counts()
+	assert.Equal(t, 150, windows, "every message arrived")
+}
+
+// A single message over the record limit (past the door's check, a rule
+// one end has and the other lost) is found by halving and dropped alone.
+func TestAMessageOverTheRecordLimitIsDroppedAlone(t *testing.T) {
 	st, url, _ := realGrid(t, time.Nanosecond)
 	f := against(t, url, func(c *Config) { c.MaxMessages = 32 })
 	for seq := uint64(1); seq <= 40; seq++ {
 		require.NoError(t, f.Heard(recent(seq, 1)))
 	}
-	// Past the door's check, straight into the queue: more records than a
-	// message may carry, which the handler answers with a 400 for the report.
 	f.mu.Lock()
 	f.queue[7].Packets = make([]packet, meshheard.MaxPacketsPerMessage+1)
 	f.mu.Unlock()
-	for i := 0; i < 4; i++ {
-		require.False(t, f.step(context.Background(), time.Second).ok)
-		require.Equal(t, 40, f.Queued())
+	for i := 0; f.Queued() > 0; i++ {
+		require.Less(t, i, 60)
+		require.True(t, f.step(context.Background(), time.Second).ok)
 	}
 	windows, _ := st.counts()
-	assert.Zero(t, windows)
+	assert.Equal(t, 39, windows, "only the oversized message is gone")
 }
 
 // The relay moves a stretch and its records onto its own clock; rounded a
@@ -308,7 +357,7 @@ func TestHeardReportsLeaveTheReportersHealthAlone(t *testing.T) {
 	f.queue = append(f.queue, message{Receiver: radioA, Boot: "b", Seq: 9, Packets: make([]packet, meshheard.MaxPacketsPerMessage+1)})
 	f.mu.Unlock()
 	ok = f.step(context.Background(), time.Second).ok
-	require.False(t, ok, "an envelope refusal: kept")
+	require.True(t, ok, "a single message too large: dropped")
 	assert.Equal(t, before, health(), "a heard failure is not written on the reporter's row")
 
 	hh := reg.HeardHealth()

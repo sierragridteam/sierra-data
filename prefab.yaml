@@ -902,7 +902,10 @@ grid:
     # stream drops its new records. It deletes history, unlike `retired`,
     # and touches nothing but the heard-packet record. Excluding the gateway
     # on the relay (meshRelay.telemetry.excludeGateways) stops new records
-    # at the source; this removes what already arrived.
+    # at the source; this removes what already arrived. Do BOTH: with the
+    # key only here the relay keeps sending the radio's records, the Grid
+    # drops them, and the relay logs a warning for every report that
+    # carried one.
     heardForget: []
     # Relay-topology store (docs/design/mesh-topology-design.md). Every received advert is
     # kept as an append-only observation (Tier 0); a maintenance tick folds those

@@ -1543,6 +1543,11 @@ Things that differ from the other streams, on purpose:
   settles every message of the report, and a 400 means the envelope or the
   server, so it keeps the report and never drops a message over one. Do not
   add a per-message reason to refuse a report.
+- **A report over a count limit is a 413** (`tooLargeError`: too many
+  messages, too many records, too many records in one message), where the
+  other streams answer 400. The forwarder halves a report only for a 413,
+  and `grid.ingest.maxItems` can be set below the size it builds reports
+  to: as a 400 that report would be kept whole and resent for ever.
 - A store failure answers **503 with `Retry-After`** (`unavailableError`),
   not 400: it is ours, and says when to come back.
 - The stream has **its own health and its own rate limit**. Its attempts,
@@ -1558,10 +1563,21 @@ Things that differ from the other streams, on purpose:
   `MeshMaintenance.HeardHealth`). Each tick logs what was accepted since the
   last one (reports, messages, records, skipped messages) when anything
   was, and a WARNING while the stream's last attempt failed and nothing has
-  been accepted for 15 minutes: the reason, the failures, since when. No
-  route, no `/sources` row and no alarm carries it; the delivery API will
-  publish it. Until then a relay whose reports are all refused is visible
-  only there and in the relay's own log.
+  been accepted for 15 minutes: the reason, the failures, since when. Two
+  more warnings cover what leaves no error: reports arrived since the last
+  tick and EVERY message in them was skipped (the relay is answered 202 and
+  sees success), and the stream accepted reports earlier in this writer
+  term and none for an hour (a relay that is down or was turned off). No
+  route, no `/sources` row and no alarm carries any of it; the delivery API
+  will publish it. Until then a relay whose reports are all refused is
+  visible only there and in the relay's own log.
+  **Not covered, on purpose: a relay answered 401.** A wrong or missing
+  token is refused before the request belongs to a reporter, so there is
+  no stream health to write it on, and a 401 is deliberately silent. If the
+  stream accepted reports earlier in the term, the "none for an hour"
+  warning catches it; a relay that has had a wrong token since the writer
+  term began shows only in the relay's own log ("the Grid did not take the
+  report", status 401) and in the Grid's request log.
 - The limits both ends must agree on are in `internal/meshheard`, a leaf
   package the relay's forwarder reads too. Change a limit there, never in
   one end. Rules only the Grid can judge (too old, in the future, a single

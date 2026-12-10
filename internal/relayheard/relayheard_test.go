@@ -500,6 +500,62 @@ func TestStoppingAgainstARefusingGridDropsNothing(t *testing.T) {
 	assert.Len(t, g.reports(t), 1, "a refusal ends the flush")
 }
 
+// slowGateways takes `each` for a read and tells when one begins.
+type slowGateways struct {
+	*fakeGateways
+	each  atomic.Int64
+	began chan struct{}
+}
+
+func (g *slowGateways) Gateways() ([]*meshrelay.GatewayRecord, error) {
+	select {
+	case g.began <- struct{}{}:
+	default:
+	}
+	time.Sleep(time.Duration(g.each.Load()))
+	return g.fakeGateways.Gateways()
+}
+
+// The stop's deadline counts from the stop signal. A step that is reading
+// the gateway list when the signal comes gives up on the read at once (it
+// cannot be cancelled, so it is left pending), and the flush gets what
+// remains. Run used to finish the read first and only then start counting,
+// returning after RefreshTimeout + StopTimeout: 13 s against the 10 s the
+// relay waits for its workers. Scaled here: reads of 500 ms, 600 ms to stop
+// (finishing the read first took a second).
+func TestTheStopDeadlineCountsFromTheSignal(t *testing.T) {
+	g := &grid{retry: "1"}
+	for i := 0; i < 100; i++ {
+		g.statuses = append(g.statuses, http.StatusTooManyRequests)
+	}
+	gws := &slowGateways{fakeGateways: gateways(), began: make(chan struct{}, 1)}
+	const stop = 600 * time.Millisecond
+	f := forwarder(t, g, gws, func(c *Config) {
+		c.Interval, c.RefreshTimeout, c.StopTimeout = 20*time.Millisecond, 550*time.Millisecond, stop
+	})
+	f.setAccepting(false)
+	gws.each.Store(int64(500 * time.Millisecond))
+	select {
+	case <-gws.began: // New's read
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
+	require.Eventually(t, func() bool { return f.Heard(heard("arnold", radioA, 1, 1)) == nil }, 5*time.Second, time.Millisecond)
+	<-gws.began // a step's read has just begun
+	start := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+	took := time.Since(start)
+	assert.Less(t, took, stop+250*time.Millisecond, "Run returns within StopTimeout of the signal")
+	assert.Equal(t, 1, f.Queued())
+}
+
 // The stop has one deadline for everything: a gateway list that does not
 // answer uses it up, and nothing is posted.
 func TestTheStopDeadlineCoversTheGatewayRead(t *testing.T) {
@@ -561,7 +617,7 @@ func TestAGatewayReadThatNeverReturnsIsAbandoned(t *testing.T) {
 	require.EqualValues(t, 3, gws.calls.Load(), "the first is parked, a fresh one started")
 	time.Sleep(abandonReadAfter * 10 * time.Millisecond)
 	for i := 0; i < 3; i++ {
-		require.ErrorIs(t, f.refresh(10*time.Millisecond), errRefreshStuck)
+		require.ErrorIs(t, f.refresh(context.Background(), 10*time.Millisecond), errRefreshStuck)
 	}
 	require.EqualValues(t, 3, gws.calls.Load(), "never more than one parked and one pending")
 	assert.Empty(t, g.bodies)

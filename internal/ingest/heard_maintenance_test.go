@@ -208,6 +208,36 @@ func TestMeshMaintenanceReportsTheHeardStream(t *testing.T) {
 	assert.EqualValues(t, 40, field(lines[0], "failures"))
 	assert.Equal(t, failing.Format(time.RFC3339), field(lines[0], "failingSince"))
 
+	// Reports arrive, are answered 202, and every message in them was
+	// skipped: the relay sees success, so this is a warning.
+	s.heardSeen = nil
+	health = []pushingest.StreamHealth{{ReporterID: "relay", LastAttemptAt: t0, LastAcceptedAt: t0, Reports: 5, Messages: 40, Skipped: 1}}
+	require.Len(t, s.heardStreamLines(t0), 1)
+	health[0].Reports, health[0].Skipped, health[0].LastAcceptedAt = 365, 3000, t0.Add(time.Hour)
+	lines = s.heardStreamLines(t0.Add(time.Hour))
+	require.Len(t, lines, 1)
+	assert.True(t, lines[0].warn, "nothing was kept")
+	assert.Contains(t, lines[0].msg, "EVERY message was skipped")
+	assert.EqualValues(t, 360, field(lines[0], "reports"))
+	assert.EqualValues(t, 2999, field(lines[0], "skippedMessages"))
+	health[0].Reports, health[0].Messages, health[0].Skipped = 366, 41, 3010
+	lines = s.heardStreamLines(t0.Add(2 * time.Hour))
+	require.Len(t, lines, 1)
+	assert.False(t, lines[0].warn, "one message kept among the skipped is the ordinary line")
+
+	// The stream goes quiet, with no failure: it accepted reports earlier
+	// in this term and nothing for an hour.
+	last := t0.Add(2 * time.Hour)
+	health[0].LastAcceptedAt, health[0].LastAttemptAt = last, last
+	assert.Empty(t, s.heardStreamLines(last.Add(59*time.Minute)))
+	for _, after := range []time.Duration{time.Hour, 2 * time.Hour} {
+		lines = s.heardStreamLines(last.Add(after))
+		require.Len(t, lines, 1, "every tick while it is quiet")
+		assert.True(t, lines[0].warn)
+		assert.Contains(t, lines[0].msg, "none lately")
+		assert.Equal(t, last.Format(time.RFC3339), field(lines[0], "lastAccepted"))
+	}
+
 	// A term that has accepted nothing counts from the first failure.
 	health = []pushingest.StreamHealth{{ReporterID: "relay", LastError: "unsupported schema_version 2", LastErrorAt: failing, FailingSince: failing, Failures: 1}}
 	s.heardSeen = nil
@@ -216,4 +246,37 @@ func TestMeshMaintenanceReportsTheHeardStream(t *testing.T) {
 	require.Len(t, lines, 1)
 	assert.True(t, lines[0].warn)
 	assert.Equal(t, "never (this term)", field(lines[0], "lastAccepted"))
+}
+
+// A tick with the clock ahead deletes the raw rows (its cutoff is past
+// them all), but not before counting them: rows that arrived since the last
+// tick are rolled up first. The rollup's floor is the stored one, not the
+// tick's own cutoff, which was past every row and counted nothing.
+func TestMeshMaintenanceCountsWhatAWrongClockTickDeletes(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const rx = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := h.Add(5 * time.Minute)
+	s := NewScheduler(st, SchedulerConfig{MeshMaintenance: MeshMaintenance{Interval: time.Hour, ObservationRetention: time.Hour,
+		RollupRetention: time.Hour, TelemetryRetention: time.Hour, HeardRetention: 7 * 24 * time.Hour}})
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx) // an ordinary tick, nothing held yet
+	_, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: h.Add(10 * time.Minute),
+		To: h.Add(20 * time.Minute), ReceivedAt: h.Add(21 * time.Minute), Packets: []store.MeshHeardPacket{{Idx: 0,
+			HeardAt: h.Add(15 * time.Minute), Hash: "1111111111111111", Route: 1, Kind: 5, SNR: 5, RSSI: -90}}}})
+	require.NoError(t, err)
+
+	now = now.Add(40 * 24 * time.Hour) // this tick reads a wrong clock
+	s.safeMeshMaintenance(ctx)
+	nw, np, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: h.Add(10 * time.Minute),
+		To: h.Add(20 * time.Minute), ReceivedAt: h.Add(21 * time.Minute), Packets: []store.MeshHeardPacket{{Idx: 0,
+			HeardAt: h.Add(15 * time.Minute), Hash: "1111111111111111", Route: 1, Kind: 5, SNR: 5, RSSI: -90}}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, nw+np, "the tick deleted the raw rows (the case)")
+	rows, _, err := st.MeshHeardHourly(ctx, rx, h, h.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "and counted them first")
+	assert.Equal(t, 1, rows[0].Packets)
+	assert.Equal(t, 600, rows[0].ListeningSeconds)
 }

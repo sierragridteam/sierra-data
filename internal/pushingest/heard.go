@@ -162,9 +162,19 @@ type unavailableError struct{ err error }
 func (e unavailableError) Error() string { return e.err.Error() }
 func (e unavailableError) Unwrap() error { return e.err }
 
+// tooLargeError marks a report over one of the count or size limits. The
+// handler answers 413, the one status the relay's forwarder halves a report
+// for: the limit a server enforces (grid.ingest.maxItems) can be lower than
+// the size the relay builds its reports to, and a 400 there, which the
+// relay keeps and resends unchanged, would hold its queue for good.
+type tooLargeError struct{ msg string }
+
+func (e tooLargeError) Error() string { return e.msg }
+
 // ingestHeard validates one mesh.heard report and stages it.
 //
-// A malformed envelope rejects the request (400). A bad message is skipped
+// A malformed envelope rejects the request (400), a report over a count
+// limit too (413: see tooLargeError). A bad message is skipped
 // with a warning and the rest land; a bad record is skipped, warned about
 // and counted in its message's lost, so "received but not kept" stays
 // visible. A well-formed report is answered 202 whatever its messages are,
@@ -187,17 +197,17 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 		return 0, nil, errors.New("report carries no messages")
 	}
 	if len(payload.Messages) > limit {
-		return 0, nil, fmt.Errorf("report carries %d messages, limit is %d", len(payload.Messages), limit)
+		return 0, nil, tooLargeError{fmt.Sprintf("report carries %d messages, limit is %d", len(payload.Messages), limit)}
 	}
 	total := 0
 	for i, m := range payload.Messages {
 		if len(m.Packets) > meshheard.MaxPacketsPerMessage {
-			return 0, nil, fmt.Errorf("messages[%d] carries %d packets, limit is %d", i, len(m.Packets), meshheard.MaxPacketsPerMessage)
+			return 0, nil, tooLargeError{fmt.Sprintf("messages[%d] carries %d packets, limit is %d", i, len(m.Packets), meshheard.MaxPacketsPerMessage)}
 		}
 		total += len(m.Packets)
 	}
 	if total > meshheard.MaxPackets {
-		return 0, nil, fmt.Errorf("report carries %d packets, limit is %d", total, meshheard.MaxPackets)
+		return 0, nil, tooLargeError{fmt.Sprintf("report carries %d packets, limit is %d", total, meshheard.MaxPackets)}
 	}
 
 	now := r.now()

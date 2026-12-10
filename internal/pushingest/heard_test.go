@@ -174,18 +174,23 @@ func TestHeardRejectsBadEnvelopes(t *testing.T) {
 	for i := range many {
 		many[i] = heardMessage(i+1, nil)
 	}
-	cases := map[string]struct{ body, want string }{
-		"not json":          {`{"schema_version":1,`, ""},
-		"schema":            {`{"schema_version":2,"messages":[{}]}`, "unsupported schema_version"},
-		"no messages":       {`{"schema_version":1,"messages":[]}`, "no messages"},
-		"too many messages": {heardBody(t, many...), "limit is 200"},
-		"too many packets":  {heardBody(t, heardMessage(1, nil, big...)), "limit is 64"},
+	// A report over a count limit is a 413, the status the relay halves a
+	// report for; a 400 it keeps whole, and would resend for ever.
+	cases := map[string]struct {
+		body, want string
+		status     int
+	}{
+		"not json":          {`{"schema_version":1,`, "", 400},
+		"schema":            {`{"schema_version":2,"messages":[{}]}`, "unsupported schema_version", 400},
+		"no messages":       {`{"schema_version":1,"messages":[]}`, "no messages", 400},
+		"too many messages": {heardBody(t, many...), "limit is 200", 413},
+		"too many packets":  {heardBody(t, heardMessage(1, nil, big...)), "limit is 64", 413},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			st := &memHeard{}
 			w := post(heardRegistry(t, st), testToken, MeshHeardStream, c.body)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Equal(t, c.status, w.Code, w.Body.String())
 			assert.Contains(t, w.Body.String(), c.want)
 			assert.Empty(t, st.windows)
 		})
@@ -203,7 +208,7 @@ func TestHeardTotalPacketLimit(t *testing.T) {
 	}
 	st := &memHeard{}
 	w := post(heardRegistry(t, st), testToken, MeshHeardStream, heardBody(t, msgs...))
-	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	assert.Contains(t, w.Body.String(), "limit is 2400")
 }
 

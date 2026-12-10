@@ -808,7 +808,10 @@ type MeshcoreConfig struct {
 	// radio's raw and hourly rows (store PurgeMeshHeardReceivers) and the
 	// mesh.heard stream drops its new records. Unlike Retired it deletes
 	// history, and it is about the radio as a RECEIVER only: its node event
-	// is untouched. Empty by default.
+	// is untouched. Empty by default. The relay should exclude the gateway
+	// too (meshRelay.telemetry.excludeGateways): otherwise it keeps sending
+	// the radio's records, which are dropped here, and logs a warning for
+	// every report that carried one.
 	HeardForget []string `koanf:"heardForget"`
 }
 

@@ -35,15 +35,19 @@
 //     envelope or the server is wrong (a schema version, a stream not
 //     enabled, a proxy), not a message, so nothing is dropped and the
 //     forwarder backs off and logs. Only a 413 makes the report smaller:
-//     it is halved and sent again, and a single message answered 413 is
-//     dropped (meshheard's limits make that impossible while they hold).
+//     the Grid answers it for a report over one of its count or size
+//     limits (which may be set below meshheard's, grid.ingest.maxItems),
+//     and the report is halved and sent again. A single message answered
+//     413 is dropped (meshheard's limits make that impossible while they
+//     hold).
 //   - While the gateway list cannot be read nothing is posted: nobody can
 //     say who is excluded. A report is only posted on a list whose read
 //     began in the same step. The queue fills and Heard refuses.
 //   - The queue is memory. When Run stops it has StopTimeout, counted from
 //     the stop signal, for the gateway read and the posting together. The
-//     Grid's rate limit (meshheard.MinInterval) makes that one report, or
-//     two; anything but a 202 or a rate limit ends it. Whatever is still
+//     A step in progress at the signal gives up at once. The Grid's rate
+//     limit (meshheard.MinInterval) makes that one report, or two;
+//     anything but a 202 or a rate limit ends it. Whatever is still
 //     queued when the process ends is lost: the bridges were told the
 //     relay had it. That is everything queued on a crash or a kill, and on
 //     a clean stop all but the first report or two.
@@ -143,6 +147,8 @@ type Forwarder struct {
 	excludedGateways map[string]bool
 	excludedRadios   map[string]bool
 	loaded           bool
+	// stopAt is when the stop signal came (Run's ctx ended).
+	stopAt time.Time
 	// pending is a read of the gateway list that did not answer in its
 	// step; parked is an older one given up on. See refresh.
 	pending, parked *gatewayRead
@@ -244,12 +250,13 @@ func New(cfg Config, gws Gateways) *Forwarder {
 	cfg.GridURL = strings.TrimRight(cfg.GridURL, "/")
 	f := &Forwarder{cfg: cfg, gws: gws, limit: cfg.MaxMessages, clock: time.Now, after: time.After, pause: restartPause}
 	f.excludedGateways, _ = relaytelemetry.Excluded(cfg.ExcludeGateways, nil)
-	_ = f.refresh(cfg.RefreshTimeout)
+	_ = f.refresh(context.Background(), cfg.RefreshTimeout)
 	return f
 }
 
 var (
 	errRefreshPending = errors.New("the gateway list has not answered")
+	errRefreshStopped = errors.New("stopped while the gateway list was being read")
 	errRefreshStuck   = errors.New("two reads of the gateway list have not answered; no third is started while both are outstanding")
 )
 
@@ -270,7 +277,12 @@ var (
 // read is ever parked: if the fresh one hangs too, refresh fails (and step
 // logs it) at every step until one of the two returns. A third would only
 // be a third goroutine stuck in the same store.
-func (f *Forwarder) refresh(d time.Duration) error {
+//
+// The whole call takes at most d, and ends at once when ctx does (the stop
+// signal): a read still out is then left pending, never waited for.
+func (f *Forwarder) refresh(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	f.mu.Lock()
 	if f.parked != nil {
 		select {
@@ -280,19 +292,35 @@ func (f *Forwarder) refresh(d time.Duration) error {
 		}
 	}
 	if r := f.pending; r != nil {
+		answered := false
 		select {
 		case <-r.ch:
-			f.pending = nil // answered a question asked earlier: discarded
+			answered = true
 		default:
-			if time.Since(r.started) < abandonReadAfter*f.cfg.RefreshTimeout {
-				f.mu.Unlock()
-				return errRefreshPending
-			}
+		}
+		switch {
+		case answered:
+			f.pending = nil // answered a question asked earlier: discarded
+		case time.Since(r.started) >= abandonReadAfter*f.cfg.RefreshTimeout:
 			if f.parked != nil {
 				f.mu.Unlock()
 				return errRefreshStuck
 			}
 			f.parked, f.pending = r, nil
+		default:
+			// Still out, and not for long: give it what this call has.
+			// Its answer is only waited for so that a fresh read can
+			// follow; it is not used.
+			f.mu.Unlock()
+			select {
+			case <-r.ch:
+			case <-timer.C:
+				return errRefreshPending
+			case <-ctx.Done():
+				return errRefreshStopped
+			}
+			f.mu.Lock()
+			f.pending = nil
 		}
 	}
 	r := &gatewayRead{ch: make(chan gatewayList, 1), started: time.Now()}
@@ -309,8 +337,7 @@ func (f *Forwarder) refresh(d time.Duration) error {
 		r.ch <- gatewayList{recs: recs, err: err}
 	}()
 
-	timer := time.NewTimer(d)
-	defer timer.Stop()
+	var err error
 	select {
 	case res := <-r.ch:
 		if res.err != nil {
@@ -319,11 +346,14 @@ func (f *Forwarder) refresh(d time.Duration) error {
 		f.apply(res.recs)
 		return nil
 	case <-timer.C:
-		f.mu.Lock()
-		f.pending = r
-		f.mu.Unlock()
-		return errRefreshPending
+		err = errRefreshPending
+	case <-ctx.Done():
+		err = errRefreshStopped
 	}
+	f.mu.Lock()
+	f.pending = r
+	f.mu.Unlock()
+	return err
 }
 
 // apply takes a gateway list that was just read.
@@ -429,6 +459,15 @@ func (f *Forwarder) Run(ctx context.Context) {
 	ctx = logging.EnsureLogger(ctx)
 	logging.Infow(ctx, "Relay heard-packet forwarder started", "interval", f.cfg.Interval,
 		"queueSize", f.cfg.QueueSize, "excludedGateways", len(f.cfg.ExcludeGateways))
+	// The stop's deadline counts from the signal itself, not from when the
+	// loop gets round to noticing it.
+	stopNoted := context.AfterFunc(ctx, func() {
+		now := f.clock()
+		f.mu.Lock()
+		f.stopAt = now
+		f.mu.Unlock()
+	})
+	defer stopNoted()
 	pause := f.pause
 	for {
 		began := time.Now()
@@ -488,15 +527,24 @@ func (f *Forwarder) loop(ctx context.Context) (panicked any) {
 }
 
 // flush posts what it can of the queue before the process ends. It has one
-// deadline, StopTimeout from now, and the read of the gateway list, every
-// post and every wait come out of it. A report taken is followed by the
+// deadline, StopTimeout from the stop SIGNAL, and the read of the gateway
+// list, every post and every wait come out of it. A step that was running
+// when the signal came gave up at once (its read is left pending, its post
+// cancelled), so the flush has all but an instant of that time; a pending
+// read is waited for within it, and may leave nothing to post in. A report taken is followed by the
 // next; a rate limit (429) is waited out when the wait fits; anything else
 // ends the flush with the rest still queued: a Grid that is down or
 // refusing will not change its mind in these seconds.
 func (f *Forwarder) flush(parent context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), f.cfg.StopTimeout)
+	f.mu.Lock()
+	stopAt := f.stopAt
+	f.mu.Unlock()
+	if stopAt.IsZero() {
+		stopAt = f.clock()
+	}
+	deadline := stopAt.Add(f.cfg.StopTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), deadline.Sub(f.clock()))
 	defer cancel()
-	deadline := f.clock().Add(f.cfg.StopTimeout)
 	for f.Queued() > 0 {
 		left := deadline.Sub(f.clock())
 		if left <= 0 {
@@ -529,7 +577,7 @@ type stepResult struct {
 // step reads the gateway list and posts one report.
 func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) stepResult {
 	ctx = logging.EnsureLogger(ctx)
-	if err := f.refresh(refreshTimeout); err != nil {
+	if err := f.refresh(ctx, refreshTimeout); err != nil {
 		// Fail closed. The excluded gateways' names are config, but which
 		// radios they pin is in the list: without a list read now, a radio
 		// excluded since the last one could be in the queue. Nothing

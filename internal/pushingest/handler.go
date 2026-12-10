@@ -208,6 +208,11 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 		}
 		logging.Warnw(ctx, "Push ingest: rejected report",
 			"reporter", rep.cfg.ID, "stream", stream, "error", err)
+		var tooLarge tooLargeError
+		if errors.As(err, &tooLarge) {
+			writeStatus(w, http.StatusRequestEntityTooLarge, codes.InvalidArgument, err.Error())
+			return
+		}
 		writeStatus(w, http.StatusBadRequest, codes.InvalidArgument, err.Error())
 		return
 	}

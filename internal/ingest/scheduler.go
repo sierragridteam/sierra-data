@@ -557,6 +557,12 @@ const heardRollupOverlap = 5 * time.Minute
 // accepted before the tick warns about it.
 const heardSilentAfter = 15 * time.Minute
 
+// heardQuietAfter is how long the stream may accept nothing, with no
+// failure either, before the tick warns that it has gone quiet. Only once
+// it has accepted something in this writer term: a stream nobody ever
+// posted to is not expected to.
+const heardQuietAfter = time.Hour
+
 // heardMaintenance folds the raw heard-packet rows (store mesh_heard,
 // mesh_heard_windows) into mesh_heard_hourly, then prunes the raw rows past
 // their retention. The rollup runs first and both use the same cutoff, and
@@ -599,11 +605,22 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 	if !since.IsZero() {
 		since = since.Add(-heardRollupOverlap)
 	}
-	hours, err := s.store.RollupMeshHeard(ctx, since, cutoff, now)
+	// The rollup's floor is the STORED one (what earlier prunes reached),
+	// not this tick's cutoff: every hour at or above the stored floor still
+	// has all its raw rows, so recomputing it is always right, and it means
+	// every row this tick's prune deletes was offered to the rollup first.
+	// With the cutoff as the floor, a tick whose clock was ahead counted
+	// nothing (its cutoff was past every row) and then deleted the rows
+	// that had arrived since the last tick. What can still go uncounted: a
+	// row stored between this rollup and this prune for an hour the prune
+	// reaches, and a row for an hour pruned earlier (internal/store/AGENTS.md).
+	hours, err := s.store.RollupMeshHeard(ctx, since, time.Time{}, now)
 	if err != nil {
 		// The watermark stays: the next tick covers this one's rows. The
-		// prune is skipped too, or it could delete rows never counted.
-		logging.Errorw(ctx, "Mesh maintenance: rolling up heard packets failed", "error", err)
+		// prune is skipped too, or it could delete rows never counted;
+		// while the rollup keeps failing the raw rows are kept past their
+		// retention, and this is logged every tick.
+		logging.Errorw(ctx, "Mesh maintenance: rolling up heard packets failed; raw rows are not pruned until it succeeds", "error", err)
 		return 0, 0, 0, purged
 	}
 	s.heardRolledAt = now
@@ -635,10 +652,14 @@ type heardStreamLine struct {
 }
 
 // heardStreamLines decides what the tick says about each reporter's
-// mesh.heard stream: a warning while its last attempt failed and nothing
+// mesh.heard stream. A warning while its last attempt failed and nothing
 // has been accepted for heardSilentAfter (the reason, how many failures,
-// since when), otherwise a line with what was accepted since the last tick,
-// when anything was. A stream nobody posts to says nothing.
+// since when); a warning when reports arrived since the last tick and every
+// message in them was skipped; a warning when it accepted reports earlier
+// in this term and none for heardQuietAfter; otherwise a line with what was
+// accepted since the last tick, when anything was. A stream nobody has
+// posted to in this term says nothing: that includes a relay answered 401,
+// which is refused before it is a reporter and leaves no trace here.
 func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 	if s.meshMaint.HeardHealth == nil {
 		return nil
@@ -667,10 +688,26 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 					"failingSince", h.FailingSince.UTC().Format(time.RFC3339), "lastAccepted", lastAccepted}})
 			continue
 		}
-		if reports := h.Reports - prev.Reports; reports > 0 {
-			out = append(out, heardStreamLine{msg: "Mesh heard packets: accepted since the last tick",
-				fields: []any{"reporter", h.ReporterID, "reports", reports, "messages", h.Messages - prev.Messages,
-					"records", h.Records - prev.Records, "skippedMessages", h.Skipped - prev.Skipped}})
+		reports := h.Reports - prev.Reports
+		messages, skipped := h.Messages-prev.Messages, h.Skipped-prev.Skipped
+		fields := []any{"reporter", h.ReporterID, "reports", reports, "messages", messages,
+			"records", h.Records - prev.Records, "skippedMessages", skipped}
+		switch {
+		case reports > 0 && messages == 0 && skipped > 0:
+			// Reports arrive and are answered 202, and nothing in them is
+			// kept: the relay sees success and so would an info line.
+			out = append(out, heardStreamLine{warn: true,
+				msg: "Mesh heard packets: reports arrived since the last tick but EVERY message was skipped", fields: fields})
+		case reports > 0:
+			out = append(out, heardStreamLine{msg: "Mesh heard packets: accepted since the last tick", fields: fields})
+		case h.Reports > 0 && now.Sub(h.LastAcceptedAt) >= heardQuietAfter:
+			// Gone quiet without an error: a relay that stopped posting
+			// (down, the setting turned off, or refused before it is
+			// identified, as a 401 is) leaves no failure to report.
+			out = append(out, heardStreamLine{warn: true,
+				msg: "Mesh heard packets: the stream accepted reports earlier in this term and none lately",
+				fields: []any{"reporter", h.ReporterID, "lastAccepted", h.LastAcceptedAt.UTC().Format(time.RFC3339),
+					"quietFor", now.Sub(h.LastAcceptedAt).Round(time.Minute).String()}})
 		}
 	}
 	return out

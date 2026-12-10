@@ -698,6 +698,18 @@ them: the bridge lets go of a message once the relay has it.
   Hours between the new and the old floor are then recomputed from whatever
   raw rows are left, which can shrink an hour that was pruned: that is why
   no code does it.
+- **The rollup's floor is the stored one, and the 7-day limit on raw rows
+  depends on the rollup.** `heardMaintenance` gives the rollup no floor of
+  its own (every hour at or above `pruned_before` still has all its raw
+  rows, so recomputing it is always right), which means every row a tick's
+  prune deletes was offered to that tick's rollup first, also on a tick
+  whose clock is ahead. Still not counted: a row stored between a tick's
+  rollup and its prune for an hour that prune reaches, and a row for an
+  hour pruned earlier (above). And the prune only runs after a rollup that
+  succeeded: **while the rollup fails, nothing is pruned** and the raw rows
+  stay past `heardRetention`, growing until it is fixed. That is logged as
+  an error every tick ("raw rows are not pruned until it succeeds");
+  nothing else bounds it.
 - **A retired radio keeps its history.** `grid.meshcore.retired` only stops
   its new records at the ingest, like the rest of a retired node's record.
 - **A forgotten radio is purged** (`PurgeMeshHeardReceivers`, each tick, for
