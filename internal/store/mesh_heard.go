@@ -440,6 +440,13 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 			return err
 		}
 		touched, err = heardTouchedHours(ctx, tx, sinceSec, max(floorHour, frozen))
+		if err != nil || s.heardOrigin.Load() == nil {
+			return err
+		}
+		// Hours computed while there was no namer have no origin row:
+		// now there is one, and their raw rows are still here.
+		missing, err := heardOriginMissing(ctx, tx, max(floorHour, frozen))
+		touched = mergeHours(touched, missing)
 		return err
 	})
 	if err != nil {
@@ -489,6 +496,25 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 		recomputed += len(chunk)
 	}
 	return recomputed, nil
+}
+
+// mergeHours is the union of two ascending lists of hours, ascending.
+func mergeHours(a, b []int64) []int64 {
+	if len(b) == 0 {
+		return a
+	}
+	set := make(map[int64]bool, len(a)+len(b))
+	out := make([]int64, 0, len(a)+len(b))
+	for _, l := range [][]int64{a, b} {
+		for _, h := range l {
+			if !set[h] {
+				set[h] = true
+				out = append(out, h)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // heardFrozenBelow is the first hour the rollup may recompute, given the
@@ -548,12 +574,18 @@ func (s *Store) rollupHeardHours(ctx context.Context, tx *sql.Tx, hours []int64,
 		for end+1 < len(hours) && hours[end+1] == hours[end]+1 {
 			end++
 		}
-		if err := rollupHeardRun(ctx, tx, hours[start], hours[end], now); err != nil {
+		// Radio checks are left out of the network's counts and of the
+		// origin classes: one list for both, so they agree.
+		checks, err := heardCheckHashes(ctx, tx, hours[start], hours[end])
+		if err != nil {
+			return err
+		}
+		if err := rollupHeardRun(ctx, tx, hours[start], hours[end], checks, now); err != nil {
 			return err
 		}
 		// The same hours' flood packets by where they came in
 		// (mesh_heard_origin_hourly), from the same raw rows.
-		if err := s.rollupHeardOrigins(ctx, tx, hours[start], hours[end], now); err != nil {
+		if err := s.rollupHeardOrigins(ctx, tx, hours[start], hours[end], checks, now); err != nil {
 			return err
 		}
 		start = end + 1
@@ -639,7 +671,7 @@ func windowHours(fromMs, toMs int64) (first, last int64) {
 // give that hour, possibly none. Its lost count is added only to a row that
 // exists for another reason. A receiver whose row no longer has either
 // reason (its rows were purged) keeps no row for the hour.
-func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, now time.Time) error {
+func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, checks []string, now time.Time) error {
 	lo, hi := firstHour*hourMs, (lastHour+1)*hourMs
 	aggs := map[heardKey]*heardAgg{}
 	at := func(receiver string, hour int64) *heardAgg {
@@ -675,15 +707,17 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 		return fmt.Errorf("store: counting heard packets: %w", err)
 	}
 
+	// Without the radio checks (checks): SIERRA's own test messages are not
+	// use of the mesh. A receiver's own counts above keep them.
 	network := map[int64][3]int{} // flood, channel text, direct text
 	rows, err = tx.QueryContext(ctx, `
 		SELECT heard_at / $3,
 		       count(DISTINCT hash) FILTER (WHERE route IN ($4, $5)),
 		       count(DISTINCT hash) FILTER (WHERE kind = $6),
 		       count(DISTINCT hash) FILTER (WHERE kind = $7)
-		FROM mesh_heard WHERE heard_at >= $1 AND heard_at < $2
+		FROM mesh_heard WHERE heard_at >= $1 AND heard_at < $2 AND hash <> ALL($8)
 		GROUP BY 1`, lo, hi, hourMs, meshRouteTransportFlood, meshRouteFlood,
-		meshKindChannelText, meshKindDirectText)
+		meshKindChannelText, meshKindDirectText, checks)
 	if err != nil {
 		return fmt.Errorf("store: counting the network's heard messages: %w", err)
 	}
@@ -857,7 +891,37 @@ const maxHeardHourlyRows = 20000
 // unknown, not zero. The second result says more rows matched than one
 // answer carries (the newest are the ones left out).
 func (s *Store) MeshHeardHourly(ctx context.Context, receiver string, from, to time.Time) ([]MeshHeardHour, bool, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return meshHeardHourly(ctx, s.db, receiver, from, to)
+}
+
+// MeshHeardHourlyWithOrigins is MeshHeardHourly with the same hours'
+// origin rows, both read in one snapshot: a rollup that commits between
+// two separate reads would leave an hour's classes and its count from
+// different runs.
+func (s *Store) MeshHeardHourlyWithOrigins(ctx context.Context, receiver string, from, to time.Time) ([]MeshHeardHour, []MeshHeardOriginHour, bool, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("store: reading heard hours: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, truncated, err := meshHeardHourly(ctx, tx, receiver, from, to)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	origins, err := meshHeardOrigins(ctx, tx, from, to)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return rows, origins, truncated, nil
+}
+
+// heardQuerier is the store's pool or a transaction on it.
+type heardQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func meshHeardHourly(ctx context.Context, db heardQuerier, receiver string, from, to time.Time) ([]MeshHeardHour, bool, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT receiver, hour, packets, messages, flood_messages, channel_messages, direct_messages,
 		       listening_seconds, lost, network_messages, network_channel_messages, network_direct_messages,
 		       others_packets, shared_packets, other_receivers, updated_at
@@ -981,9 +1045,17 @@ func (s *Store) MeshHeardFloor(ctx context.Context) (time.Time, error) {
 // The other receivers' network_messages is recomputed for the hours the
 // purged radios had raw rows in and that are still raw (at or after the
 // prune floor), so a packet only a purged radio heard no longer counts
-// there. Hours below the floor keep the network_messages they had: the
-// rows that could say what the purged radio contributed are gone. It
-// returns the raw and hourly rows deleted; with nothing to purge it writes
+// there, and so are those hours' origin classes (mesh_heard_origin_hourly).
+// Hours below the floor keep the network_messages AND the origin counts
+// they had: both are network-wide, name no radio, and the rows that could
+// say what the purged radio contributed are gone. So an hour only the
+// purged radio heard, once below the floor, loses its hourly row and keeps
+// its origin row. Not everything the radio ever contributed to is removed;
+// everything that names it is.
+//
+// The rows are deleted in one transaction and the hours recomputed after
+// it, a day to a transaction. It returns the raw and hourly rows deleted
+// (also when the recompute then fails); with nothing to purge it writes
 // nothing.
 func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string, now time.Time) (raw, hourly int64, err error) {
 	if len(receivers) == 0 {
@@ -1005,8 +1077,9 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 	if !any {
 		return 0, 0, nil
 	}
+	var hours []int64
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		raw, hourly = 0, 0
+		raw, hourly, hours = 0, 0, nil
 		pruned, err := heardPrunedBefore(ctx, tx)
 		if err != nil {
 			return err
@@ -1017,7 +1090,6 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		if err != nil {
 			return fmt.Errorf("store: finding purged receivers' heard hours: %w", err)
 		}
-		var hours []int64
 		for rows.Next() {
 			var h int64
 			if err := rows.Scan(&h); err != nil {
@@ -1051,9 +1123,46 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 			return err
 		}
 		hourly += n
-		return s.rollupHeardHours(ctx, tx, hours, now)
+		return nil
 	})
-	return raw, hourly, err
+	if err != nil {
+		return 0, 0, err
+	}
+	// The other receivers' hours, a day to a transaction like the rollup
+	// (a radio with a week of rows touches every hour of it). The rows are
+	// gone already; if this fails, the hours not reached still hold what
+	// the radio contributed until a rollup redoes them, so the caller must
+	// run one from the start (the scheduler does).
+	for start := 0; start < len(hours); start += heardRollupChunk {
+		chunk := hours[start:min(start+heardRollupChunk, len(hours))]
+		err := s.inTx(ctx, func(tx *sql.Tx) error {
+			// The floor again: a prune may have run since the delete.
+			pruned, err := heardPrunedBefore(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for len(chunk) > 0 && chunk[0] < pruned/3600 {
+				chunk = chunk[1:]
+			}
+			return s.rollupHeardHours(ctx, tx, chunk, now)
+		})
+		if err != nil {
+			return raw, hourly, fmt.Errorf("store: recomputing the hours of purged receivers: %w", err)
+		}
+	}
+	return raw, hourly, nil
+}
+
+// MeshHeardHasRaw says whether any raw heard row is held: a stretch of
+// listening or a packet. False on a Grid nothing reports to, and once
+// everything has aged out.
+func (s *Store) MeshHeardHasRaw(ctx context.Context) (bool, error) {
+	var any bool
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM mesh_heard_windows) OR EXISTS (SELECT 1 FROM mesh_heard)`).Scan(&any); err != nil {
+		return false, fmt.Errorf("store: looking for raw heard rows: %w", err)
+	}
+	return any, nil
 }
 
 // MeshHeardStream says how current the heard record is: when the Grid last

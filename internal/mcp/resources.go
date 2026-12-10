@@ -28,7 +28,7 @@ Public, read-only, keyless hazard/road/weather data for the central Sierra
 - grid_mesh_path(from, to, window?, radius_km?) — an observed route between two nodes or places, hop by hop, with a second route when there is one.
 - grid_mesh_telemetry(node, hours?) — a monitored node's battery, temperature and noise-floor trend.
 - grid_mesh_changes(location?, hours?) — nodes first recorded, expired, back, renamed, or read through a different gateway.
-- grid_mesh_delivery(location?, hours?, view?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts. view=reach: radio checks between pairs of gateway radios (of the few test messages one sent a day, how many the other received); empty while checks are off.
+- grid_mesh_delivery(location?, hours?, view?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts with the flooded packets split by where they came in (first-hand, first repeated by a node SIERRA monitors, by another node, unknown: an inference, never the sender). view=reach: radio checks between pairs of gateway radios (of the few test messages one sent a day, how many the other received); empty while checks are off.
 - search(query) / fetch(id) — the generic pair some clients require by name; thin forms of grid_search and grid_event. Prefer the grid_* tools when you can call them.
 
 ## Severity scale (rank 0–4)
@@ -96,6 +96,14 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   to compare with can mean they hear traffic that radio is not placed to
   hear, not a fault; a place has a best and a worst, not one number. It does not say whether a packet sent from one place arrives
   at another.
+- "Is the traffic local or passing through?" — grid_mesh_delivery,
+  network_heard.flood_packets_by_where_they_came_in. It says where each
+  flooded packet was first repeated or heard (first-hand by a gateway radio,
+  by a node SIERRA monitors, by another known node, or unknown), from the
+  packet's path. That is an inference that can be wrong either way, never
+  who sent a packet; unknown is often the largest count and is not a kind
+  of traffic, so no share of "local" traffic follows from it; "other"
+  includes adverts and SIERRA's own monitoring requests.
 - "Does a message from <radio A> get to <radio B>?" — grid_mesh_delivery with
   view=reach. Radio checks: a few test messages a day per gateway radio, and
   whether each other gateway radio recorded them. A missed check is ONE

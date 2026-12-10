@@ -8,17 +8,21 @@
 -- Each distinct flood packet of the hour is counted once, in one of four
 -- classes, split by kind (channel text, direct text, anything else):
 --   first_hand  a receiver heard it with no hops: straight from its sender
---   via_sierra  the first repeater on its path is a node SIERRA runs or
---               was asked to watch
+--   via_sierra  the first repeater on its path is a node SIERRA monitors
+--               or lists as its own (internal/ingest/heard_origin.go)
 --   via_other   the first repeater is another known node
 --   unknown     the first repeater could not be named (a 1-byte path hash,
---               a node not known, or a prefix several nodes carry)
+--               a node not known, a prefix several nodes carry, a kind
+--               whose path is not repeaters, receivers that disagree)
 -- This is where a packet was first repeated or heard, an inference about
--- where it came from. It is never the sender: nothing here names one, and
--- a direct text packet's ends are not stored anywhere.
+-- where it came from that can be wrong either way. It is never the sender:
+-- nothing here names one, and a direct text packet's ends are not stored
+-- anywhere.
 --
 -- The twelve counts of a row add up to that hour's distinct flood packets
--- (mesh_heard_hourly.network_messages).
+-- (mesh_heard_hourly.network_messages); both leave out SIERRA's own radio
+-- checks. An hour with flood packets and NO row here has not been classed
+-- (the rollup ran without the mesh nodes); that is not twelve zeros.
 --
 -- A new table: the previous release neither reads nor writes it.
 CREATE TABLE mesh_heard_origin_hourly (

@@ -784,40 +784,74 @@ four classes (first-hand, via SIERRA, via another known node, unknown) by
 three kinds (channel text, flooded direct text, other). It is the
 `activity[].origin` of `GET /api/v1/mesh/delivery`.
 
-- **It is where a packet was first repeated or heard, never its sender.** A
-  flood path's first hop is the first repeater that forwarded it. Keep that
-  wording in every comment, description and tool text; "sent by" and
-  "from SIERRA users" are wrong.
-- **Per packet, over every receiver's copies in the hour**: any copy with
-  no hops makes it first-hand; otherwise the EARLIEST copy whose first hop
-  can be named decides (a tie on the millisecond by the hop's own hex, so a
-  rerun agrees); none nameable is unknown. A copy that cannot be named
-  never decides over a later one that can.
+- **It is where a packet was first repeated or heard, never its sender,
+  and it can be wrong either way.** A flood path's first hop is the first
+  repeater that forwarded it. Keep that wording in every comment,
+  description and tool text; "sent by", "from SIERRA users" and "never
+  overstates" are all wrong.
+- **A packet is the copies of a hash within 60 s of the first**
+  (`heardCopyWindow`, the comparison's rule), whichever hours they fall in.
+  Any copy with no hops makes it first-hand; otherwise the EARLIEST copy
+  whose first hop can be named decides, unless another nameable copy within
+  2 s of it (`heardOriginTolerance`, the receivers' clocks) is of the other
+  class: then unknown. A copy that cannot be named never decides.
+- **Counted per hour as `network_messages` counts**: `count(DISTINCT
+  hash)` puts a packet heard at 12:59:59 and 13:00:00 in both hours, so
+  the origin row of each counts it too, with the same class in both when
+  they are computed in one pass. A late record for one of the two hours
+  alone can leave them differing until the other is recomputed. An hour
+  counts a hash once, by the first packet it has of it.
+- **Radio checks are in neither** the classes nor `network_messages`,
+  `network_channel_messages`, `network_direct_messages`
+  (`heardCheckHashes`: the hashes of `mesh_checks` sent around the hours,
+  one list for both so they agree). A receiver's own counts and the
+  comparison keep them. A check reported after its hour was last computed
+  stays counted; a forgotten sender's checks are deleted, so its check
+  packets in others' records count as traffic again.
+- **A kind whose path is not repeaters is counted and never classed**
+  (TRACE: SNR samples). The store asks the namer (`PathIsHops`), which is
+  `meshcore.PathIsRelayHops`, `RelayHops`' own test.
 - **The store names no hop.** `rollupHeardOrigins` calls the
-  `MeshHeardOriginFunc` set with `Store.SetMeshHeardOrigin`; the scheduler
-  sets it at the start of every maintenance tick from the stored mesh
-  events (`internal/ingest/heard_origin.go`), with relay credit's rule 1
-  through `meshcore.RelayResolver`. Do not write a resolver here, and do
-  not import `internal/clients/meshcore` from the store. With none set
-  (tests, a store nobody told) only first-hand can be said.
+  `MeshHeardOriginNamer` set with `Store.SetMeshHeardOrigin`; the scheduler
+  sets it each maintenance tick from the stored mesh events
+  (`internal/ingest/heard_origin.go`). Do not write a resolver here, and
+  do not import `internal/clients/meshcore` from the store.
+- **No namer, no row.** With none set the run's origin rows are DELETED and
+  not rewritten: the hours keep their counts and have no classes, which the
+  API publishes as not classed (`origin: null`, or `notClassed`), never as
+  zeros or unknowns. `RollupMeshHeard` adds every hour above the floor that
+  has flood packets and no origin row to what it recomputes
+  (`heardOriginMissing`) once a namer is set, so a tick that could not read
+  the nodes is made good by the next one that can, while the raw rows last.
 - **It rides the heard rollup**: `rollupHeardHours` calls it for the same
   runs of hours in the same transaction as `rollupHeardRun`, so it is
-  idempotent, takes late records, recomputes after `PurgeMeshHeardReceivers`
-  (a forgotten radio's copies stop counting while the hour is raw, and an
-  hour only it heard loses its row), and is frozen below the prune floor
-  with everything else. The prune deletes no origin row.
-- **Classes are as of when the hour was last computed.** A node catalogued
-  or listed in `grid.meshcore.sierraNodes` later changes only hours that
-  are recomputed (new raw rows for them, or a purge), and nothing below the
-  floor. Hours computed in one tick use one namer.
-- **The twelve counts add up to the hour's `network_messages`** (same raw
-  rows, same transaction; `TestMeshHeardOriginClasses`). The API still
-  counts any shortfall as unknown rather than answer short.
+  idempotent, takes late records, and is frozen below the prune floor with
+  everything else. The prune deletes no origin row.
+- **Forgetting a radio does not reach below the floor.**
+  `PurgeMeshHeardReceivers` recomputes the hours still raw (the radio's
+  copies stop counting, and an hour only it heard loses its origin row).
+  An hour already frozen keeps the origin counts the radio contributed to,
+  as it keeps `network_messages` on the other receivers' rows: both are
+  network-wide, name no radio, and the rows that could say what its part
+  was are gone. So an hour only the forgotten radio heard, once frozen,
+  has an origin row and no hourly row. Say "everything that names the radio
+  is removed", not "everything it contributed to".
+- **Classes are as of when the hour was last computed.** While the hour is
+  raw they can change: a late record, a node catalogued, monitored or
+  listed since (only when the hour is recomputed: new raw rows for it, a
+  purge, or a first tick of a writer term, which redoes every raw hour).
+  Below the floor they are fixed. Hours computed in one tick use one namer.
+- **The reader takes both tables in one snapshot**
+  (`MeshHeardHourlyWithOrigins`, a read-only repeatable-read transaction):
+  two separate reads could pair one rollup's count with another's classes.
+  The API uses an hour's classes only when they add up to its
+  `network_messages`, and logs an error when a row exists and does not.
 - Cost, measured at 9 receivers x 3,000 flood copies an hour on the local
-  Docker PostgreSQL: 13 ms for one hour (27k rows) beside 55 ms for the
-  rest of the rollup; 0.3 s for a day's chunk (648k rows) beside 1.0 s. It
-  streams the rows and holds one small struct per distinct packet of the
-  chunk (about 100k for a day).
+  Docker PostgreSQL: 14 ms for one hour (27k rows) beside 56 ms for the
+  rest of the rollup; 0.33 s for a day's chunk (648k rows) beside 1.0 s.
+  Leaving the checks out (about 50 hashes a day) costs nothing measurable.
+  It holds every flood copy of the chunk in memory, 16 bytes each: about
+  10 MB for a day at that rate.
 
 ### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
 

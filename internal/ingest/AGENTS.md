@@ -1598,28 +1598,50 @@ Things that differ from the other streams, on purpose:
 
 The heard rollup splits flood packets by their first repeater
 ("Where heard packets came in" in `internal/store/AGENTS.md`). The store
-asks this package which node a first hop is and whether it is SIERRA's;
-`heardMaintenance` builds the answer (`setHeardOriginNamer`) before the
-purge and the rollup, from the stored `meshcore` events, ACTIVE and
+asks this package which paths are hops, which node a first hop is, and
+whether it is SIERRA's; `heardMaintenance` builds the answer
+(`setHeardOriginNamer`) from the stored `meshcore` events, ACTIVE and
 EXPIRED.
 
+- **The tick's order, and what may hold what.** The `heardForget` purge
+  runs FIRST and unconditionally: a host asked for it, and nothing about
+  the origin may delay it. Then, only if any raw heard row is held
+  (`Store.MeshHeardHasRaw`: a Grid nobody reports to reads no mesh events
+  here), the namer is built. Then the rollup, the check matching and the
+  prune, as before. **The namer can fail and nothing waits for it**: if the
+  events cannot be listed the store gets no namer, the hours rolled up this
+  tick have no origin row (published as not classed), and a later tick
+  computes them. Until 0f5a152's review this returned early instead, and
+  one unreadable stored event stopped the purge, the rollup, the checks
+  and the prune on every tick
+  (`TestMeshMaintenanceSurvivesAnUnreadableMeshEvent`).
+- **A stored event that does not unmarshal is skipped, counted and
+  logged** (`Store.EventsBySourceReadable`), and the namer is built from
+  the rest. Its key stays a candidate with no role, so it keeps a prefix
+  ambiguous, and a hop that names it alone is unknown: the node is there,
+  whose it is cannot be said.
 - **Naming a hop is rule 1 of relay attribution, through the same code**
-  (`meshcore.RelayResolver` wraps `relayIndex` and `resolveByPrefix`): a
-  hop of 2+ bytes that exactly one known relay-capable node carries. A
-  1-byte hop is never named. Rule 2 (the neighbour graph) is not used: it
-  is the registry's memory, anchored at an MQTT observer, and a gateway
-  radio's record has none. So a large `unknown` is expected wherever 1-byte
-  paths are common; do not "fix" it with a second resolver.
-- **A SIERRA node is one a monitor reads, or one listed.** The event has
-  `mesh.telemetry.admin` (alanpi's repeaters, the relay's shared repeaters
-  and gateway radios) or `readVia`; or its full key is in
-  `grid.meshcore.sierraNodes`. Never a name match: anyone can name a node
-  "SIERRA ...". A SIERRA repeater in neither place counts as another's, so
-  the split understates and never overstates. A retired node's event is
-  RESOLVED and is not in the catalog: its prefix names nobody.
-- **If the stored nodes cannot be read, the tick rolls up and prunes
-  nothing**: an hour computed with no namer would be written as unknown,
-  and stay so once nothing new arrives for it.
+  (`meshcore.RelayResolver` wraps `relayIndex` and `resolveByPrefix`;
+  `meshcore.PathIsRelayHops` is `RelayHops`' test, so a TRACE is never
+  read as hops): a hop of 2+ bytes that exactly one known relay-capable
+  node carries. A 1-byte hop is never named. Rule 2 (the neighbour graph)
+  is not used: it is the registry's memory, anchored at an MQTT observer,
+  and a gateway radio's record has none. So a large `unknown` is expected
+  wherever 1-byte paths are common; do not "fix" it with a second resolver.
+- **A SIERRA node is one listed, or one a monitor reads now.** Listed:
+  its full key is in `grid.meshcore.sierraNodes`. Read now: its event is
+  ACTIVE and its `mesh.telemetry.admin.reportedAt` is within 7 days
+  (`heardOriginMonitored`). A reading carried forward while a monitor is
+  silent keeps its old time and ages out; an EXPIRED node is never SIERRA's
+  on a reading (it still makes a prefix ambiguous, and a hop that names it
+  is "another's"); `readVia` alone is not a reading. Never a name match:
+  anyone can name a node "SIERRA ...".
+- **It errs both ways; never write that it only understates.** Monitored
+  is not owned: a host's own repeater shared with the relay is `viaSierra`
+  while it is monitored, and a SIERRA repeater nobody monitors or listed is
+  `viaOther`. And an uncatalogued repeater that shares 2 bytes with a known
+  one is counted as the known one. A retired node's event is RESOLVED and
+  is not in the catalog: its prefix names nobody.
 
 ### And a fourth: `mesh.check` (2026-12-10)
 

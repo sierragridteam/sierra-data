@@ -629,3 +629,20 @@ func TestRelayResolverIsRuleOne(t *testing.T) {
 		}
 	}
 }
+
+// The stored-packet form of RelayHops' test agrees with it for every route
+// and payload type.
+func TestPathIsRelayHopsIsRelayHops(t *testing.T) {
+	for route := 0; route < 4; route++ {
+		for kind := 0; kind < 16; kind++ {
+			h := FrameHeader{Path: []string{"ab"}}
+			h.RouteType, h.PayloadType = byte(route), byte(kind)
+			if got, want := PathIsRelayHops(route, kind), h.RelayHops() != nil; got != want {
+				t.Errorf("route %d kind %d: PathIsRelayHops %v, RelayHops %v", route, kind, got, want)
+			}
+		}
+	}
+	if PathIsRelayHops(1, payloadTypeTrace) || !PathIsRelayHops(0, 5) || PathIsRelayHops(2, 5) {
+		t.Error("a flood that is not a TRACE, and nothing else")
+	}
+}

@@ -1796,7 +1796,10 @@ spec:
           - `grid_mesh_delivery`: how well each gateway radio hears the mesh
             (`/api/v1/mesh/delivery`): its share of the packets the other
             receivers heard while it listened, each place's best and worst;
-            unknown is never zero. `view: "reach"` gives the route's `reach`
+            unknown is never zero. It also gives the route's
+            `activity[].origin`: the flooded packets by where they were first
+            repeated or heard, an inference that is never the sender.
+            `view: "reach"` gives the route's `reach`
             instead: radio checks between pairs of gateway radios.
 
           The mesh tools never report a node as down: the Grid knows only what

@@ -110,14 +110,17 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	st.SetMeshHeardOrigin(func(hop string) store.MeshHeardOrigin {
-		switch hop {
-		case "51e2":
-			return store.MeshOriginViaSierra
-		case "07ab":
-			return store.MeshOriginViaOther
-		}
-		return store.MeshOriginUnknown
+	st.SetMeshHeardOrigin(&store.MeshHeardOriginNamer{
+		PathIsHops: func(route, kind int) bool { return true },
+		FirstHop: func(hop string) store.MeshHeardOrigin {
+			switch hop {
+			case "51e2":
+				return store.MeshOriginViaSierra
+			case "07ab":
+				return store.MeshOriginViaOther
+			}
+			return store.MeshOriginUnknown
+		},
 	})
 	if _, err := st.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now); err != nil {
 		t.Fatal(err)
@@ -182,11 +185,14 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	}
 	origin := net["flood_packets_by_where_they_came_in"].(map[string]interface{})
 	ch := origin["channel_text"].(map[string]interface{})
-	if ch["heard_first_hand_by_a_receiver"] != float64(5) || ch["first_repeated_by_a_sierra_node"] != float64(5) ||
+	if ch["heard_first_hand_by_a_receiver"] != float64(5) || ch["first_repeated_by_a_node_sierra_monitors"] != float64(5) ||
 		ch["first_repeated_by_another_node"] != float64(5) || ch["first_repeater_unknown"] != float64(5) {
 		t.Errorf("channel text by origin = %v", ch)
 	}
-	total := 0.0
+	if origin["known"] != true {
+		t.Errorf("origin = %v", origin)
+	}
+	total := origin["not_classed"].(float64)
 	for _, k := range []string{"channel_text", "direct_text_flooded", "other"} {
 		for _, n := range origin[k].(map[string]interface{}) {
 			total += n.(float64)
@@ -196,13 +202,19 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 		t.Errorf("the origin counts add up to %v, flood_packets is %v", total, net["flood_packets"])
 	}
 	note := origin["note"].(string)
-	for _, must := range []string{"An inference", "never who wrote it", "Unknown is not a kind of traffic", "can be understated"} {
+	for _, must := range []string{"An inference", "wrong either way", "never who wrote it", "Unknown is not a kind of traffic",
+		"not exactly SIERRA's repeaters", "can also be misnamed", "SIERRA's own monitors send"} {
 		if !strings.Contains(note, must) {
 			t.Errorf("the origin note lost %q: %s", must, note)
 		}
 	}
-	if strings.Contains(strings.ToLower(note), "sent by") {
-		t.Errorf("the origin note names a sender: %s", note)
+	for _, never := range []string{"sent by", "understate", "overstate"} {
+		if strings.Contains(strings.ToLower(note), never) {
+			t.Errorf("the origin note says %q: %s", never, note)
+		}
+	}
+	if np := res["not_published"].(string); strings.Contains(np, "passed through") || !strings.Contains(np, "not its sender") {
+		t.Errorf("not_published = %s", np)
 	}
 	var area map[string]interface{}
 	for _, p := range res["places"].([]interface{}) {

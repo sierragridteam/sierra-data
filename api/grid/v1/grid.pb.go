@@ -6981,7 +6981,10 @@ type MeshDeliveryActivity struct {
 	// Hours of listening of at least `minListeningSeconds`, summed over
 	// receivers: 3 radios through the same 2 hours are 6.
 	ReceiverHours int32 `protobuf:"varint,4,opt,name=receiver_hours,json=receiverHours,proto3" json:"receiver_hours,omitempty"`
-	// Distinct flooded packets, of any kind.
+	// Distinct flooded packets, of any kind. SIERRA's radio checks (the
+	// test messages behind `reach`) are left out of this and the two counts
+	// below: they are not use of the mesh. Adverts and SIERRA's monitoring
+	// requests are counted like any other packet.
 	FloodPackets int32 `protobuf:"varint,5,opt,name=flood_packets,json=floodPackets,proto3" json:"flood_packets,omitempty"`
 	// Distinct channel text packets.
 	ChannelPackets int32 `protobuf:"varint,6,opt,name=channel_packets,json=channelPackets,proto3" json:"channel_packets,omitempty"`
@@ -6989,10 +6992,13 @@ type MeshDeliveryActivity struct {
 	// ends, and a direct packet crosses few radios, so most are never heard.
 	DirectPackets int32 `protobuf:"varint,7,opt,name=direct_packets,json=directPackets,proto3" json:"direct_packets,omitempty"`
 	// The bucket's flooded packets by where they came into what the
-	// receivers hear, split by kind. The twelve counts add up to
-	// `floodPackets`, with what could not be told counted as `unknown`.
-	// This is an inference from each packet's path, and it is never the
-	// sender: no field anywhere names who sent a packet.
+	// receivers hear, split by kind. `null` when no hour of the bucket has
+	// been classed (the classes are computed after the counts and can lag
+	// them); a bucket with no flooded packets has the block, all zeros.
+	// The twelve class counts and `notClassed` add up to `floodPackets`.
+	// This is an inference from each packet's path that can be wrong either
+	// way, and it is never the sender: no field anywhere names who sent a
+	// packet.
 	Origin        *MeshDeliveryOrigin `protobuf:"bytes,8,opt,name=origin,proto3" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7097,8 +7103,17 @@ type MeshDeliveryOrigin struct {
 	// also counts direct text sent along a route. Counts only: nothing
 	// identifies either end.
 	Direct *MeshDeliveryOriginCounts `protobuf:"bytes,2,opt,name=direct,proto3" json:"direct,omitempty"`
-	// Every other flooded packet: adverts, acknowledgements, requests.
-	Other         *MeshDeliveryOriginCounts `protobuf:"bytes,3,opt,name=other,proto3" json:"other,omitempty"`
+	// Every other flooded packet: adverts, acknowledgements, requests. That
+	// includes the adverts of SIERRA's own nodes and the requests its
+	// monitors send to read repeaters, so it is not a measure of people
+	// using the mesh.
+	Other *MeshDeliveryOriginCounts `protobuf:"bytes,3,opt,name=other,proto3" json:"other,omitempty"`
+	// Flooded packets of hours whose classes are not on record: not yet
+	// computed, or the hour's classes and its count disagreed. They are in
+	// `floodPackets` and in none of the counts above. Not the same as
+	// `unknown`, which is a packet that was looked at and could not be
+	// placed. 0 in the usual case.
+	NotClassed    int32 `protobuf:"varint,4,opt,name=not_classed,json=notClassed,proto3" json:"not_classed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7154,31 +7169,49 @@ func (x *MeshDeliveryOrigin) GetOther() *MeshDeliveryOriginCounts {
 	return nil
 }
 
-// MeshDeliveryOriginCounts counts each distinct flooded packet once, by
-// the copies every receiver recorded of it in the hour:
-// `firstHand` when any receiver has a copy with no hops; otherwise by the
-// first repeater on the earliest copy whose first repeater can be named;
-// `unknown` when none can. The classes are fixed when the hour is
-// computed, from the nodes the Grid knew then.
+func (x *MeshDeliveryOrigin) GetNotClassed() int32 {
+	if x != nil {
+		return x.NotClassed
+	}
+	return 0
+}
+
+// MeshDeliveryOriginCounts counts distinct flooded packets by where each
+// came in. A packet is the copies of it that receivers recorded within 60
+// seconds; from those copies it is `firstHand` when any has no hops;
+// otherwise it is classed by the first repeater on the earliest copy whose
+// first repeater can be named, unless another receiver's copy within 2
+// seconds names a repeater of the other class (then `unknown`: the clocks
+// cannot say which came first); `unknown` when none can be named.
+//
+// The classes are as of the last time the hour was computed, from the
+// nodes the Grid knew then. They can change while the hour's raw record is
+// kept (about 7 days: a late record, a node learned since) and are fixed
+// after that.
 type MeshDeliveryOriginCounts struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A receiver heard the packet with no hops, straight from the radio that
 	// sent it: it started within radio range of a SIERRA gateway radio.
 	// That does not make the sender SIERRA's.
 	FirstHand int32 `protobuf:"varint,1,opt,name=first_hand,json=firstHand,proto3" json:"first_hand,omitempty"`
-	// The first repeater to forward the packet is a node SIERRA runs or
-	// was asked to watch (one an operator monitor reads, or one listed in
-	// the server's configuration): it entered the mesh through SIERRA's
-	// part of it. A SIERRA repeater nobody monitors or listed counts under
-	// `viaOther`, so this can understate and never overstates.
+	// The first repeater to forward the packet is one SIERRA monitors or
+	// lists as its own: a node an operator monitor has read in the last 7
+	// days, or one named in the server's configuration. That is wider than
+	// "SIERRA's repeaters" (a host's own repeater shared with SIERRA counts
+	// while it is monitored) and narrower (a SIERRA repeater nobody monitors
+	// or listed counts under `viaOther`), so it can err both ways.
 	ViaSierra int32 `protobuf:"varint,2,opt,name=via_sierra,json=viaSierra,proto3" json:"via_sierra,omitempty"`
 	// The first repeater is another known node: the packet came in through
-	// someone else's repeater, usually from further away.
+	// a repeater SIERRA does not monitor, usually from further away.
 	ViaOther int32 `protobuf:"varint,3,opt,name=via_other,json=viaOther,proto3" json:"via_other,omitempty"`
-	// The first repeater could not be named: its path uses 1-byte hops
+	// The first repeater could not be named: the path uses 1-byte hops
 	// (which several repeaters share), or names a node the Grid does not
-	// know, or one of several that carry the same prefix. Not a class of
-	// traffic: a share of it belongs to each of the other three.
+	// know, or one of several that carry the same prefix, or the packet is
+	// of a kind whose path is not a list of repeaters (a trace), or two
+	// receivers' copies disagree. Not a class of traffic: a share of it
+	// belongs to each of the other three. A named repeater can also be the
+	// wrong one: a repeater the Grid has never catalogued that shares the 2
+	// bytes of one it has is counted as that one.
 	Unknown       int32 `protobuf:"varint,4,opt,name=unknown,proto3" json:"unknown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -13192,7 +13225,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x11share_heard_worst\x18\x05 \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x040.41R\x0fshareHeardWorst\x12'\n" +
 	"\x0fother_receivers\x18\x06 \x01(\x05R\x0eotherReceivers\x12%\n" +
 	"\x0ehours_compared\x18\a \x01(\x05R\rhoursCompared\x12)\n" +
-	"\x10packets_compared\x18\b \x01(\x05R\x0fpacketsCompared\"\xd9\x02\n" +
+	"\x10packets_compared\x18\b \x01(\x05R\x0fpacketsCompared\"\xd3\x02\n" +
 	"\x14MeshDeliveryActivity\x126\n" +
 	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x05start\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x05R\x05hours\x12\x1c\n" +
@@ -13200,12 +13233,14 @@ const file_grid_proto_rawDesc = "" +
 	"\x0ereceiver_hours\x18\x04 \x01(\x05R\rreceiverHours\x12#\n" +
 	"\rflood_packets\x18\x05 \x01(\x05R\ffloodPackets\x12'\n" +
 	"\x0fchannel_packets\x18\x06 \x01(\x05R\x0echannelPackets\x12%\n" +
-	"\x0edirect_packets\x18\a \x01(\x05R\rdirectPackets\x129\n" +
-	"\x06origin\x18\b \x01(\v2\x1b.grid.v1.MeshDeliveryOriginB\x04\xe2A\x01\x02R\x06origin\"\xd7\x01\n" +
+	"\x0edirect_packets\x18\a \x01(\x05R\rdirectPackets\x123\n" +
+	"\x06origin\x18\b \x01(\v2\x1b.grid.v1.MeshDeliveryOriginR\x06origin\"\xf8\x01\n" +
 	"\x12MeshDeliveryOrigin\x12A\n" +
 	"\achannel\x18\x01 \x01(\v2!.grid.v1.MeshDeliveryOriginCountsB\x04\xe2A\x01\x02R\achannel\x12?\n" +
 	"\x06direct\x18\x02 \x01(\v2!.grid.v1.MeshDeliveryOriginCountsB\x04\xe2A\x01\x02R\x06direct\x12=\n" +
-	"\x05other\x18\x03 \x01(\v2!.grid.v1.MeshDeliveryOriginCountsB\x04\xe2A\x01\x02R\x05other\"\x8f\x01\n" +
+	"\x05other\x18\x03 \x01(\v2!.grid.v1.MeshDeliveryOriginCountsB\x04\xe2A\x01\x02R\x05other\x12\x1f\n" +
+	"\vnot_classed\x18\x04 \x01(\x05R\n" +
+	"notClassed\"\x8f\x01\n" +
 	"\x18MeshDeliveryOriginCounts\x12\x1d\n" +
 	"\n" +
 	"first_hand\x18\x01 \x01(\x05R\tfirstHand\x12\x1d\n" +

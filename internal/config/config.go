@@ -803,7 +803,8 @@ type MeshcoreConfig struct {
 	// stream). Defaults to 7 days. The hourly record made from them
 	// (mesh_heard_hourly) is never pruned. A stretch that ended within a
 	// day of this is refused at ingest, and an hour the prune has reached
-	// is never recomputed, also after this is raised.
+	// is never recomputed, also after this is raised. Under 48 hours is a
+	// startup error (HeardRetentionChecked).
 	HeardRetention time.Duration `koanf:"heardRetention"`
 	// SilenceAfter is how long a connected broker may carry no message at all
 	// before the `meshcore` source is reported as failing (and its sweep held
@@ -854,15 +855,15 @@ type MeshcoreConfig struct {
 	// the radio's records, which are dropped here, and logs a warning for
 	// every report that carried one.
 	HeardForget []string `koanf:"heardForget"`
-	// SierraNodes lists nodes (full public keys) that are SIERRA's although
-	// no monitor reads them. The heard packets' origin split
-	// (/api/v1/mesh/delivery, activity[].origin) counts a flooded packet as
-	// "via SIERRA" when the first repeater on its path is a node a monitor
-	// reads (alanpi's repeaters, the relay's shared repeaters and gateway
-	// radios) or one listed here; any other known node is "via another". A
-	// SIERRA repeater in neither place is counted as another's, so the
-	// split can understate SIERRA's part and never overstate it. A
-	// malformed key stops the server.
+	// SierraNodes lists nodes (full public keys) to count as SIERRA's in the
+	// heard packets' origin split (/api/v1/mesh/delivery, activity[].origin)
+	// besides the ones a monitor reads. A flooded packet is "via SIERRA"
+	// when the first repeater on its path is listed here or is an ACTIVE
+	// node an operator monitor reported in the last 7 days; any other known
+	// node is "via another". Monitored is not owned: a host's repeater
+	// shared with the relay counts, a SIERRA repeater nobody monitors does
+	// not until it is listed. The split is an inference and can be wrong
+	// both ways. A malformed key stops the server.
 	SierraNodes []string `koanf:"sierraNodes"`
 }
 
@@ -894,6 +895,23 @@ type MeshcoreRetiredNode struct {
 	Name  string `koanf:"name"`
 	Since string `koanf:"since"`
 	Note  string `koanf:"note"`
+}
+
+// MinHeardRetention is the least grid.meshcore.heardRetention the server
+// starts with. The ingest refuses a stretch that ended within a day of the
+// retention (it would be pruned before it was counted), bridges hand over
+// records hours late, and a radio check is matched for a day after it was
+// sent: under two days the raw rows are gone before those have run.
+const MinHeardRetention = 48 * time.Hour
+
+// HeardRetentionChecked returns an error for a grid.meshcore.heardRetention
+// that is set and under MinHeardRetention. Unset (0) is the 7-day default.
+func (m MeshcoreConfig) HeardRetentionChecked() error {
+	if m.HeardRetention > 0 && m.HeardRetention < MinHeardRetention {
+		return fmt.Errorf("grid.meshcore.heardRetention is %s: it must be at least %s (records arrive late and radio checks are matched for a day), or unset for the 7-day default",
+			m.HeardRetention, MinHeardRetention)
+	}
+	return nil
 }
 
 // SierraNodeKeys returns grid.meshcore.sierraNodes' keys, lowercased, or an
@@ -1364,6 +1382,9 @@ func LoadConfig() *Config {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.SierraNodeKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if err := appConfig.Grid.Meshcore.HeardRetentionChecked(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	return appConfig

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -20,20 +21,24 @@ func originPkt(idx int, at time.Time, hash string, kind, hashSize int, path stri
 		Hops: hops, HashSize: hashSize, Path: path, SNR: 5, RSSI: -90}
 }
 
-// originNamer classes hops the way the scheduler's does, from two lists.
-func originNamer(sierra, other []string) MeshHeardOriginFunc {
-	return func(hop string) MeshHeardOrigin {
-		for _, h := range sierra {
-			if h == hop {
-				return MeshOriginViaSierra
+// originNamer classes hops the way the scheduler's does, from two lists; a
+// kind 9 packet's path is not hops (a TRACE), as relay credit has it.
+func originNamer(sierra, other []string) *MeshHeardOriginNamer {
+	return &MeshHeardOriginNamer{
+		PathIsHops: func(route, kind int) bool { return kind != 9 },
+		FirstHop: func(hop string) MeshHeardOrigin {
+			for _, h := range sierra {
+				if h == hop {
+					return MeshOriginViaSierra
+				}
 			}
-		}
-		for _, h := range other {
-			if h == hop {
-				return MeshOriginViaOther
+			for _, h := range other {
+				if h == hop {
+					return MeshOriginViaOther
+				}
 			}
-		}
-		return MeshOriginUnknown
+			return MeshOriginUnknown
+		},
 	}
 }
 
@@ -103,7 +108,7 @@ func TestMeshHeardOriginEarliestNamedCopy(t *testing.T) {
 	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
 		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), sec(3700), 0,
 			// p1: A's copy came through another's repeater at :10, B's
-			// through SIERRA's at :12. The earlier one names it.
+			// through SIERRA's at :15. The earlier one names it.
 			originPkt(0, sec(10), "00000000000000a1", meshKindChannelText, 2, "07ab"),
 			// p2: A's earliest copy cannot be named; B's later one can.
 			originPkt(1, sec(20), "00000000000000a2", meshKindChannelText, 1, "07"),
@@ -111,7 +116,7 @@ func TestMeshHeardOriginEarliestNamedCopy(t *testing.T) {
 			// sender later: first-hand wins whenever any copy has no hops.
 			originPkt(2, sec(30), "00000000000000a3", meshKindChannelText, 2, "07ab")),
 		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), sec(3700), 0,
-			originPkt(0, sec(12), "00000000000000a1", meshKindChannelText, 2, "51e2"),
+			originPkt(0, sec(15), "00000000000000a1", meshKindChannelText, 2, "51e2"),
 			originPkt(1, sec(25), "00000000000000a2", meshKindChannelText, 2, "51e2"),
 			originPkt(2, sec(33), "00000000000000a3", meshKindChannelText, 0, "")),
 	})
@@ -121,12 +126,12 @@ func TestMeshHeardOriginEarliestNamedCopy(t *testing.T) {
 	got, _ := originHour(t, s, h)
 	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 1, ViaOther: 1}, got.Channel)
 
-	// A third receiver's record arrives late: it heard p1 at :08 through
-	// SIERRA's repeater, before either of the others.
+	// A third receiver's record arrives late: it heard p1 at :05 through
+	// SIERRA's repeater, well before either of the others.
 	late := "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33"
 	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
 		heardWin(late, "b", 1, h, h.Add(time.Hour), h.Add(3*time.Hour), 0,
-			originPkt(0, sec(8), "00000000000000a1", meshKindChannelText, 2, "51e2")),
+			originPkt(0, sec(5), "00000000000000a1", meshKindChannelText, 2, "51e2")),
 	})
 	require.NoError(t, err)
 	_, err = s.RollupMeshHeard(ctx, h.Add(150*time.Minute), time.Time{}, h.Add(4*time.Hour))
@@ -135,9 +140,11 @@ func TestMeshHeardOriginEarliestNamedCopy(t *testing.T) {
 	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 2}, got.Channel)
 }
 
-// With no namer set (a store nothing has told about the mesh's nodes) only
-// first-hand can be said; everything else is unknown, never a guess.
-func TestMeshHeardOriginWithoutANamer(t *testing.T) {
+// With no namer set the classes are not computed: the hour has its counts
+// and no origin row, never a row of unknowns. The next rollup that has a
+// namer computes it, though nothing new arrived for the hour; and a rollup
+// that loses the namer again takes the row away with the hour's recount.
+func TestMeshHeardOriginWithoutANamerIsUnwritten(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -147,10 +154,146 @@ func TestMeshHeardOriginWithoutANamer(t *testing.T) {
 			originPkt(1, h.Add(2*time.Minute), "00000000000000b2", meshKindChannelText, 2, "51e2")),
 	})
 	require.NoError(t, err)
+	now := h.Add(2 * time.Hour)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	_, ok := originHour(t, s, h)
+	require.False(t, ok, "not classed is no row")
+	assert.Equal(t, 2, heardHours(t, s, heardRxA, h, h.Add(time.Hour))["aa@12"].NetworkMessages, "the counts do not wait for it")
+
+	// A tick later the nodes can be read. Nothing arrived since.
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	n, err := s.RollupMeshHeard(ctx, now, time.Time{}, now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the hour with no origin is redone")
+	got, ok := originHour(t, s, h)
+	require.True(t, ok)
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 1}, got.Channel)
+	n, err = s.RollupMeshHeard(ctx, now.Add(time.Hour), time.Time{}, now.Add(2*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 0, n, "and then left alone")
+
+	// The namer is lost and a late record recounts the hour: classes from
+	// before the recount would not match it, so the row goes.
+	s.SetMeshHeardOrigin(nil)
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), now.Add(2*time.Hour), 0,
+			originPkt(0, h.Add(3*time.Minute), "00000000000000b3", meshKindChannelText, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, now.Add(2*time.Hour), time.Time{}, now.Add(3*time.Hour))
+	require.NoError(t, err)
+	_, ok = originHour(t, s, h)
+	assert.False(t, ok)
+	assert.Equal(t, 3, heardHours(t, s, heardRxA, h, h.Add(time.Hour))["aa@12"].NetworkMessages)
+}
+
+// Two receivers' copies that name repeaters of different classes within
+// the clocks' tolerance (2 s) cannot be put in order: unknown. Copies that
+// agree, or a later one outside the tolerance, do not unsettle the class.
+func TestMeshHeardOriginDisagreeingCopiesAreUnknown(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2", "51e3"}, []string{"07ab"}))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ms := func(n int) time.Time { return h.Add(time.Duration(n) * time.Millisecond) }
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, ms(10000), "00000000000000c1", meshKindChannelText, 2, "51e2"), // SIERRA's at 10.0 s
+			originPkt(1, ms(20000), "00000000000000c2", meshKindChannelText, 2, "51e2"), // SIERRA's at 20.0 s
+			originPkt(2, ms(30000), "00000000000000c3", meshKindChannelText, 2, "51e2"), // SIERRA's at 30.0 s
+			originPkt(3, ms(40000), "00000000000000c4", meshKindChannelText, 2, "51e2")),
+		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, ms(12000), "00000000000000c1", meshKindChannelText, 2, "07ab"), // another's 2.0 s later: disagree
+			originPkt(1, ms(22001), "00000000000000c2", meshKindChannelText, 2, "07ab"), // another's 2.001 s later: too late to matter
+			originPkt(2, ms(31000), "00000000000000c3", meshKindChannelText, 2, "51e3"), // a second SIERRA repeater: agree
+			originPkt(3, ms(41000), "00000000000000c4", meshKindChannelText, 1, "07")),  // cannot be named: says nothing
+	})
+	require.NoError(t, err)
 	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
 	require.NoError(t, err)
 	got, _ := originHour(t, s, h)
-	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, Unknown: 1}, got.Channel)
+	assert.Equal(t, MeshHeardOriginCounts{ViaSierra: 3, Unknown: 1}, got.Channel)
+}
+
+// A packet heard on both sides of an hour's edge is one packet: counted in
+// both hours, as network_messages counts it, with the same class in each.
+// A resend of the hash more than a minute later is another packet, and an
+// hour counts a hash once, by the first packet it has of it.
+func TestMeshHeardOriginAcrossAnHourEdge(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer(nil, []string{"07ab"}))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	next := h.Add(time.Hour)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(2*time.Hour), h.Add(121*time.Minute), 0,
+			// e1: first-hand a tenth of a second before the hour, repeated a tenth after.
+			originPkt(0, next.Add(-100*time.Millisecond), "00000000000000e1", meshKindChannelText, 0, ""),
+			originPkt(1, next.Add(100*time.Millisecond), "00000000000000e1", meshKindChannelText, 2, "07ab"),
+			// e2: first-hand at 12:10, the same hash again through a repeater at 12:20 and 13:20.
+			originPkt(2, h.Add(10*time.Minute), "00000000000000e2", meshKindChannelText, 0, ""),
+			originPkt(3, h.Add(20*time.Minute), "00000000000000e2", meshKindChannelText, 2, "07ab"),
+			originPkt(4, next.Add(20*time.Minute), "00000000000000e2", meshKindChannelText, 2, "07ab")),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(3*time.Hour))
+	require.NoError(t, err)
+	a, _ := originHour(t, s, h)
+	b, _ := originHour(t, s, next)
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 2}, a.Channel, "e1 and the first e2")
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaOther: 1}, b.Channel, "e1 as in the hour before; the 13:20 e2 is its own packet")
+	hours := heardHours(t, s, heardRxA, h, h.Add(2*time.Hour))
+	assert.Equal(t, 2, hours["aa@12"].NetworkMessages)
+	assert.Equal(t, 2, hours["aa@13"].NetworkMessages, "the count has e1 in both hours too")
+}
+
+// A TRACE's path holds SNR samples, not repeaters: it is counted and never
+// classed by them, with or without samples.
+func TestMeshHeardOriginTraceIsNeverClassed(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, h.Add(time.Minute), "00000000000000f1", 9, 2, "51e2"),
+			originPkt(1, h.Add(2*time.Minute), "00000000000000f2", 9, 0, ""),
+			originPkt(2, h.Add(3*time.Minute), "00000000000000f3", 4, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
+	require.NoError(t, err)
+	got, _ := originHour(t, s, h)
+	assert.Equal(t, MeshHeardOriginCounts{ViaSierra: 1, Unknown: 2}, got.Other)
+}
+
+// SIERRA's radio checks are left out of the network's counts and of the
+// classes, alike; a receiver's own counts keep them.
+func TestMeshHeardNetworkCountsLeaveOutRadioChecks(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	const check = "00000000000000c9"
+	_, err := s.InsertMeshChecks(ctx, []MeshCheck{{ID: "0000000000000001", Sender: heardRxB, Hash: check,
+		SentAt: h.Add(5 * time.Minute), Channel: "#sierra-test", ReceivedAt: h.Add(6 * time.Minute)}})
+	require.NoError(t, err)
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, h.Add(5*time.Minute+time.Second), check, meshKindChannelText, 2, "51e2"),
+			originPkt(1, h.Add(10*time.Minute), "00000000000000a0", meshKindChannelText, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
+	require.NoError(t, err)
+	row := heardHours(t, s, heardRxA, h, h.Add(time.Hour))["aa@12"]
+	assert.Equal(t, 1, row.NetworkMessages)
+	assert.Equal(t, 1, row.NetworkChannelMessages)
+	assert.Equal(t, 2, row.FloodMessages, "the radio did hear both")
+	got, _ := originHour(t, s, h)
+	assert.Equal(t, MeshHeardOriginCounts{ViaSierra: 1}, got.Channel)
+	assert.Equal(t, row.NetworkMessages, got.Channel.Total()+got.Direct.Total()+got.Other.Total())
 }
 
 // A forgotten radio's copies leave the classes while the hour is raw: what
@@ -185,6 +328,100 @@ func TestMeshHeardOriginForgetsARadio(t *testing.T) {
 	assert.Equal(t, MeshHeardOriginCounts{ViaOther: 1}, got.Channel)
 	_, ok = originHour(t, s, next)
 	assert.False(t, ok, "nothing is left of the hour only the forgotten radio heard")
+}
+
+// Forgetting a radio below the prune floor removes what names it (its
+// hourly row) and leaves the hour's origin row: network-wide counts that
+// name nobody, which nothing left on record could take its part out of.
+// The same goes for network_messages on the other receivers' rows.
+func TestMeshHeardOriginForgetBelowTheFloorKeepsNetworkCounts(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, h.Add(time.Minute), "00000000000000d1", meshKindDirectText, 0, "")),
+		heardWin(heardRxA, "b", 2, h.Add(48*time.Hour), h.Add(49*time.Hour), h.Add(49*time.Hour), 0,
+			originPkt(0, h.Add(48*time.Hour+time.Minute), "00000000000000d2", meshKindChannelText, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	now := h.Add(50 * time.Hour)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	_, _, _, err = s.PruneMeshHeard(ctx, h.Add(24*time.Hour))
+	require.NoError(t, err)
+	_, _, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, now)
+	require.NoError(t, err)
+	assert.Empty(t, heardHours(t, s, "", h, h.Add(time.Hour)), "no row names the radio")
+	got, ok := originHour(t, s, h)
+	require.True(t, ok, "the frozen hour's network-wide classes stay")
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1}, got.Direct)
+}
+
+// A purge over more hours than one transaction recomputes (a radio with
+// days of rows) redoes every one of them.
+func TestMeshHeardPurgeRecomputesInChunks(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	const hours = 2*heardRollupChunk + 5
+	var w []MeshHeardWindow
+	for i := 0; i < hours; i++ {
+		at := h.Add(time.Duration(i) * time.Hour)
+		w = append(w,
+			heardWin(heardRxA, "b", int64(i+1), at, at.Add(time.Hour), at.Add(time.Hour), 0,
+				originPkt(0, at.Add(time.Minute), fmt.Sprintf("a%015x", i), meshKindChannelText, 2, "51e2")),
+			heardWin(heardRxB, "b", int64(i+1), at, at.Add(time.Hour), at.Add(time.Hour), 0,
+				originPkt(0, at.Add(2*time.Minute), fmt.Sprintf("b%015x", i), meshKindChannelText, 0, "")))
+	}
+	_, _, err := s.InsertMeshHeard(ctx, w)
+	require.NoError(t, err)
+	now := h.Add((hours + 1) * time.Hour)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	_, _, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, now)
+	require.NoError(t, err)
+	rows, _, err := s.MeshHeardHourly(ctx, "", h, now)
+	require.NoError(t, err)
+	require.Len(t, rows, hours)
+	for _, r := range rows {
+		assert.Equal(t, 1, r.NetworkMessages, "hour %s", r.Hour)
+	}
+	origins, err := s.MeshHeardOrigins(ctx, h, now)
+	require.NoError(t, err)
+	require.Len(t, origins, hours)
+	for _, o := range origins {
+		assert.Equal(t, MeshHeardOriginCounts{ViaSierra: 1}, o.Channel, "hour %s", o.Hour)
+	}
+}
+
+// The hours and their classes come from one snapshot.
+func TestMeshHeardHourlyWithOrigins(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	held, err := s.MeshHeardHasRaw(ctx)
+	require.NoError(t, err)
+	assert.False(t, held)
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, h.Add(time.Minute), "00000000000000a0", meshKindChannelText, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	held, err = s.MeshHeardHasRaw(ctx)
+	require.NoError(t, err)
+	assert.True(t, held)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
+	require.NoError(t, err)
+	rows, origins, truncated, err := s.MeshHeardHourlyWithOrigins(ctx, "", h, h.Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, rows, 1)
+	require.Len(t, origins, 1)
+	assert.Equal(t, rows[0].NetworkMessages, origins[0].Channel.Total())
 }
 
 // An hour the prune has reached keeps the classes it had: they are not

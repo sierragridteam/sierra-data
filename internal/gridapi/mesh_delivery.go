@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/dpup/prefab/logging"
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/meshcore"
 	"github.com/sierragridteam/sierra-data/internal/lib/geojson"
@@ -156,10 +157,14 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 		to = from
 	}
 
+	// The hours and their origin classes in one snapshot: a rollup that
+	// commits between two reads would pair one run's count with another's
+	// classes.
 	var rows []store.MeshHeardHour
+	var origins []store.MeshHeardOriginHour
 	truncated := false
 	if from.Before(to) {
-		rows, truncated, err = s.Store.MeshHeardHourly(ctx, "", from, to)
+		rows, origins, truncated, err = s.Store.MeshHeardHourlyWithOrigins(ctx, "", from, to)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -169,14 +174,6 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 			if len(rows) > 0 {
 				to = rows[len(rows)-1].Hour.Add(time.Hour)
 			}
-		}
-	}
-	// The same hours' flood packets by where they came in. Read after the
-	// rows, so a truncated answer's origins end where it does.
-	var origins []store.MeshHeardOriginHour
-	if from.Before(to) {
-		if origins, err = s.Store.MeshHeardOrigins(ctx, from, to); err != nil {
-			return nil, nil, err
 		}
 	}
 	// Nothing names an hour the answer may not carry: the hour in progress
@@ -222,7 +219,7 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 		Receivers:      []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
 		// Every row, listed receiver or not: the network's figures on a
 		// row already include what every receiver heard.
-		Activity: deliveryActivity(rows, origins, start),
+		Activity: deliveryActivity(ctx, rows, origins, start),
 		Stream:   &gridv1.MeshDeliveryStream{LastReceivedAt: tsOrNil(lastReceived), RolledUpThrough: tsOrNil(through)},
 	}
 
@@ -572,7 +569,13 @@ func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buc
 // deliveryActivity is the network's counts per bucket: each hour's
 // network-wide figures taken once (they are the same on every receiver's
 // row of the hour) and summed, with the hour's flood packets by origin.
-func deliveryActivity(rows []store.MeshHeardHour, origins []store.MeshHeardOriginHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryActivity {
+//
+// An hour's classes are used only when they add up to its flood packets.
+// An hour with flood packets and no origin row has not been classed yet;
+// one whose classes do not add up should not exist (the two are written
+// in one transaction and read in one snapshot) and is logged. Either way
+// its packets go to notClassed, never into a class.
+func deliveryActivity(ctx context.Context, rows []store.MeshHeardHour, origins []store.MeshHeardOriginHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryActivity {
 	type hour struct{ flood, channel, direct int }
 	type agg struct {
 		a         *gridv1.MeshDeliveryActivity
@@ -615,22 +618,33 @@ func deliveryActivity(rows []store.MeshHeardHour, origins []store.MeshHeardOrigi
 		a.a.Hours = int32(len(a.hours))
 		a.a.Receivers = int32(len(a.receivers))
 		var channel, direct, other store.MeshHeardOriginCounts
+		notClassed, classedHours, floodHours := 0, 0, 0
 		for at, h := range a.hours {
 			a.a.FloodPackets += int32(h.flood)
 			a.a.ChannelPackets += int32(h.channel)
 			a.a.DirectPackets += int32(h.direct)
-			o := originOf[at]
+			if h.flood == 0 {
+				continue
+			}
+			floodHours++
+			o, ok := originOf[at]
+			if total := o.Channel.Total() + o.Direct.Total() + o.Other.Total(); !ok || total != h.flood {
+				if ok {
+					logging.Errorw(logging.EnsureLogger(ctx), "Mesh delivery: an hour's origin classes do not add up to its flood packets; the hour is published as not classed",
+						"hour", time.Unix(at, 0).UTC().Format(time.RFC3339), "floodPackets", h.flood, "classed", total)
+				}
+				notClassed += h.flood
+				continue
+			}
+			classedHours++
 			addOrigin(&channel, o.Channel)
 			addOrigin(&direct, o.Direct)
 			addOrigin(&other, o.Other)
-			// The two tables are written together, so the classes add up
-			// to the hour's flood packets. Should an hour ever have fewer
-			// classed than counted, the rest is what it is: unknown.
-			if short := h.flood - o.Channel.Total() - o.Direct.Total() - o.Other.Total(); short > 0 {
-				other.Unknown += short
-			}
 		}
-		a.a.Origin = &gridv1.MeshDeliveryOrigin{Channel: originCounts(channel), Direct: originCounts(direct), Other: originCounts(other)}
+		if floodHours == 0 || classedHours > 0 {
+			a.a.Origin = &gridv1.MeshDeliveryOrigin{Channel: originCounts(channel), Direct: originCounts(direct), Other: originCounts(other),
+				NotClassed: int32(notClassed)}
+		}
 		out = append(out, a.a)
 	}
 	return out

@@ -70,3 +70,19 @@ func TestMeshcoreSierraNodeKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshcoreHeardRetentionChecked(t *testing.T) {
+	for d, ok := range map[time.Duration]bool{
+		0:                  true, // unset: the default
+		-time.Hour:         true, // unset too
+		48 * time.Hour:     true,
+		7 * 24 * time.Hour: true,
+		48*time.Hour - 1:   false,
+		24 * time.Hour:     false,
+		time.Minute:        false,
+	} {
+		if err := (MeshcoreConfig{HeardRetention: d}).HeardRetentionChecked(); (err == nil) != ok {
+			t.Errorf("heardRetention %s: err = %v, want ok %v", d, err, ok)
+		}
+	}
+}

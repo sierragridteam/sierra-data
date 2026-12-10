@@ -771,9 +771,11 @@ gateway's `EmitUnpopulated` marshaler.
   compare with (under 20 packets from the others, `minComparedPackets`) a
   null share, never a zero or a one; `activity[].origin` splits each
   bucket's flood packets by where they were first repeated or heard, an
-  inference that is never the sender, with `unknown` explicit
-  (`mesh_heard_origin_hourly`; a SIERRA node is one a monitor reads or one
-  in `grid.meshcore.sierraNodes`); only whole hours the rollup has passed
+  inference that can be wrong either way and is never the sender, with
+  `unknown` explicit and `null` while a bucket is not classed
+  (`mesh_heard_origin_hourly`; "via SIERRA" is a node a monitor reported in
+  the last 7 days or one in `grid.meshcore.sierraNodes`; SIERRA's radio
+  checks are left out of the activity counts); only whole hours the rollup has passed
   are answered or named; a town is scoped by radius, and a radio
   with no mesh event is never listed),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
@@ -974,9 +976,27 @@ signal; never a payload. The rules:
   record. Excluding a gateway on the relay unpublishes nothing; only
   `heardForget` does. Even then, hours older than the raw retention keep
   what the radio contributed to the OTHER receivers' comparison counts
-  (`others_packets`, `other_receivers`), which name nobody. `grid.meshcore.retired` is NOT
+  (`others_packets`, `other_receivers`) and to the network-wide counts
+  (`network_messages`, and the origin classes in
+  `mesh_heard_origin_hourly`), which name nobody. `grid.meshcore.retired` is NOT
   the tool: it stops new records and keeps the history, like everything
   else about a retired node.
+- **What the public route says about a host's gateway, which hosts must
+  be told before `heard` is turned on.** `GET /api/v1/mesh/delivery` lists
+  each gateway radio by its node (name, key, and its position if it shares
+  one) with a bucket for every hour it was listening. A record is only
+  kept while nobody is using the gateway, so those hours are also the
+  hours the gateway was powered, online and idle, and the gaps are when it
+  was off, offline or in use: a daily pattern of someone's house. With one
+  gateway radio listening in an hour, that hour's `firstHand` counts
+  (`activity[].origin`) are the packets sent within radio range of that
+  one radio, hour by hour, split into channel text, direct text and the
+  rest: how much is transmitted near that house, though never by whom.
+  Neither is hidden or coarsened today (no minimum number of receivers per
+  hour, no daily-only publication); that is a product decision still open.
+  Excluding a gateway on the relay stops new records, and
+  `grid.meshcore.heardForget` removes the radio's own rows, but not the
+  network-wide counts of hours already frozen.
 - The receiver is its radio's key; no gateway name is sent or logged. Logs
   carry counts only.
 - `Listener.Heard` runs on the bridge socket's goroutine, so it only queues
@@ -1137,8 +1157,14 @@ the send). Enabled without `heard` is a startup error. The rules:
   (`MaybeSent`: a timeout, a lease taken after it) is NOT reported: had it
   not gone out, every listening receiver would get a miss that never
   happened, while leaving a check out costs one sample and biases nothing.
-  It is logged as "may have been sent" with its id and hash, and counts as
+  It is logged as "may have been sent" with its id, and counts as
   a send for the half-period rule.
+- **A log line names a gateway or a radio, never both, and never a packet
+  hash.** Published telemetry can tie a radio's key to a place; the
+  gateway's name is the host's. A line that concerns a gateway says the
+  gateway's name only, as the relay's own logs do; a line with no gateway
+  to name gives the first 8 hex of the radio's key. A check's hash would
+  let anyone holding the logs find the packet in every receiver's record.
 - **A wrong hash would read as 0% delivered, so the Grid watches for it.**
   Every reach row has `senderEvidence`: a sender none of whose checks any
   radio has ever recorded, its own included, has no share from its first

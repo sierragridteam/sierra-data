@@ -26,46 +26,73 @@ the proto-defined `/api/v1` gateway on 2026-07-09.
 ### Added: `activity[].origin` on `GET /api/v1/mesh/delivery`
 
 Each `activity` bucket now splits its flooded packets by where they came
-into what the gateway radios hear. Additive: no existing field changes.
+into what the gateway radios hear. Additive: no existing field changes
+shape.
 
 ```json
 "origin": {
   "channel": {"firstHand": 41, "viaSierra": 212, "viaOther": 388, "unknown": 506},
   "direct":  {"firstHand": 0,  "viaSierra": 3,   "viaOther": 9,   "unknown": 14},
-  "other":   {"firstHand": 77, "viaSierra": 420, "viaOther": 911, "unknown": 1340}
+  "other":   {"firstHand": 77, "viaSierra": 420, "viaOther": 911, "unknown": 1340},
+  "notClassed": 0
 }
 ```
 
 - The three kinds are channel text, direct text that was flooded (fewer
   than `directPackets`, which also counts routed direct text), and
-  everything else. The twelve counts add up to the bucket's `floodPackets`.
+  everything else. `other` includes adverts and the requests SIERRA's own
+  monitors send, so it does not measure people using the mesh.
+- The twelve class counts and `notClassed` add up to the bucket's
+  `floodPackets`.
+- **`origin` is `null` when no hour of the bucket has been classed**: the
+  classes are computed after the counts and can lag them. Show that as
+  unknown. `notClassed` counts the flooded packets of hours without classes
+  inside a bucket that has some; it is not `unknown`, which is a packet
+  that was looked at and could not be placed.
 - `firstHand`: a receiver heard the packet with no hops, so it started
   within radio range of a gateway radio. `viaSierra`: the first repeater on
-  its path is a node SIERRA runs or was asked to watch. `viaOther`: the
+  its path is a node SIERRA monitors or lists as its own. `viaOther`: the
   first repeater is another known node. `unknown`: the first repeater could
   not be named (a 1-byte path hash, an unknown node, a prefix several nodes
-  carry).
-- **It is an inference, and never the sender.** A flooded packet's path
-  lists the repeaters that forwarded it; nothing names who wrote it, and a
-  direct text's two ends are stored nowhere. Read `viaSierra` as "entered
-  through SIERRA's part of the mesh" and `viaOther` as "came in through
-  someone else's repeater".
+  carry, a trace packet, or two receivers' copies within 2 seconds naming
+  repeaters of different classes).
+- **It is an inference that can be wrong either way, and never the
+  sender.** A flooded packet's path lists the repeaters that forwarded it;
+  nothing names who wrote it, and a direct text's two ends are stored
+  nowhere. Known ways it errs: "a node SIERRA monitors" is one an operator
+  monitor has read in the last 7 days (its event is ACTIVE with a recent
+  `mesh.telemetry.admin`) or one listed in the server's
+  `grid.meshcore.sierraNodes`, so a host's own repeater shared with SIERRA
+  counts as `viaSierra` while it is monitored, and a SIERRA repeater nobody
+  monitors or listed counts as `viaOther`; and a repeater the Grid has
+  never catalogued that shares its first 2 bytes with one it has is counted
+  as that one.
 - **`unknown` is not a class of traffic.** Much of the mesh uses 1-byte
   path hashes, which several repeaters share, so `unknown` can be the
   largest count. Those packets belong to the other three in unknown
-  proportion: do not present `viaSierra / floodPackets` as SIERRA's share.
-- A SIERRA node is one an operator monitor reads (its event has
-  `mesh.telemetry.admin` or `readVia`) or one listed in the server's
-  `grid.meshcore.sierraNodes`. A SIERRA repeater in neither counts as
-  `viaOther`: the split can understate SIERRA's part, never overstate it.
-- With several receivers' copies of one packet, any copy with no hops makes
-  it `firstHand`; otherwise the earliest copy whose first repeater can be
-  named decides. Classes are fixed when the hour is computed, from the
-  nodes known then, and are not recomputed once the raw record is pruned
-  (7 days).
+  proportion: do not present `viaSierra / floodPackets` as SIERRA's share,
+  or `firstHand` as local traffic.
+- A packet is the copies of it that receivers recorded within 60 seconds.
+  Any copy with no hops makes it `firstHand`; otherwise the earliest copy
+  whose first repeater can be named decides. One heard on both sides of an
+  hour's edge is counted in both hours, as `floodPackets` counts it, with
+  the same class.
+- **Classes can change while an hour's raw record is kept** (about 7 days):
+  a record that arrives late, or a node the Grid has learned or started or
+  stopped monitoring since, changes them the next time the hour is
+  computed. Once the raw record is pruned they are fixed.
 - MCP: `grid_mesh_delivery` shows the same counts under
   `network_heard.flood_packets_by_where_they_came_in`, with the same
-  cautions in its `note`.
+  cautions in its `note`, and `known: false` when `origin` is `null`.
+
+### Changed: `activity[]` counts leave out SIERRA's radio checks
+
+`floodPackets`, `channelPackets` and `directPackets` on `activity[]` no
+longer count a packet whose hash is a radio check SIERRA's relay sent
+(`reach`): they are test messages, not use of the mesh. No effect today,
+checks being off. The per-receiver figures (`receivers[].buckets`) are
+unchanged: a check is a packet the others heard like any other. A check
+the relay reports after its hour was last computed stays counted there.
 
 ## 2026-12-10 (later: radio checks between gateway radios)
 
@@ -106,7 +133,9 @@ bucketed.
   `InScope` fields say which. Radios are listed by the receivers' rules
   (a mesh node, not retired, not asked to be left out).
 
-`POST /api/v1/ingest/mesh.check` is the stream behind it, for the mesh
+### Added: the `mesh.check` ingest stream
+
+`POST /api/v1/ingest/mesh.check` is the stream behind `reach`, for the mesh
 relay only (`MeshCheckReport` in the spec). `accepted` counts the checks
 stored or already held as reported; a check whose id is already used by
 another packet, or whose packet is already held under another id, is not

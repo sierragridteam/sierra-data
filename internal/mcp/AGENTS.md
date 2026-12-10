@@ -122,12 +122,17 @@ its data that it is not one.
 - **Origin: where a packet came in, never who sent it.**
   `network_heard.flood_packets_by_where_they_came_in` is the API's
   `activity[].origin` with keys that say what each count is (heard
-  first-hand by a receiver; first repeated by a SIERRA node; by another
-  node; first repeater unknown). Its `note` must go on saying: an
-  inference from the path; nothing names an author; SIERRA's part can be
-  understated; unknown is not a kind of traffic and no share of local
-  traffic follows while it is large. The route test asserts those words
-  and that "sent by" is absent.
+  first-hand by a receiver; first repeated by a node SIERRA monitors; by
+  another node; first repeater unknown), plus `not_classed`. When the API's
+  `origin` is `null` it is `known: false` with a note that starts
+  `UNKNOWN`, never a block of zeros. Its `note` must go on saying: an
+  inference that can be wrong either way; nothing names an author;
+  "monitors" is not exactly SIERRA's repeaters; a repeater can be misnamed;
+  unknown is not a kind of traffic and no share of local traffic follows;
+  `other` includes SIERRA's own monitoring requests. The route test asserts
+  those words and that "sent by", "understate" and "overstate" are absent.
+  The tool description, `not_published`, the `grid://reference` resource
+  and `landing/mcp.html` all describe the block: change them together.
 - **Reach: a missed check is one message.** `grid_mesh_delivery` with
   `view: "reach"` lists the route's `reach` pairs (`mesh_reach.go`) and
   drops the share-heard figures so the two cannot be confused. The `basis`

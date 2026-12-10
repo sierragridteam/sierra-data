@@ -464,7 +464,7 @@ func (s *Scheduler) clearRetries(ctx context.Context, recs []*meshrelay.GatewayR
 			s.rem.dirty = true
 			logging.Infow(ctx, "Relay radio checks: the declined mark of a radio is removed (checks.retry); the check channel may be "+
 				"written to it again. Take the gateway out of checks.retry now, or the next restart tries once more",
-				"radio", short(g.PinnedPubkey), "gateway", g.Name)
+				"gateway", g.Name)
 		}
 	}
 	for _, radio := range keys(s.rem.st.Declined) {
@@ -538,10 +538,10 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			s.rem.dirty = true
 			if res.ChannelKept {
 				logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot and left it there (keepChannel); "+
-					"it is taken off when checks stop for this radio", "radio", short(node), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
+					"it is taken off when checks stop for this radio", "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
 			} else {
 				logging.Warnw(ctx, "Relay radio checks: the check channel was written to a radio and could not be taken off again; "+
-					"a removal is owed and is tried before anything else", "radio", short(node), "gateway", gw, "slot", res.Slot,
+					"a removal is owed and is tried before anything else", "gateway", gw, "slot", res.Slot,
 					"channel", s.cfg.Channel, "writeAnswered", res.ChannelAdded)
 			}
 		case recorded && i >= 0:
@@ -558,12 +558,12 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 				// Not in our slot (it is looked at first) and in another:
 				// that one is the host's own. Nothing of ours is there.
 				logging.Infow(ctx, "Relay radio checks: the channel we left is gone from its slot and the host has the channel in another; nothing owed",
-					"radio", short(radio), "gateway", gw, "ourSlot", s.rem.st.Owed[i].Slot, "theirSlot", res.Slot)
+					"gateway", gw, "ourSlot", s.rem.st.Owed[i].Slot, "theirSlot", res.Slot)
 				s.rem.drop(radio, s.cfg.Channel)
 			}
 		}
 		if node != radio {
-			logging.Warnw(ctx, "Relay radio checks: the gateway's node is not the radio it pins; nothing reported", "radio", short(radio), "gateway", gw)
+			logging.Warnw(ctx, "Relay radio checks: the gateway's node is not the radio it pins; nothing reported", "gateway", gw)
 			s.saveState(ctx)
 			return
 		}
@@ -572,7 +572,7 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		}
 		if res.ChannelAdded && !res.ChannelLeft {
 			logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot for one send and took it off again",
-				"radio", short(radio), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
+				"gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
 		}
 		if err == nil || res.MaybeSent {
 			s.rem.st.Last[radio] = now
@@ -585,39 +585,39 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		case errors.Is(err, errDeclined):
 			logging.Warnw(ctx, "Relay radio checks: the check channel we left on this radio (keepChannel) is no longer on it: its host "+
 				"deleted it. Taken as a no: the radio sends no checks and no channel is written to it again. To try again, name its "+
-				"gateway in meshRelay.telemetry.checks.retry and restart", "radio", short(radio), "gateway", gw, "channel", s.cfg.Channel)
+				"gateway in meshRelay.telemetry.checks.retry and restart", "gateway", gw, "channel", s.cfg.Channel)
 			return
 		case res.MaybeSent:
 			// The command went to the node and no answer came. Not
 			// reported (see the package comment); said, with what to look
 			// for in the heard records.
 			logging.Warnw(ctx, "Relay radio checks: a check may have been sent (the node's answer never came); not reported",
-				"radio", short(radio), "gateway", gw, "check", id, "hash", res.MaybeHash, "at", res.MaybeSentAt.UTC().Format(time.RFC3339), "error", err)
+				"gateway", gw, "check", id, "at", res.MaybeSentAt.UTC().Format(time.RFC3339), "error", err)
 			return
 		case errors.As(err, &unavailable):
 			// Offline, paused or not this radio's gateway any more: the
 			// radio may be on another gateway that pins it.
-			logging.Debugw(ctx, "Relay radio checks: gateway not available; skipped", "radio", short(radio), "why", unavailable.Code)
+			logging.Debugw(ctx, "Relay radio checks: gateway not available; skipped", "gateway", gw, "why", unavailable.Code)
 			continue
 		case errors.Is(err, meshrelay.ErrBusy):
-			logging.Debugw(ctx, "Relay radio checks: gateway in use; skipped", "radio", short(radio))
+			logging.Debugw(ctx, "Relay radio checks: gateway in use; skipped", "gateway", gw)
 			return
 		case errors.Is(err, meshrelay.ErrNoFreeChannel):
 			if !s.warned[radio] {
 				s.warned[radio] = true
 				logging.Warnw(ctx, "Relay radio checks: the node has no free channel slot for the check channel; it sends no checks "+
-					"(its channels are never overwritten)", "radio", short(radio), "channel", s.cfg.Channel)
+					"(its channels are never overwritten)", "gateway", gw, "channel", s.cfg.Channel)
 			}
 			return
 		case errors.Is(err, meshrelay.ErrLeaseEnded):
-			logging.Infow(ctx, "Relay radio checks: the gateway was taken before the send; nothing was sent", "radio", short(radio))
+			logging.Infow(ctx, "Relay radio checks: the gateway was taken before the send; nothing was sent", "gateway", gw)
 			return
 		default:
-			logging.Warnw(ctx, "Relay radio checks: a send failed before anything was sent; not reported", "radio", short(radio), "error", err)
+			logging.Warnw(ctx, "Relay radio checks: a send failed before anything was sent; not reported", "gateway", gw, "error", err)
 			return
 		}
 		if res.Hash == "" || res.Pubkey != radio {
-			logging.Warnw(ctx, "Relay radio checks: a send returned no usable result; not reported", "radio", short(radio))
+			logging.Warnw(ctx, "Relay radio checks: a send returned no usable result; not reported", "gateway", gw)
 			return
 		}
 		delete(s.warned, radio)
@@ -628,7 +628,7 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			s.pending = append([]Check(nil), s.pending[over:]...)
 		}
 		s.mu.Unlock()
-		logging.Infow(ctx, "Relay radio checks: sent", "radio", short(radio), "check", id)
+		logging.Infow(ctx, "Relay radio checks: sent", "gateway", gw, "check", id)
 		return
 	}
 }

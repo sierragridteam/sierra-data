@@ -867,23 +867,37 @@ func TestMeshDeliveryDescriptionExplainsTheMinimum(t *testing.T) {
 	}
 }
 
+func dlvNamer() *store.MeshHeardOriginNamer {
+	return &store.MeshHeardOriginNamer{
+		PathIsHops: func(route, kind int) bool { return kind != 9 },
+		FirstHop: func(hop string) store.MeshHeardOrigin {
+			switch hop {
+			case "51e2":
+				return store.MeshOriginViaSierra
+			case "07ab":
+				return store.MeshOriginViaOther
+			}
+			return store.MeshOriginUnknown
+		},
+	}
+}
+
+func originSum(a *gridv1.MeshDeliveryActivity) int32 {
+	n := a.GetOrigin().GetNotClassed()
+	for _, c := range []*gridv1.MeshDeliveryOriginCounts{a.GetOrigin().GetChannel(), a.GetOrigin().GetDirect(), a.GetOrigin().GetOther()} {
+		n += c.GetFirstHand() + c.GetViaSierra() + c.GetViaOther() + c.GetUnknown()
+	}
+	return n
+}
+
 // Activity carries the bucket's flood packets by where they came in, and
-// the counts add up to floodPackets in every bucket, an hour nobody could
-// class included.
+// the classes with notClassed add up to floodPackets in every bucket. A
+// bucket none of whose hours is classed has a null origin, never zeros.
 func TestMeshDelivery_ActivityByOrigin(t *testing.T) {
 	s := newTestService(t)
 	s.Now = func() time.Time { return base }
 	dlvNode(t, s, dlvA, "Alpha")
-	s.Store.SetMeshHeardOrigin(func(hop string) store.MeshHeardOrigin {
-		switch hop {
-		case "51e2":
-			return store.MeshOriginViaSierra
-		case "07ab":
-			return store.MeshOriginViaOther
-		}
-		return store.MeshOriginUnknown
-	})
-	h1, h2 := base.Add(-3*time.Hour), base.Add(-2*time.Hour)
+	h1, h2, h3 := base.Add(-3*time.Hour), base.Add(-2*time.Hour), base.Add(-time.Hour)
 	pkt := func(i int, at time.Time, kind, route, size int, path string) store.MeshHeardPacket {
 		hops := 0
 		if size > 0 {
@@ -892,8 +906,23 @@ func TestMeshDelivery_ActivityByOrigin(t *testing.T) {
 		return store.MeshHeardPacket{Idx: i, HeardAt: at.Add(time.Duration(i+1) * time.Minute), Hash: fmt.Sprintf("%016x", at.Unix()+int64(i)),
 			Kind: kind, Route: route, Hops: hops, HashSize: size, Path: path, SNR: 5, RSSI: -90}
 	}
-	dlvRoll(t, s, base,
-		store.MeshHeardWindow{Receiver: dlvA, Boot: "b", Seq: 1, From: h1, To: h2, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+	// The third hour is rolled up first, with no namer: counted, not classed.
+	dlvRoll(t, s, base, store.MeshHeardWindow{Receiver: dlvA, Boot: "b", Seq: 3, From: h3, To: base, ReceivedAt: base.Add(-2 * time.Minute),
+		Packets: []store.MeshHeardPacket{pkt(0, h3, 5, 1, 2, "51e2"), pkt(1, h3, 5, 1, 2, "07ab"), pkt(2, h3, 4, 1, 0, "")}})
+	g := NewGridServer(s)
+	req := &gridv1.GetMeshDeliveryRequest{From: timestamppb.New(base.Add(-4 * time.Hour)), To: timestamppb.New(base)}
+	d, err := g.GetMeshDelivery(rpcBG(), req)
+	require.NoError(t, err)
+	require.Len(t, d.GetActivity(), 1)
+	assert.EqualValues(t, 3, d.GetActivity()[0].GetFloodPackets())
+	assert.Nil(t, d.GetActivity()[0].GetOrigin(), "not classed is null, not zeros")
+
+	// Two more hours arrive and are rolled up with a namer; the third is
+	// not touched (since = now) and stays without classes.
+	s.Store.SetMeshHeardOrigin(dlvNamer())
+	ctx := context.Background()
+	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		{Receiver: dlvA, Boot: "b", Seq: 1, From: h1, To: h2, ReceivedAt: base, Packets: []store.MeshHeardPacket{
 			pkt(0, h1, 5, 1, 0, ""),     // channel text, first-hand
 			pkt(1, h1, 5, 1, 2, "51e2"), // channel text through SIERRA's repeater
 			pkt(2, h1, 5, 0, 2, "07ab"), // channel text through another's (a transport flood)
@@ -902,48 +931,97 @@ func TestMeshDelivery_ActivityByOrigin(t *testing.T) {
 			pkt(5, h1, 2, 2, 2, "51e2"), // a routed direct text: no flood, no origin
 			pkt(6, h1, 4, 1, 0, ""),     // an advert, first-hand
 		}},
-		store.MeshHeardWindow{Receiver: dlvA, Boot: "b", Seq: 2, From: h2, To: h2.Add(time.Hour), ReceivedAt: base, Packets: []store.MeshHeardPacket{
+		{Receiver: dlvA, Boot: "b", Seq: 2, From: h2, To: h3, ReceivedAt: base, Packets: []store.MeshHeardPacket{
 			pkt(0, h2, 5, 1, 2, "51e2"),
 			pkt(1, h2, 4, 1, 3, "abcdef"),
-		}})
-
-	g := NewGridServer(s)
-	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{From: timestamppb.New(base.Add(-4 * time.Hour)), To: timestamppb.New(base)})
+		}}})
 	require.NoError(t, err)
-	require.Len(t, d.GetActivity(), 2)
+	s.Store.SetMeshHeardOrigin(nil)
+	_, err = s.Store.RollupMeshHeard(ctx, base, time.Time{}, base)
+	require.NoError(t, err)
+	d, err = g.GetMeshDelivery(rpcBG(), req)
+	require.NoError(t, err)
+	require.Len(t, d.GetActivity(), 3)
+	for _, a := range d.GetActivity() {
+		assert.Nil(t, a.GetOrigin(), "rolled up with no namer: %s", a.GetStart().AsTime())
+	}
+
+	// The namer is back: the hours with no classes are computed, though
+	// nothing new arrived for them.
+	s.Store.SetMeshHeardOrigin(dlvNamer())
+	_, err = s.Store.RollupMeshHeard(ctx, base, time.Time{}, base)
+	require.NoError(t, err)
+	d, err = g.GetMeshDelivery(rpcBG(), req)
+	require.NoError(t, err)
+	require.Len(t, d.GetActivity(), 3)
 	first := d.GetActivity()[0]
 	assert.EqualValues(t, 6, first.GetFloodPackets())
 	assert.EqualValues(t, 2, first.GetDirectPackets(), "flooded or routed")
 	o := first.GetOrigin()
+	require.NotNil(t, o)
 	assert.EqualValues(t, []int32{1, 1, 1, 1}, []int32{o.GetChannel().GetFirstHand(), o.GetChannel().GetViaSierra(), o.GetChannel().GetViaOther(), o.GetChannel().GetUnknown()})
 	assert.EqualValues(t, 1, o.GetDirect().GetViaSierra(), "only the flooded one")
 	assert.EqualValues(t, 1, o.GetOther().GetFirstHand())
-	sum := func(a *gridv1.MeshDeliveryActivity) int32 {
-		var n int32
-		for _, c := range []*gridv1.MeshDeliveryOriginCounts{a.GetOrigin().GetChannel(), a.GetOrigin().GetDirect(), a.GetOrigin().GetOther()} {
-			n += c.GetFirstHand() + c.GetViaSierra() + c.GetViaOther() + c.GetUnknown()
-		}
-		return n
-	}
+	assert.EqualValues(t, 0, o.GetNotClassed())
 	for _, a := range d.GetActivity() {
-		assert.Equal(t, a.GetFloodPackets(), sum(a), "bucket %s", a.GetStart().AsTime())
+		require.NotNil(t, a.GetOrigin())
+		assert.Equal(t, a.GetFloodPackets(), originSum(a), "bucket %s", a.GetStart().AsTime())
 	}
 
 	// One bucket for the window: the hours' classes summed.
-	d, err = g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{From: timestamppb.New(base.Add(-4 * time.Hour)), To: timestamppb.New(base),
-		Bucket: gridv1.MeshDeliveryBucketSize_WINDOW})
+	req.Bucket = gridv1.MeshDeliveryBucketSize_WINDOW
+	d, err = g.GetMeshDelivery(rpcBG(), req)
 	require.NoError(t, err)
 	require.Len(t, d.GetActivity(), 1)
 	w := d.GetActivity()[0]
-	assert.EqualValues(t, 8, w.GetFloodPackets())
-	assert.EqualValues(t, 2, w.GetOrigin().GetChannel().GetViaSierra())
+	assert.EqualValues(t, 11, w.GetFloodPackets())
+	assert.EqualValues(t, 3, w.GetOrigin().GetChannel().GetViaSierra())
 	assert.EqualValues(t, 1, w.GetOrigin().GetOther().GetUnknown())
-	assert.Equal(t, w.GetFloodPackets(), sum(w))
+	assert.Equal(t, w.GetFloodPackets(), originSum(w))
+}
 
-	// An hour with no classes on record is unknown, never short.
-	lone := deliveryActivity([]store.MeshHeardHour{{Receiver: dlvA, Hour: h2, NetworkMessages: 2}}, nil,
-		func(t time.Time) time.Time { return t })
-	require.Len(t, lone, 1)
-	assert.EqualValues(t, 2, lone[0].GetOrigin().GetOther().GetUnknown())
-	assert.Equal(t, lone[0].GetFloodPackets(), sum(lone[0]))
+// What deliveryActivity does with hours whose classes are missing or do
+// not add up: their packets are notClassed, never moved into a class, and
+// a bucket with no classed hour has no origin block.
+func TestDeliveryActivity_HoursWithoutUsableClasses(t *testing.T) {
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	same := func(t time.Time) time.Time { return t }
+	day := func(t time.Time) time.Time { return t.Truncate(24 * time.Hour) }
+	row := func(at time.Time, flood int) store.MeshHeardHour {
+		return store.MeshHeardHour{Receiver: "aa", Hour: at, NetworkMessages: flood}
+	}
+	classes := func(at time.Time, firstHand, viaSierra int) store.MeshHeardOriginHour {
+		return store.MeshHeardOriginHour{Hour: at, Channel: store.MeshHeardOriginCounts{FirstHand: firstHand, ViaSierra: viaSierra}}
+	}
+	ctx := context.Background()
+
+	// More classes than flood packets (rows from different rollups): the
+	// hour is not classed.
+	out := deliveryActivity(ctx, []store.MeshHeardHour{row(h, 2)}, []store.MeshHeardOriginHour{classes(h, 3, 2)}, same)
+	require.Len(t, out, 1)
+	assert.Nil(t, out[0].GetOrigin())
+	assert.EqualValues(t, 2, out[0].GetFloodPackets())
+	// Fewer: the same. Nothing is topped up with unknowns.
+	out = deliveryActivity(ctx, []store.MeshHeardHour{row(h, 5)}, []store.MeshHeardOriginHour{classes(h, 1, 1)}, same)
+	assert.Nil(t, out[0].GetOrigin())
+	// No row at all for an hour with flood packets.
+	out = deliveryActivity(ctx, []store.MeshHeardHour{row(h, 2)}, nil, same)
+	assert.Nil(t, out[0].GetOrigin())
+	// An hour somebody listened through and heard nothing has classes: none.
+	out = deliveryActivity(ctx, []store.MeshHeardHour{row(h, 0)}, nil, same)
+	require.NotNil(t, out[0].GetOrigin())
+	assert.EqualValues(t, 0, originSum(out[0]))
+	// In a bucket of several hours the classed ones are given and the rest
+	// counted as notClassed.
+	out = deliveryActivity(ctx,
+		[]store.MeshHeardHour{row(h, 5), row(h.Add(time.Hour), 4), row(h.Add(2*time.Hour), 7)},
+		[]store.MeshHeardOriginHour{classes(h, 2, 3), classes(h.Add(time.Hour), 9, 9)}, day)
+	require.Len(t, out, 1)
+	o := out[0].GetOrigin()
+	require.NotNil(t, o)
+	assert.EqualValues(t, 2, o.GetChannel().GetFirstHand())
+	assert.EqualValues(t, 3, o.GetChannel().GetViaSierra())
+	assert.EqualValues(t, 0, o.GetChannel().GetUnknown()+o.GetOther().GetUnknown(), "nothing is shifted into unknown")
+	assert.EqualValues(t, 11, o.GetNotClassed())
+	assert.Equal(t, out[0].GetFloodPackets(), originSum(out[0]))
 }

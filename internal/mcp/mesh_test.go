@@ -1718,3 +1718,20 @@ func TestMeshDelivery_WidensToTheContainingPlace(t *testing.T) {
 		t.Errorf("res = %v", res)
 	}
 }
+
+// With no origin block from the API (a window not classed yet) the tool
+// says unknown in words, never a block of zeros.
+func TestDeliveryOriginUnknownIsSaid(t *testing.T) {
+	got := deliveryOrigin(nil).(map[string]interface{})
+	if got["known"] != false || !strings.HasPrefix(got["note"].(string), "UNKNOWN") {
+		t.Errorf("origin = %v", got)
+	}
+	if _, has := got["channel_text"]; has {
+		t.Errorf("counts given for an origin that is not known: %v", got)
+	}
+	known := deliveryOrigin(map[string]interface{}{"channel": map[string]interface{}{"viaSierra": 2.0}, "notClassed": 3.0}).(map[string]interface{})
+	if known["known"] != true || known["not_classed"] != 3 ||
+		known["channel_text"].(map[string]interface{})["first_repeated_by_a_node_sierra_monitors"] != 2 {
+		t.Errorf("origin = %v", known)
+	}
+}

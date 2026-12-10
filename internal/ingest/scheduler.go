@@ -583,27 +583,35 @@ const heardQuietAfter = time.Hour
 // the other radios recorded (store ComputeMeshCheckResults); its results
 // outlive the raw rows.
 //
-// Before either, the rows of radios in grid.meshcore.heardForget are
-// removed (the ingest drops their new ones). Retired radios keep theirs.
+// Before either, and whatever happens to them, the rows of radios in
+// grid.meshcore.heardForget are removed (the ingest drops their new ones).
+// Retired radios keep theirs.
 func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours int, packets, windows, purged int64) {
 	if s.meshMaint.HeardRetention <= 0 {
 		return 0, 0, 0, 0
 	}
 	s.logHeardStream(ctx, now)
-	// Before anything recomputes an hour (the purge does too): whose
-	// repeater a flood first came through is read off the mesh nodes
-	// stored now (heard_origin.go). Without them nothing is rolled up or
-	// pruned this tick; the next one covers it.
-	if err := s.setHeardOriginNamer(ctx); err != nil {
-		logging.Errorw(ctx, "Mesh maintenance: reading the stored mesh nodes for the heard packets' origin failed; "+
-			"nothing is rolled up or pruned this tick", "error", err)
-		return 0, 0, 0, 0
-	}
+	// The purge first, whatever else happens this tick: a host asked for
+	// the record to go. It recomputes the other receivers' hours; if that
+	// part fails, the rollup below starts over from every hour still raw.
 	if raw, hourly, err := s.store.PurgeMeshHeardReceivers(ctx, s.meshMaint.HeardForget, now); err != nil {
-		logging.Errorw(ctx, "Mesh maintenance: removing forgotten radios' heard packets failed", "error", err)
+		logging.Errorw(ctx, "Mesh maintenance: removing forgotten radios' heard packets failed", "error", err, "rawRows", raw, "hourlyRows", hourly)
+		purged = raw + hourly
+		s.heardRolledAt = time.Time{}
 	} else if purged = raw + hourly; purged > 0 {
 		logging.Infow(ctx, "Mesh maintenance: removed the heard-packet record of radios in grid.meshcore.heardForget",
 			"radios", len(s.meshMaint.HeardForget), "rawRows", raw, "hourlyRows", hourly)
+	}
+	// Whose repeater a flood first came through is read off the mesh nodes
+	// stored now (heard_origin.go), and only when there is a raw record to
+	// class: a Grid nobody reports heard packets to reads no mesh events
+	// here. A namer that cannot be built costs the origin of this tick's
+	// hours and nothing else.
+	if held, err := s.store.MeshHeardHasRaw(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: looking for raw heard rows failed", "error", err)
+		s.store.SetMeshHeardOrigin(nil)
+	} else if held {
+		s.setHeardOriginNamer(ctx, now)
 	}
 	// A floor ahead of the clock (a prune that ran while the clock was
 	// wrong, or rows stamped in the future) means the hours from now to the

@@ -294,6 +294,7 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
 		dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 20)...), dlvWin(dlvC, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 22)...)})
 	require.NoError(t, err)
+	s.Store.SetMeshHeardOrigin(dlvNamer()) // activity[].origin and its REQUIRED kinds
 	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
 	require.NoError(t, err)
 	// A radio check another listed radio sent while that one listened.

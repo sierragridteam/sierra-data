@@ -283,7 +283,7 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 			logging.Errorw(ctx, "Relay radio checks: GIVING UP on a check channel put on a radio: it has not been seen in place for 30 days "+
 				"(the radio stopped sending checks, or no gateway has it). If the radio is still in use, the channel may still be in "+
 				"the slot named; tell its host",
-				"radio", short(o.Radio), "gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
+				"gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
 				"lastSeenInPlace", seen.UTC().Format(time.RFC3339), "confirmed", o.Confirmed, "kept", o.Kept)
 			r.drop(o.Radio, o.Channel)
 		}
@@ -340,7 +340,7 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 			switch {
 			case res.Removed:
 				logging.Infow(ctx, "Relay radio checks: took the check channel off a radio",
-					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "owedSince", o.Since.UTC().Format(time.RFC3339), "wasKept", o.Kept)
+					"gateway", gw, "slot", o.Slot, "owedSince", o.Since.UTC().Format(time.RFC3339), "wasKept", o.Kept)
 			case res.Present:
 				// The channel is there and it cannot be said to be ours:
 				// the write was never answered, or it has not been seen
@@ -348,11 +348,11 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 				logging.Warnw(ctx, "Relay radio checks: a radio has the check channel in the slot we wrote, and it cannot be told from its "+
 					"host's own (our write was never answered, or we have not seen it in place for more than a period); it is LEFT "+
 					"there and no longer tracked. Tell the host: with it the node takes in every other gateway's checks as channel messages",
-					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "channel", o.Channel, "writtenAt", o.Since.UTC().Format(time.RFC3339),
+					"gateway", gw, "slot", o.Slot, "channel", o.Channel, "writtenAt", o.Since.UTC().Format(time.RFC3339),
 					"writeAnswered", o.Confirmed, "lastSeenInPlace", o.Verified.UTC().Format(time.RFC3339))
 			default:
 				logging.Infow(ctx, "Relay radio checks: the check channel is not on the radio (the slot does not hold it); nothing owed",
-					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot)
+					"gateway", gw, "slot", o.Slot)
 			}
 			done = true
 			break
@@ -366,7 +366,7 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 			r.warned[o.Radio] = now
 			logging.Warnw(ctx, "Relay radio checks: the check channel is still on a host's radio and could not be taken off; "+
 				"tried again every minute, and the radio sends no checks meanwhile",
-				"radio", short(o.Radio), "gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
+				"gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
 				"owedSince", o.Since.UTC().Format(time.RFC3339), "why", why)
 		}
 	}
