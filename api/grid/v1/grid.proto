@@ -2438,8 +2438,15 @@ service GridService {
   // `activity` is what all receivers heard together, network-wide, whatever
   // `place` is. Direct text packets are counted only: nothing here says who
   // sent one or to whom. Whether a packet started in SIERRA's area or passed
-  // through, and whether one sent from a place reaches another, are not
-  // published.
+  // through is not published.
+  //
+  // `reach` is the one figure here about what was SENT: radio checks, short
+  // test messages a gateway radio sends a few times a day, and whether each
+  // other gateway radio received them. It is empty until checks are turned
+  // on. A check is one message on one path at one moment, and there are few
+  // a day: see `MeshDeliveryReach` before reading a missed check as a
+  // broken link. Nothing else says whether a message sent from one place
+  // reaches another.
   //
   // `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
   // or its number (1, 2, 3); lower case is refused.
@@ -2564,6 +2571,70 @@ message MeshDelivery {
   // many packets while the radio listened, in the bucket (20). Under it
   // `shareHeard` is `null` and `otherPackets` says how few there were.
   int32 min_compared_packets = 11 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "20"}];
+  // Radio checks: for each pair of gateway radios, how many of the test
+  // messages one sent in the window the other received. One entry per
+  // ordered pair (sender, receiver) of listed radios in which the sender
+  // sent at least one check between `from` and `to`; with `place`, the
+  // pairs with EITHER radio in scope (`senderInScope`, `receiverInScope`
+  // say which). Not bucketed: one figure per pair for the whole window.
+  // Empty while checks are off, which they are until hosts agree to their
+  // radios transmitting.
+  repeated MeshDeliveryReach reach = 12;
+  // `shareDelivered` is given only when at least this many of a pair's
+  // checks have a known outcome, heard or missed (3).
+  int32 min_reach_checks = 13 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "3"}];
+}
+
+// MeshDeliveryReach is what one gateway radio received of the radio checks
+// another sent: short test messages on a hashtag channel, a few a day, sent
+// through the mesh like any channel message. Unlike `shareHeard`, this is a
+// share of what was SENT: the Grid knows each check went out.
+//
+// Read it narrowly. A check is one message, on whatever path the mesh gave
+// it, at one moment; a missed check is that message not arriving, not a
+// broken link, and with a few checks a day a pair has few to go on.
+// A check counts as `missed` only when the receiver was listening from the
+// send until a minute after it and lost no record then. Otherwise it is
+// `unknown`: the receiver was not listening (someone was using the gateway,
+// it was offline), its record of that time is incomplete, or its record has
+// not reached the Grid yet. Unknown is never "not delivered". The direction
+// matters: A reaching B says nothing of B reaching A.
+message MeshDeliveryReach {
+  // The sending radio's mesh node id, `meshcore:{public key}`.
+  string sender = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71\""}];
+  // Its node's advertised name. Never a gateway's name.
+  string sender_name = 2;
+  // The receiving radio's mesh node id.
+  string receiver = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"meshcore:5d1f6c0b0e7a4f0f8e2f3b7c9a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d\""}];
+  // Its node's advertised name.
+  string receiver_name = 4;
+  // Checks the sender sent in the window. `heard + missed + unknown`.
+  int32 checks = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "8"}];
+  // Checks the receiver recorded.
+  int32 heard = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "6"}];
+  // Checks the receiver was listening through and has no record of.
+  int32 missed = 7 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1"}];
+  // Checks with no known outcome. Not misses.
+  int32 unknown = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1"}];
+  // `heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is
+  // under `minReachChecks`: unknown, not zero.
+  google.protobuf.DoubleValue share_delivered = 9 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.857"}];
+  // The median number of repeaters the first copy received had crossed,
+  // over the heard checks (0 is heard directly). `null` when none was heard.
+  google.protobuf.DoubleValue median_hops = 10 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "2"}];
+  // The median time from the send to the first copy received, in
+  // milliseconds, over the heard checks. Both ends are the relay's clock,
+  // and the send time is cut to the second, so read it to the second.
+  // `null` when none was heard.
+  google.protobuf.Int32Value median_delay_ms = 11 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1800"}];
+  // When the newest of these checks was sent.
+  google.protobuf.Timestamp last_sent_at = 12 [(google.api.field_behavior) = REQUIRED];
+  // Whether the sender is in the request's `place` scope. `true` without
+  // `place`.
+  bool sender_in_scope = 13;
+  // Whether the receiver is in the request's `place` scope. `true` without
+  // `place`.
+  bool receiver_in_scope = 14;
 }
 
 // MeshDeliveryScope says which receivers a request's `place` kept.

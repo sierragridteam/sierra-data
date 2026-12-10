@@ -178,6 +178,36 @@ type MeshRelayTelemetryConfig struct {
 	// path and signal, never content, the receiver named by its radio only,
 	// ExcludeGateways left out. Off until hosts have been told.
 	Heard bool `koanf:"heard"`
+	// Checks has each gateway's radio send a few short test messages a day
+	// (internal/relaychecks). Off by default, and it stays off until hosts
+	// have agreed to their radios transmitting for SIERRA.
+	Checks MeshRelayChecksConfig `koanf:"checks"`
+}
+
+// MeshRelayChecksConfig is meshRelay.telemetry.checks: radio checks, the
+// one thing here that TRANSMITS from a host's radio on a schedule. Each
+// paired, non-excluded gateway's radio sends PerDay short messages a day
+// on a hashtag channel, at background priority (a gateway in use, paused
+// or offline skips that send), and the relay tells the Grid each one sent
+// (the mesh.check stream) so it can say which other gateway radios
+// received it. Needs Heard on to be of any use: the receivers' records are
+// what a check is matched with.
+type MeshRelayChecksConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// Channel is the hashtag channel, "#" included ("#sierra-test" when
+	// empty). Its key derives from its name, so anyone can read it; the
+	// message is a fixed prefix and a random id. It is added to a node
+	// only into a free channel slot.
+	Channel string `koanf:"channel"`
+	// PerDay is how many checks each radio sends a day (4 when 0; at most 24).
+	PerDay int `koanf:"perDay"`
+	// QuietStart and QuietEnd ("HH:MM", in TimeZone) bound a daily stretch
+	// in which nothing is sent; it may cross midnight. Both empty: none.
+	QuietStart string `koanf:"quietStart"`
+	QuietEnd   string `koanf:"quietEnd"`
+	// TimeZone is the IANA zone the quiet hours are read in
+	// ("America/Los_Angeles" when empty).
+	TimeZone string `koanf:"timeZone"`
 }
 
 // Enabled reports whether the poller has everything it needs to run.

@@ -204,8 +204,9 @@ curl -s http://localhost:8181/api/v1/events?layer=road_incident | jq .
   (`internal/pushingest`) — the sole authenticated route (bearer token per
   reporter, hash-only in config). Streams today: `mesh.repeater` (operator
   repeater telemetry), `mesh.packet` (forwarded adverts), `burn.line` (county
-  burn-day readings) and `mesh.heard` (what the relay's gateway radios
-  received). None writes events: mesh buffers in memory, burn and heard stage
+  burn-day readings), `mesh.heard` (what the relay's gateway radios
+  received) and `mesh.check` (the radio checks those radios sent). None
+  writes events: mesh buffers in memory, burn and heard stage
   store rows, and the ingest scheduler remains the only writer of events. It stays browser-unreachable
   cross-origin because `corsAllowMethods: [GET]` denies the POST preflight.
   Do not add POST to that list.
@@ -1019,6 +1020,54 @@ signal; never a payload. The rules:
   bridge and is gone: everything queued on a crash or kill, and on a clean
   stop whatever did not fit in those seconds, which after a Grid outage is
   most of a full queue.
+
+**Radio checks** (`internal/relaychecks`, `meshRelay.telemetry.checks`,
+**off, and it stays off until hosts have agreed to their radios
+transmitting for SIERRA**): each paired gateway's radio sends a short
+message on a hashtag channel (`#sierra-test`) `perDay` (4) times a day, and
+the relay reports each one sent to the Grid's `mesh.check` stream: check id,
+sending radio's key, time, packet hash, never the text. The Grid matches the
+hash with what the other radios recorded (`mesh.heard`, so checks without
+`heard` measure nothing) and publishes `reach` on `GET /api/v1/mesh/delivery`.
+This is the one thing the relay does that transmits from a host's radio on
+a schedule and writes to a host's node (a channel slot). The rules:
+
+- **Background priority, and no catching up.** `Relay.SendChannelCheck`
+  takes a background lease: a gateway in use is `ErrBusy`, a paused or
+  offline one an `UnavailableError`, and that send is skipped. A send is
+  tried once, within a minute of when it is due; one due before the
+  scheduler started or that the loop reached late is skipped too. So a
+  restart, an outage or a long lease never ends in a burst.
+- **Exclusions are the poller's** (`relaytelemetry.Excluded`): an excluded
+  gateway never sends, through any gateway pinning its radio, and a check
+  its radio sent before it was excluded is dropped before the next report.
+  The gateway list is read every step; if it cannot be read nothing is sent
+  or reported.
+- **One radio, one minute.** Sends are spread over the day: each radio has
+  an offset into the cycle (24 h / `perDay`), a whole number of 2-minute
+  places taken from its key, and no two radios share a place (`Offsets`).
+- **The text names nobody**: `sierra check <8 hex>`. The node puts its own
+  advertised name in front, as on any channel message; the hashtag
+  channel's key derives from its name, so anyone can read it.
+- **A host's channels are never overwritten.** The channel goes into the
+  node's first empty slot and stays; a node with none sends no checks
+  (logged once).
+- **Only a send that returned is reported.** The packet hash is computed
+  by the relay (the node answers a send with OK only), and it is empty on
+  every error: a lease taken mid-send (`ErrLeaseEnded`) reports nothing,
+  because whether the node transmitted is not known.
+- **Airtime** (from the LoRa formula, not measured): about 55 bytes, 0.2 s
+  at SF7/62.5 kHz to 0.6 s at SF11/250 kHz, so 1 to 2.5 s a day per
+  gateway radio at 4 a day; each repeater that carries the flood sends it
+  once more. `prefab.yaml` has the sum for the whole mesh.
+- Reports wait in memory (200 at most, 5 days) and are posted each minute
+  until a 202; a stop makes one last attempt. Lost on a crash: the checks
+  sent and not yet reported, which then count for nothing.
+- **Not tried on a radio.** The packet hash and the hashtag key are derived
+  from the MeshCore source (`companion-v1.19.0`) and its documented test
+  vector, in sierra-meshrelay (`meshproto/grouptext.go`). If a firmware
+  builds the packet differently, every check reads as missed or unknown
+  for every receiver: look for that before believing a mesh-wide miss.
 
 The relay has ONE listener (`listener` in `cmd/mesh-relay/main.go`) routing
 pushes to the poller and heard records to the forwarder; the forwarder

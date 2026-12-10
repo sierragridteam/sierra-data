@@ -1593,3 +1593,29 @@ Things that differ from the other streams, on purpose:
   retention less a day.
 - Storing is idempotent on `(receiver, boot, seq)` and `idx`, and `accepted`
   counts messages staged or already held, so a retried report reads the same.
+
+### And a fourth: `mesh.check` (2026-12-10)
+
+`mesh.check` (`internal/pushingest/check.go`) is the relay telling the Grid
+that a gateway's radio sent a radio check: id, sending radio, time, packet
+hash, channel name, never the text. It stages rows in `mesh_checks`, writes
+no event and has no poller; `heardMaintenance` matches each check with the
+raw heard rows (`ComputeMeshCheckResults`) between the rollup and the
+prune, and a failure there skips the prune as a failed rollup does.
+
+- **Its own stream, not a list on the `mesh.heard` report.** That stream's
+  contract is built for a firehose that must never be refused over one
+  message and is drained from a queue under back-pressure; four checks a
+  day per radio need none of it, and a `checks` list would have meant
+  reports with no messages and a second queue inside the forwarder. Same
+  reporter and token; the grant is `mesh.check` on the `relay` reporter.
+- It follows `mesh.heard` where the relay depends on it: a bad check is
+  skipped with a warning, a well-formed report is a 202 even with nothing
+  taken, too many checks is a 413, a store failure a 503 with
+  `Retry-After`, and storing is idempotent on the check id.
+- It uses `WithMeshHeard`'s radios and age limit: nothing is taken from a
+  retired or forgotten radio, and a check sent longer ago than the raw
+  rows are kept (less a day) is refused, since nothing could match it.
+- It touches no health: not the reporter's `/sources` row, not the heard
+  stream's. A refused report shows in the request log and the relay's log.
+- The contract both ends read is `internal/meshcheck`.

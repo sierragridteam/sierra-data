@@ -574,6 +574,10 @@ const heardQuietAfter = time.Hour
 // counts it had, also after the retention is raised. The first run of a
 // writer term recomputes every hour still held raw.
 //
+// Between the two, each radio check still held raw is matched with what
+// the other radios recorded (store ComputeMeshCheckResults); its results
+// outlive the raw rows.
+//
 // Before either, the rows of radios in grid.meshcore.heardForget are
 // removed (the ingest drops their new ones). Retired radios keep theirs.
 func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours int, packets, windows, purged int64) {
@@ -627,6 +631,15 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 		return 0, 0, 0, purged
 	}
 	s.heardRolledAt = now
+	// Radio checks are matched with the raw rows before any are pruned,
+	// for the same reason the rollup runs first; a failure skips the prune
+	// too, or a check's records could go before it was ever looked at.
+	if checks, written, err := s.store.ComputeMeshCheckResults(ctx, now); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: matching radio checks with heard packets failed; raw rows are not pruned until it succeeds", "error", err)
+		return hours, 0, 0, purged
+	} else if written > 0 {
+		logging.Infow(ctx, "Mesh maintenance: radio check results", "checks", checks, "written", written)
+	}
 	packets, windows, _, err = s.store.PruneMeshHeard(ctx, cutoff)
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning heard packets failed", "error", err)

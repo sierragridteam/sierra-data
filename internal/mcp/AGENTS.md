@@ -43,7 +43,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_path` | `/mesh/path` |
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
-| `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location) |
+| `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location); `view: "reach"` reads the same answer's `reach` |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -119,6 +119,15 @@ its data that it is not one.
   keep it, the hand-written bodies in `mesh_test.go` go on passing after an
   API field is renamed. The tool computes nothing but wording: every figure is the
   API's `WINDOW` bucket.
+- **Reach: a missed check is one message.** `grid_mesh_delivery` with
+  `view: "reach"` lists the route's `reach` pairs (`mesh_reach.go`) and
+  drops the share-heard figures so the two cannot be confused. The `basis`
+  must go on saying: a check is one message on one path at one moment and
+  a miss is not a broken link; there are few a day; unknown (the receiver
+  was not listening) is never "not delivered"; a share is null under the
+  API's `minReachChecks`; direction matters; it is about two radios, not
+  their towns. No pairs is `UNKNOWN` (checks may be off), never "nothing
+  gets through". The route test asserts those words.
 - A node is never named by its key alone: name plus `short_id` (the first 8
   hex), the full key only as `id` or in a `url`. A relay the catalogue does
   not hold is "uncatalogued node {short id}".

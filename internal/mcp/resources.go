@@ -28,7 +28,7 @@ Public, read-only, keyless hazard/road/weather data for the central Sierra
 - grid_mesh_path(from, to, window?, radius_km?) — an observed route between two nodes or places, hop by hop, with a second route when there is one.
 - grid_mesh_telemetry(node, hours?) — a monitored node's battery, temperature and noise-floor trend.
 - grid_mesh_changes(location?, hours?) — nodes first recorded, expired, back, renamed, or read through a different gateway.
-- grid_mesh_delivery(location?, hours?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts.
+- grid_mesh_delivery(location?, hours?, view?) — how well each gateway radio hears the mesh (its share of what the other receivers heard while it listened), each place's best and worst, and the network's packet counts. view=reach: radio checks between pairs of gateway radios (of the few test messages one sent a day, how many the other received); empty while checks are off.
 - search(query) / fetch(id) — the generic pair some clients require by name; thin forms of grid_search and grid_event. Prefer the grid_* tools when you can call them.
 
 ## Severity scale (rank 0–4)
@@ -96,6 +96,14 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   to compare with can mean they hear traffic that radio is not placed to
   hear, not a fault; a place has a best and a worst, not one number. It does not say whether a packet sent from one place arrives
   at another.
+- "Does a message from <radio A> get to <radio B>?" — grid_mesh_delivery with
+  view=reach. Radio checks: a few test messages a day per gateway radio, and
+  whether each other gateway radio recorded them. A missed check is ONE
+  message on one path at one moment, never "the link is down"; unknown (the
+  receiver was not listening) is never "not delivered"; a share needs at
+  least three checks with a known outcome; A to B says nothing of B to A;
+  and it is about two radios, not the towns they are in. No checks in the
+  window usually means checks are switched off.
 - "Which nodes cover <place>?" — grid_mesh_status with the place and show=all.
   It lists nodes located in or near the place; radio coverage is not modelled.
 - grid_events with layer=mesh still lists the raw node records (one INFO row

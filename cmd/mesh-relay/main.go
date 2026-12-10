@@ -27,12 +27,14 @@ import (
 	"runtime/debug"
 	"sync"
 	"time"
+	_ "time/tzdata" // the checks' quiet hours are read in a named zone; the image has no zoneinfo
 
 	"github.com/dpup/prefab"
 	"github.com/dpup/prefab/logging"
 
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/handoff"
+	"github.com/sierragridteam/sierra-data/internal/relaychecks"
 	"github.com/sierragridteam/sierra-data/internal/relayheard"
 	"github.com/sierragridteam/sierra-data/internal/relaytelemetry"
 
@@ -246,11 +248,57 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 			return fmt.Errorf("meshRelay.telemetry.gridUrl %q must be an http(s) URL", t.GridURL)
 		}
 	}
+	if t.Checks.Enabled {
+		cc, err := checksConfigFrom(t)
+		if err == nil {
+			err = cc.Validate()
+		}
+		if err != nil {
+			return fmt.Errorf("meshRelay.telemetry.checks: %w", err)
+		}
+		if !t.Heard {
+			logging.Warn(ctx, "Relay radio checks are on but meshRelay.telemetry.heard is off: "+
+				"checks will be sent and nothing will record whether they arrive")
+		}
+	}
 	if !t.Enabled() {
 		logging.Infow(ctx, "Relay telemetry poller off: no ingest token "+
 			"(PF__MESH_RELAY__TELEMETRY__INGEST_TOKEN) or gridUrl", "repeaters", t.Repeaters)
 	}
 	return nil
+}
+
+// checksConfigFrom maps meshRelay.telemetry.checks onto the scheduler's
+// settings: the quiet hours parsed, the time zone loaded.
+func checksConfigFrom(t config.MeshRelayTelemetryConfig) (relaychecks.Config, error) {
+	c := t.Checks
+	out := relaychecks.Config{Channel: c.Channel, PerDay: c.PerDay, ExcludeGateways: t.ExcludeGateways,
+		GatewayStaleAfter: t.GatewayStaleAfter, GridURL: t.GridURL, IngestToken: t.IngestToken}
+	zone := c.TimeZone
+	if zone == "" {
+		zone = "America/Los_Angeles"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return out, fmt.Errorf("timeZone %q: %w", c.TimeZone, err)
+	}
+	out.Location = loc
+	if (c.QuietStart == "") != (c.QuietEnd == "") {
+		return out, errors.New("quietStart and quietEnd go together")
+	}
+	if c.QuietStart != "" {
+		for _, p := range []struct {
+			s   string
+			dst *int
+		}{{c.QuietStart, &out.QuietStart}, {c.QuietEnd, &out.QuietEnd}} {
+			at, err := time.Parse("15:04", p.s)
+			if err != nil {
+				return out, fmt.Errorf("quiet hour %q must be HH:MM", p.s)
+			}
+			*p.dst = at.Hour()*60 + at.Minute()
+		}
+	}
+	return out, nil
 }
 
 // startTelemetry starts the poller when it is configured.
@@ -283,6 +331,13 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 	if l.push != nil || l.heard != nil {
 		relay.SetListener(l)
 	}
+	var checks *relaychecks.Scheduler
+	if a.telemetry.Checks.Enabled {
+		// Validated at startup (checkTelemetry).
+		if cc, err := checksConfigFrom(a.telemetry); err == nil {
+			checks = relaychecks.New(cc, relay, st)
+		}
+	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
@@ -304,6 +359,20 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 				}
 			}()
 			l.heard.Run(ctx)
+		}()
+	}
+	if checks != nil {
+		// It reads relay.db and leases gateways like the poller, so it
+		// stops with it.
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logging.Errorw(a.ctx, "Relay radio checks panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			checks.Run(ctx)
 		}()
 	}
 	go func() {

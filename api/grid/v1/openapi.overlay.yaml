@@ -1132,6 +1132,43 @@ spec:
           cleaned_transcription: {type: string}
           confidence: {type: integer, minimum: 0, maximum: 100}
           observed_at: {type: string, format: date-time, description: "When the line was called. Required; future stamps are clamped."}
+      MeshCheckReport:
+        type: object
+        description: |
+          `mesh.check` (schema_version 1): the radio checks the mesh relay
+          sent (no other reporter is granted the stream). A check is a short
+          test message a gateway's radio transmitted on a hashtag channel;
+          the report says that it went out, when, and the packet's hash, so
+          that the Grid can look for it in what the other gateway radios
+          recorded (`mesh.heard`). The message's text is not part of the
+          report. The sender is its radio's public key; no gateway is named.
+
+          Storing is idempotent on `id`: a check sent again stores nothing
+          new and the first copy stands, so a retry is always safe. A check
+          with something wrong (an id, key or hash that is not hex, a
+          `sent_at` in the future or older than the heard record is kept) is
+          skipped with a warning and the rest are stored; a well-formed
+          report is answered `202` even when every check was skipped. A
+          `400` is the envelope or the server. More than 200 checks is a
+          `413`. When the report could not be stored the answer is `503`
+          with `Retry-After`: keep it and send it again. The results are
+          published as `reach` on `GET /api/v1/mesh/delivery`.
+        required: [schema_version, checks]
+        properties:
+          schema_version: {type: integer, enum: [1]}
+          generated_at: {type: string, format: date-time}
+          checks:
+            type: array
+            maxItems: 200
+            items:
+              type: object
+              required: [id, sender, sent_at, hash, channel]
+              properties:
+                id: {type: string, description: "The relay's id for the check: 8 to 32 lowercase hex characters."}
+                sender: {type: string, description: "The sending radio's full public key, 64 hex characters."}
+                sent_at: {type: integer, format: int64, description: "When the radio was given the message, unix milliseconds by the relay's clock."}
+                hash: {type: string, description: "The packet's hash as a receiving radio records it: 16 lowercase hex characters."}
+                channel: {type: string, description: "The hashtag channel's name, `#` included."}
       MeshHeardReport:
         type: object
         description: |
@@ -1161,7 +1198,8 @@ spec:
           send it again in smaller reports. This stream's rate
           limit is one accepted report per 5 seconds, or the reporter's
           minimum interval if that is shorter.
-          Records are staged durably and are not published by any route yet.
+          Records are staged durably; `GET /api/v1/mesh/delivery` publishes
+          hourly figures computed from them, never the records.
           When the report could not be stored the answer is `503` with
           `Retry-After`: keep it and send it again.
         required: [schema_version, messages]
@@ -1589,8 +1627,8 @@ spec:
           - name: stream
             in: path
             required: true
-            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport)."
-            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line, mesh.heard]}
+            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport). `mesh.check`: the radio checks gateway radios sent, from the mesh relay only (MeshCheckReport)."
+            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line, mesh.heard, mesh.check]}
           - name: preflight
             in: query
             required: false
@@ -1607,6 +1645,7 @@ spec:
                   - {$ref: "#/components/schemas/MeshPacketReport"}
                   - {$ref: "#/components/schemas/BurnLineReport"}
                   - {$ref: "#/components/schemas/MeshHeardReport"}
+                  - {$ref: "#/components/schemas/MeshCheckReport"}
               examples:
                 mesh.repeater:
                   summary: mesh.repeater - one node read, one unreachable
@@ -1626,6 +1665,10 @@ spec:
                   value: {"schema_version": 1, "generated_at": "2026-12-10T12:10:30Z", "messages": [
                     {"receiver": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609", "boot": "b-1796904000", "seq": 42, "from": 1796904000000, "to": 1796904600000, "lost": 0, "packets": [
                       {"idx": 0, "at": 1796904123456, "hash": "9f1c2ab45d0e7783", "route": 1, "kind": 5, "hops": 2, "hash_size": 1, "path": "a1b2", "snr": 6.25, "rssi": -98, "channel": "7f"}]}]}
+                mesh.check:
+                  summary: mesh.check - one check a gateway's radio sent
+                  value: {"schema_version": 1, "generated_at": "2026-12-10T12:31:00Z", "checks": [
+                    {"id": "7f3a9c21", "sender": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609", "sent_at": 1796905800000, "hash": "d8a02454762c254b", "channel": "#sierra-test"}]}
         responses:
           "202":
             description: Validated and queued.
@@ -1640,7 +1683,7 @@ spec:
           "204":
             description: "`?preflight=true` and the token is granted this stream. No body."
           "400":
-            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` differs in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport).
+            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` and `mesh.check` differ in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport, MeshCheckReport).
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
@@ -1749,7 +1792,8 @@ spec:
           - `grid_mesh_delivery`: how well each gateway radio hears the mesh
             (`/api/v1/mesh/delivery`): its share of the packets the other
             receivers heard while it listened, each place's best and worst;
-            unknown is never zero.
+            unknown is never zero. `view: "reach"` gives the route's `reach`
+            instead: radio checks between pairs of gateway radios.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

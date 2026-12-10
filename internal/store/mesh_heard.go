@@ -958,6 +958,10 @@ func (s *Store) MeshHeardFloor(ctx context.Context) (time.Time, error) {
 // (grid.meshcore.heardForget); the ingest drops such a radio's new records.
 // A RETIRED radio is not purged: a retired node keeps its history.
 //
+// The radios' checks go with them (mesh_checks they sent and every result
+// of those, and their own results as receivers; counted with the hourly
+// rows).
+//
 // The other receivers' network_messages is recomputed for the hours the
 // purged radios had raw rows in and that are still raw (at or after the
 // prune floor), so a packet only a purged radio heard no longer counts
@@ -977,7 +981,9 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM mesh_heard WHERE receiver = ANY($1))
 		    OR EXISTS (SELECT 1 FROM mesh_heard_windows WHERE receiver = ANY($1))
-		    OR EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE receiver = ANY($1))`, receivers).Scan(&any); err != nil {
+		    OR EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE receiver = ANY($1))
+		    OR EXISTS (SELECT 1 FROM mesh_checks WHERE sender = ANY($1))
+		    OR EXISTS (SELECT 1 FROM mesh_check_results WHERE receiver = ANY($1))`, receivers).Scan(&any); err != nil {
 		return 0, 0, fmt.Errorf("store: looking for purged receivers' heard rows: %w", err)
 	}
 	if !any {
@@ -1022,6 +1028,13 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 			n, _ := res.RowsAffected()
 			*q.n += n
 		}
+		// Its radio checks too: the ones it sent, with every receiver's
+		// result of them, and its own results as a receiver.
+		n, err := purgeMeshChecks(ctx, tx, receivers)
+		if err != nil {
+			return err
+		}
+		hourly += n
 		return rollupHeardHours(ctx, tx, hours, now)
 	})
 	return raw, hourly, err

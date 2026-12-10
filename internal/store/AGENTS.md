@@ -772,6 +772,44 @@ them: the bridge lets go of a message once the relay has it.
   events in one read. It relies on the rule above: a missing row is
   unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 
+### Radio checks (`mesh_checks`, `mesh_check_results`, migration 0011, `mesh_checks.go`)
+
+A check is a test message a gateway radio sent (the `mesh.check` ingest
+stream stages it, like `mesh.heard`): id, sending radio's key, send time
+(unix ms, the relay's clock), the packet's hash and the channel's name. The
+text is never sent to the Grid. Both tables are kept for good: a few rows a
+day per radio.
+
+- **`ComputeMeshCheckResults` writes one result per check and receiver**,
+  on the maintenance tick, after the rollup and BEFORE the prune (a failure
+  skips the prune, like a failed rollup). Receivers are the radios with a
+  stretch of listening still held raw, never the check's sender (a radio
+  can hear a repeat of its own packet; that says nothing of a path).
+- **Unknown is not missed.** HEARD: the receiver has a `mesh_heard` row
+  with the hash from 2 s before the send to 10 minutes after (the first
+  copy gives hops, signal and delay). MISSED: no such row, AND its windows,
+  joined, cover the send through 60 s after it, AND no window of it
+  overlapping that minute reports lost records. Anything else is UNKNOWN:
+  not listening, a stretch that ended too soon, an incomplete record, or a
+  record that has not arrived. The API never counts unknown as undelivered.
+- **An outcome only moves up** (`outcome`: 0 unknown, 1 missed, 2 heard;
+  the upsert's `WHERE excluded.outcome > stored`). A stretch or record that
+  arrives late raises a result on a later tick; nothing lowers one. That,
+  and computing only checks sent at least a minute above the prune floor,
+  is why results stay as they were once the raw rows are gone. The cost: a
+  result written as MISSED stays MISSED if a later stretch shows the
+  receiver lost records then.
+- **Idempotent**: `InsertMeshChecks` is `ON CONFLICT (id) DO NOTHING`, and
+  recomputing writes nothing when nothing rose.
+- **A forgotten radio's checks go with its record**
+  (`PurgeMeshHeardReceivers`): the checks it sent with every receiver's
+  result of them, and its own results as a receiver. A retired radio keeps
+  them, and the ingest takes no new check from either.
+- `GET /api/v1/mesh/delivery` reads them for `reach`
+  (`internal/gridapi/mesh_reach.go`): `MeshChecksBetween` for what each
+  sender sent, `MeshCheckResultsBetween` for the outcomes. A check with no
+  result row for a receiver counts as unknown there.
+
 No Tier 1 rollup here yet, deliberately: ~864 rows/day for nine nodes is 315k
 rows a year. `mesh_link_rollup` exists because the advert firehose is orders of
 magnitude larger. Adding one is additive when node count × cadence earns it.

@@ -21,6 +21,35 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later: radio checks between gateway radios)
+
+### Added: `reach` on `GET /api/v1/mesh/delivery`
+
+`reach[]` and `minReachChecks` (3). Radio checks are short test messages a
+gateway radio sends on a hashtag channel a few times a day; `reach` says,
+per ordered pair of gateway radios, what the receiver recorded of the checks
+the sender sent in the window: `sender`, `senderName`, `receiver`,
+`receiverName`, `checks`, `heard`, `missed`, `unknown`, `shareDelivered`
+(`heard / (heard + missed)`, `null` under `minReachChecks` known outcomes),
+`medianHops`, `medianDelayMs` (both `null` when none was heard),
+`lastSentAt`, `senderInScope`, `receiverInScope`. Not bucketed.
+
+- **The list is empty today**: checks are off on SIERRA's relay until
+  gateway hosts have agreed to their radios transmitting.
+- A check is `missed` only when the receiver was listening from the send
+  until a minute after it and lost no record. Otherwise it is `unknown`,
+  which is never "not delivered".
+- A missed check is one message on one path at one moment, and there are
+  few a day. Do not present a pair's share as the state of a link, and do
+  not present it as reach between the places the radios are in.
+- With `place`, a pair is listed when either radio is in scope; the two
+  `InScope` fields say which. Radios are listed by the receivers' rules
+  (a mesh node, not retired, not asked to be left out).
+
+`POST /api/v1/ingest/mesh.check` is the stream behind it, for the mesh
+relay only (`MeshCheckReport` in the spec). The MCP tool
+`grid_mesh_delivery` takes `view: "reach"`.
+
 ## 2026-12-10 (later: how well gateway radios hear the mesh)
 
 ### Added: `GET /api/v1/mesh/delivery`
@@ -86,7 +115,8 @@ refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
   keep what it contributed to the others' figures.
 
 Whether a packet sent from one place reaches another, and whether traffic
-started in the area or passed through, are not published. Until
+started in the area or passed through, are not published (`reach`, in the
+entry above, is about pairs of radios and a few test messages). Until
 `meshRelay.telemetry.heard` is switched on the lists are empty and both
 `stream` fields are `null`.
 

@@ -43,6 +43,8 @@ func (r *Registry) dispatch(stream string) (streamHandler, bool) {
 	case MeshHeardStream:
 		// Dispatched without a store too, like burn.line: see ingestHeard.
 		return r.ingestHeard, true
+	case MeshCheckStream:
+		return r.ingestCheck, true
 	default:
 		return nil, false
 	}
@@ -56,7 +58,7 @@ func (r *Registry) dispatch(stream string) (streamHandler, bool) {
 //
 // TestKnownStreamsAllDispatch keeps this honest.
 func KnownStreams() []string {
-	return []string{MeshStream, MeshPacketStream, BurnStream, MeshHeardStream}
+	return []string{MeshStream, MeshPacketStream, BurnStream, MeshHeardStream, MeshCheckStream}
 }
 
 // ingestResponse is the 202 body. camelCase, like the rest of /api/v1.
@@ -149,9 +151,14 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 
 	now := r.now()
 	r.mu.Lock()
-	if stream == MeshHeardStream {
+	switch stream {
+	case MeshHeardStream:
 		rep.heardHealth.LastAttemptAt = now
-	} else {
+	case MeshCheckStream:
+		// Neither: the reporter's row describes its telemetry, and the
+		// heard stream's health its own posts. A refused check report is
+		// in this server's log and the relay's.
+	default:
 		rep.lastAttemptAt = now
 	}
 	// Rate limit against the last ACCEPTED report ON THIS STREAM, not the last
@@ -267,6 +274,9 @@ func (r *Registry) recordFailure(rep *reporter, stream, msg string) {
 			h.FailingSince = h.LastErrorAt
 		}
 		h.Failures++
+		return
+	}
+	if stream == MeshCheckStream {
 		return
 	}
 	rep.lastError = msg

@@ -303,3 +303,33 @@ func TestMeshMaintenanceCountsWhatAWrongClockTickDeletes(t *testing.T) {
 	assert.Equal(t, 1, rows[0].Packets)
 	assert.Equal(t, 600, rows[0].ListeningSeconds)
 }
+
+// The maintenance tick matches radio checks with the raw record before it
+// prunes it, so the results are there after the raw rows are gone.
+func TestMeshMaintenanceComputesCheckResultsBeforeThePrune(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const tx = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	const rx = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	sent := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	_, err := st.InsertMeshChecks(ctx, []store.MeshCheck{{ID: "7f3a9c21", Sender: tx, SentAt: sent, Hash: "d8a02454762c254b", Channel: "#sierra-test", ReceivedAt: sent}})
+	require.NoError(t, err)
+	_, _, err = st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: sent.Add(-time.Hour), To: sent.Add(10 * time.Minute),
+		ReceivedAt: sent.Add(11 * time.Minute), Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: sent.Add(time.Second),
+			Hash: "d8a02454762c254b", Route: 1, Kind: 5, Hops: 1, SNR: 5, RSSI: -90}}}})
+	require.NoError(t, err)
+	// One tick, eight days on: it is the first to see the check, and its
+	// prune takes the raw rows.
+	now := sent.Add(8 * 24 * time.Hour)
+	s := NewScheduler(st, SchedulerConfig{MeshMaintenance: MeshMaintenance{Interval: time.Hour, ObservationRetention: time.Hour,
+		RollupRetention: time.Hour, TelemetryRetention: time.Hour, HeardRetention: 7 * 24 * time.Hour}})
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx)
+	nw, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: sent, To: sent.Add(time.Minute), ReceivedAt: now}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, nw, "the raw window was pruned")
+	res, err := st.MeshCheckResultsBetween(ctx, sent.Add(-time.Hour), sent.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	assert.Equal(t, store.MeshCheckHeard, res[0].Outcome)
+}

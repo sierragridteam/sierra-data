@@ -47,10 +47,13 @@ func (s *Server) deliveryTool() tool {
 			"few others can mean they hear traffic this radio is not placed to hear, not a fault. A place has no " +
 			"single share: it gets the best and the worst of its radios. A town takes the radios within 10 km; when a place has no " +
 			"gateway radio a wider place that includes its centre is read instead, and location_widened, answer and scope say so. Also the network's " +
-			"distinct packet counts (flooded, channel text, direct text; direct is a count only). Whether a packet sent from one place " +
-			"reaches another, and whether traffic started in the area or passed through, are not published. Use grid_mesh_status for " +
+			"distinct packet counts (flooded, channel text, direct text; direct is a count only). view=reach gives radio checks " +
+			"instead: for pairs of gateway radios, how many of the few test messages one sent a day the other received (heard, missed, " +
+			"unknown); a missed check is one message on one path at one moment, never a broken link, and the list is empty while " +
+			"checks are off. Nothing says whether a message sent from one PLACE reaches another, and whether traffic started in the " +
+			"area or passed through is not published. Use grid_mesh_status for " +
 			"which nodes were heard from and grid_mesh_path for an observed route.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name: an area, county or corridor takes the radios attached to it, a town the radios within 10 km of it. Omit for every receiver"},"hours":{"type":"integer","description":"window ending now. Default 24, max 744 (31 days)"}}}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name: an area, county or corridor takes the radios attached to it, a town the radios within 10 km of it. Omit for every receiver"},"hours":{"type":"integer","description":"window ending now. Default 24, max 744 (31 days)"},"view":{"type":"string","enum":["heard","reach"],"description":"heard (default): the share each radio heard. reach: radio checks between pairs of gateway radios, what one received of the test messages another sent"}}}`),
 		Handler:     s.handleMeshDelivery,
 	}
 }
@@ -123,7 +126,12 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			"This is one figure for the whole window; the API's hourly series (bucket=HOUR) applies the same minimum to each hour, "+
 			"so on a quiet mesh it can be all null while the window has a share (sum sharedPackets and otherPackets to combine buckets).",
 			minListen/60, minCompared),
-		"not_published": "Whether a packet sent from one place reaches another, and whether traffic started in the area or passed through.",
+		"not_published": "Whether a message sent from one place reaches another (view=reach gives radio checks between pairs of gateway radios, " +
+			"which is less than that), and whether traffic started in the area or passed through.",
+	}
+	view := strings.ToLower(strings.TrimSpace(argStr(args, "view")))
+	if view != "" && view != "heard" && view != "reach" {
+		return nil, fmt.Errorf("view %q: want heard or reach", view)
 	}
 	if widened != "" {
 		out["location_widened"] = widened
@@ -284,6 +292,28 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	default:
 		out["answer"] = fmt.Sprintf("%d of %d gateway radios that listened in the window have a share heard. Read each as relative to the other "+
 			"receivers; %s", withShare, onRecord, sampleCaveat(thinnest))
+	}
+	reach, reachShares := reachRows(body, now)
+	if view == "reach" {
+		// The reach view: the pairs, and none of the share-heard figures a
+		// reader could take for them.
+		for _, k := range []string{"receivers", "places", "network_heard", "more", "more_places"} {
+			delete(out, k)
+		}
+		out["view"] = "reach"
+		out["basis"] = reachBasis(int(num(body["minReachChecks"])))
+		if len(reach) > deliveryMaxReach {
+			out["more"] = fmt.Sprintf("%d more pairs not shown: ask for one location", len(reach)-deliveryMaxReach)
+			reach = reach[:deliveryMaxReach]
+		}
+		out["reach"] = reach
+		if q0 != "" {
+			out["scope"] = fmt.Sprintf("pairs with at least one radio among: %s. in_scope marks a pair with only one end there.", out["scope"])
+		}
+		out["answer"] = reachAnswer(len(asArray(body["reach"])), reachShares)
+	} else {
+		out["radio_checks"] = fmt.Sprintf("%d pairs of gateway radios have radio checks in the window (test messages one sent, and whether the other "+
+			"received them); ask with view=reach. 0 can mean checks are switched off.", len(reach))
 	}
 	if widened != "" {
 		out["answer"] = fmt.Sprintf("For %s (%s), NOT for %q, which has no gateway radio of its own in scope: %s", readName, readSlug, q0, out["answer"])

@@ -1163,7 +1163,7 @@
         "operationId": "IngestReport",
         "parameters": [
           {
-            "description": "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport).",
+            "description": "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport). `mesh.check`: the radio checks gateway radios sent, from the mesh relay only (MeshCheckReport).",
             "in": "path",
             "name": "stream",
             "required": true,
@@ -1172,7 +1172,8 @@
                 "mesh.repeater",
                 "mesh.packet",
                 "burn.line",
-                "mesh.heard"
+                "mesh.heard",
+                "mesh.check"
               ],
               "type": "string"
             }
@@ -1205,6 +1206,22 @@
                         "status": "green"
                       }
                     ],
+                    "schema_version": 1
+                  }
+                },
+                "mesh.check": {
+                  "summary": "mesh.check - one check a gateway's radio sent",
+                  "value": {
+                    "checks": [
+                      {
+                        "channel": "#sierra-test",
+                        "hash": "d8a02454762c254b",
+                        "id": "7f3a9c21",
+                        "sender": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609",
+                        "sent_at": 1796905800000
+                      }
+                    ],
+                    "generated_at": "2026-12-10T12:31:00Z",
                     "schema_version": 1
                   }
                 },
@@ -1315,6 +1332,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/MeshHeardReport"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MeshCheckReport"
                   }
                 ]
               }
@@ -1384,7 +1404,7 @@
                 }
               }
             },
-            "description": "Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` differs in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport)."
+            "description": "Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` and `mesh.check` differ in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport, MeshCheckReport)."
           },
           "401": {
             "content": {
@@ -1520,7 +1540,7 @@
     },
     "/api/v1/mesh/delivery": {
       "get": {
-        "description": "Gateway radios record every packet they receive while nobody is using\nthe gateway: which packet, how it travelled and how strong it was, never\nits content. Most of these packets are adverts and other routine\ntraffic, not chat messages: every figure here counts packets.\n\nThe SHARE HEARD of a radio is measured against the other receivers, and\nonly while it was listening: of the distinct flooded packets that some\nOTHER receiver heard while this one was listening (`otherPackets`), the\npart this one heard too (`sharedPackets`). A radio that listened for\npart of an hour is not measured against the whole hour. It is relative\nto what the receivers hear between them, not to what was sent: a packet\nnone of them heard is in no count.\n\nA share is of what OTHER receivers heard, so a low one with few others\n(`otherReceivers`, `comparedWith`) can mean they hear traffic this\nradio is not placed to hear, not that it is at fault.\n\n**Unknown is never zero.** A receiver that was not listening has no\nbucket for that time, and a bucket's presence shows the radio was\nlistening in it. `shareHeard` is `null` when the other receivers heard\nfewer than `minComparedPackets` packets while it listened, which\nincludes a radio that listened alone: with too little to compare it\nwith, how well it hears is unknown, not perfect. A share of 0 is a\nradio that listened and heard none of what the others heard meanwhile.\n`otherReceivers` says how many it was compared with, `hoursCompared` in\nhow many hours.\n\nThe `minComparedPackets` minimum applies to each bucket by itself. On a\nquiet mesh an hourly series can therefore be all `null` while the day,\nor the whole window, has a share. To combine buckets yourself, sum\ntheir `sharedPackets` and their `otherPackets` and divide; do not\naverage the shares.\n\nA place has no single share. Its receivers are not added up (two radios\nhear overlapping packets): `places` gives the best and the worst of\nthem, how many there were and what they were compared with.\n\n`activity` is what all receivers heard together, network-wide, whatever\n`place` is. Direct text packets are counted only: nothing here says who\nsent one or to whom. Whether a packet started in SIERRA's area or passed\nthrough, and whether one sent from a place reaches another, are not\npublished.\n\n`bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)\nor its number (1, 2, 3); lower case is refused.\n\nWhole hours only. The hour in progress is never in an answer, and\nneither is an hour the hourly figures have not been computed past\n(`stream.rolledUpThrough`): a record that is behind reads as hours\nmissing, never as hours in which little was heard. `from` and `to` in\nthe answer are the bounds it covers.\n\nWho is counted: every receiver that reported, including one whose\noperator retired it or that the Grid holds no mesh node for. Such a\nradio is never LISTED, but what it heard is in `activity` and in the\nothers' `otherPackets`. A radio whose operator asks for its record to be\nforgotten leaves the counts of the last few days, which are recomputed\nwithout it; older hours are frozen and keep what it contributed to the\nothers' figures, with nothing that identifies it.",
+        "description": "Gateway radios record every packet they receive while nobody is using\nthe gateway: which packet, how it travelled and how strong it was, never\nits content. Most of these packets are adverts and other routine\ntraffic, not chat messages: every figure here counts packets.\n\nThe SHARE HEARD of a radio is measured against the other receivers, and\nonly while it was listening: of the distinct flooded packets that some\nOTHER receiver heard while this one was listening (`otherPackets`), the\npart this one heard too (`sharedPackets`). A radio that listened for\npart of an hour is not measured against the whole hour. It is relative\nto what the receivers hear between them, not to what was sent: a packet\nnone of them heard is in no count.\n\nA share is of what OTHER receivers heard, so a low one with few others\n(`otherReceivers`, `comparedWith`) can mean they hear traffic this\nradio is not placed to hear, not that it is at fault.\n\n**Unknown is never zero.** A receiver that was not listening has no\nbucket for that time, and a bucket's presence shows the radio was\nlistening in it. `shareHeard` is `null` when the other receivers heard\nfewer than `minComparedPackets` packets while it listened, which\nincludes a radio that listened alone: with too little to compare it\nwith, how well it hears is unknown, not perfect. A share of 0 is a\nradio that listened and heard none of what the others heard meanwhile.\n`otherReceivers` says how many it was compared with, `hoursCompared` in\nhow many hours.\n\nThe `minComparedPackets` minimum applies to each bucket by itself. On a\nquiet mesh an hourly series can therefore be all `null` while the day,\nor the whole window, has a share. To combine buckets yourself, sum\ntheir `sharedPackets` and their `otherPackets` and divide; do not\naverage the shares.\n\nA place has no single share. Its receivers are not added up (two radios\nhear overlapping packets): `places` gives the best and the worst of\nthem, how many there were and what they were compared with.\n\n`activity` is what all receivers heard together, network-wide, whatever\n`place` is. Direct text packets are counted only: nothing here says who\nsent one or to whom. Whether a packet started in SIERRA's area or passed\nthrough is not published.\n\n`reach` is the one figure here about what was SENT: radio checks, short\ntest messages a gateway radio sends a few times a day, and whether each\nother gateway radio received them. It is empty until checks are turned\non. A check is one message on one path at one moment, and there are few\na day: see `MeshDeliveryReach` before reading a missed check as a\nbroken link. Nothing else says whether a message sent from one place\nreaches another.\n\n`bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)\nor its number (1, 2, 3); lower case is refused.\n\nWhole hours only. The hour in progress is never in an answer, and\nneither is an hour the hourly figures have not been computed past\n(`stream.rolledUpThrough`): a record that is behind reads as hours\nmissing, never as hours in which little was heard. `from` and `to` in\nthe answer are the bounds it covers.\n\nWho is counted: every receiver that reported, including one whose\noperator retired it or that the Grid holds no mesh node for. Such a\nradio is never LISTED, but what it heard is in `activity` and in the\nothers' `otherPackets`. A radio whose operator asks for its record to be\nforgotten leaves the counts of the last few days, which are recomputed\nwithout it; older hours are frozen and keep what it contributed to the\nothers' figures, with nothing that identifies it.",
         "operationId": "GridService_GetMeshDelivery",
         "parameters": [
           {
@@ -3851,7 +3871,7 @@
         ]
       },
       "post": {
-        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n- `grid_mesh_delivery`: how well each gateway radio hears the mesh\n  (`/api/v1/mesh/delivery`): its share of the packets the other\n  receivers heard while it listened, each place's best and worst;\n  unknown is never zero.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
+        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n- `grid_mesh_delivery`: how well each gateway radio hears the mesh\n  (`/api/v1/mesh/delivery`): its share of the packets the other\n  receivers heard while it listened, each place's best and worst;\n  unknown is never zero. `view: \"reach\"` gives the route's `reach`\n  instead: radio checks between pairs of gateway radios.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
         "operationId": "Mcp",
         "requestBody": {
           "content": {
@@ -5613,6 +5633,63 @@
         ],
         "type": "object"
       },
+      "MeshCheckReport": {
+        "description": "`mesh.check` (schema_version 1): the radio checks the mesh relay\nsent (no other reporter is granted the stream). A check is a short\ntest message a gateway's radio transmitted on a hashtag channel;\nthe report says that it went out, when, and the packet's hash, so\nthat the Grid can look for it in what the other gateway radios\nrecorded (`mesh.heard`). The message's text is not part of the\nreport. The sender is its radio's public key; no gateway is named.\n\nStoring is idempotent on `id`: a check sent again stores nothing\nnew and the first copy stands, so a retry is always safe. A check\nwith something wrong (an id, key or hash that is not hex, a\n`sent_at` in the future or older than the heard record is kept) is\nskipped with a warning and the rest are stored; a well-formed\nreport is answered `202` even when every check was skipped. A\n`400` is the envelope or the server. More than 200 checks is a\n`413`. When the report could not be stored the answer is `503`\nwith `Retry-After`: keep it and send it again. The results are\npublished as `reach` on `GET /api/v1/mesh/delivery`.\n",
+        "properties": {
+          "checks": {
+            "items": {
+              "properties": {
+                "channel": {
+                  "description": "The hashtag channel's name, `#` included.",
+                  "type": "string"
+                },
+                "hash": {
+                  "description": "The packet's hash as a receiving radio records it: 16 lowercase hex characters.",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "The relay's id for the check: 8 to 32 lowercase hex characters.",
+                  "type": "string"
+                },
+                "sender": {
+                  "description": "The sending radio's full public key, 64 hex characters.",
+                  "type": "string"
+                },
+                "sent_at": {
+                  "description": "When the radio was given the message, unix milliseconds by the relay's clock.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "sender",
+                "sent_at",
+                "hash",
+                "channel"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "schema_version": {
+            "enum": [
+              1
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "checks"
+        ],
+        "type": "object"
+      },
       "MeshHeardMessage": {
         "properties": {
           "boot": {
@@ -5739,7 +5816,7 @@
         "type": "object"
       },
       "MeshHeardReport": {
-        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It never carries a packet's payload:\nno text, and for a direct message no sender or recipient. A receiver\nis its radio's public key; no gateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). A\nreport is never refused because of a message in it: a well-formed\nreport is answered `202` even when every message was skipped\n(`accepted: 0`, the warnings say why), and that answer settles\nevery message it carried. So a `400` always means the envelope or\nthe server (malformed JSON, `schema_version`, the stream not\nenabled): keep the report, it is not a message's fault.\nAt most 200 messages and 2,400 records a report, 64 records a\nmessage, and a server may allow fewer messages; a report over a\nlimit is refused whole with `413`, like a body that is too large:\nsend it again in smaller reports. This stream's rate\nlimit is one accepted report per 5 seconds, or the reporter's\nminimum interval if that is shorter.\nRecords are staged durably and are not published by any route yet.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
+        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It never carries a packet's payload:\nno text, and for a direct message no sender or recipient. A receiver\nis its radio's public key; no gateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). A\nreport is never refused because of a message in it: a well-formed\nreport is answered `202` even when every message was skipped\n(`accepted: 0`, the warnings say why), and that answer settles\nevery message it carried. So a `400` always means the envelope or\nthe server (malformed JSON, `schema_version`, the stream not\nenabled): keep the report, it is not a message's fault.\nAt most 200 messages and 2,400 records a report, 64 records a\nmessage, and a server may allow fewer messages; a report over a\nlimit is refused whole with `413`, like a body that is too large:\nsend it again in smaller reports. This stream's rate\nlimit is one accepted report per 5 seconds, or the reporter's\nminimum interval if that is shorter.\nRecords are staged durably; `GET /api/v1/mesh/delivery` publishes\nhourly figures computed from them, never the records.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
         "properties": {
           "generated_at": {
             "format": "date-time",
@@ -8414,10 +8491,23 @@
             "format": "int32",
             "type": "integer"
           },
+          "minReachChecks": {
+            "description": "`shareDelivered` is given only when at least this many of a pair's\nchecks have a known outcome, heard or missed (3).",
+            "example": 3,
+            "format": "int32",
+            "type": "integer"
+          },
           "places": {
             "description": "One entry per place a listed receiver attaches to (or the requested\nplace alone, listed even with no receiver).",
             "items": {
               "$ref": "#/components/schemas/v1MeshDeliveryPlace"
+            },
+            "type": "array"
+          },
+          "reach": {
+            "description": "Radio checks: for each pair of gateway radios, how many of the test\nmessages one sent in the window the other received. One entry per\nordered pair (sender, receiver) of listed radios in which the sender\nsent at least one check between `from` and `to`; with `place`, the\npairs with EITHER radio in scope (`senderInScope`, `receiverInScope`\nsay which). Not bucketed: one figure per pair for the whole window.\nEmpty while checks are off, which they are until hosts agree to their\nradios transmitting.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryReach"
             },
             "type": "array"
           },
@@ -8460,7 +8550,9 @@
           "from",
           "minComparedPackets",
           "minListeningSeconds",
+          "minReachChecks",
           "places",
+          "reach",
           "receivers",
           "scope",
           "stream",
@@ -8701,6 +8793,104 @@
           "shareHeardBest",
           "shareHeardWorst",
           "start"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryReach": {
+        "description": "MeshDeliveryReach is what one gateway radio received of the radio checks\nanother sent: short test messages on a hashtag channel, a few a day, sent\nthrough the mesh like any channel message. Unlike `shareHeard`, this is a\nshare of what was SENT: the Grid knows each check went out.\n\nRead it narrowly. A check is one message, on whatever path the mesh gave\nit, at one moment; a missed check is that message not arriving, not a\nbroken link, and with a few checks a day a pair has few to go on.\nA check counts as `missed` only when the receiver was listening from the\nsend until a minute after it and lost no record then. Otherwise it is\n`unknown`: the receiver was not listening (someone was using the gateway,\nit was offline), its record of that time is incomplete, or its record has\nnot reached the Grid yet. Unknown is never \"not delivered\". The direction\nmatters: A reaching B says nothing of B reaching A.",
+        "properties": {
+          "checks": {
+            "description": "Checks the sender sent in the window. `heard + missed + unknown`.",
+            "example": 8,
+            "format": "int32",
+            "type": "integer"
+          },
+          "heard": {
+            "description": "Checks the receiver recorded.",
+            "example": 6,
+            "format": "int32",
+            "type": "integer"
+          },
+          "lastSentAt": {
+            "description": "When the newest of these checks was sent.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "medianDelayMs": {
+            "description": "The median time from the send to the first copy received, in\nmilliseconds, over the heard checks. Both ends are the relay's clock,\nand the send time is cut to the second, so read it to the second.\n`null` when none was heard.",
+            "example": 1800,
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "medianHops": {
+            "description": "The median number of repeaters the first copy received had crossed,\nover the heard checks (0 is heard directly). `null` when none was heard.",
+            "example": 2,
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "missed": {
+            "description": "Checks the receiver was listening through and has no record of.",
+            "example": 1,
+            "format": "int32",
+            "type": "integer"
+          },
+          "receiver": {
+            "description": "The receiving radio's mesh node id.",
+            "example": "meshcore:5d1f6c0b0e7a4f0f8e2f3b7c9a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d",
+            "type": "string"
+          },
+          "receiverInScope": {
+            "description": "Whether the receiver is in the request's `place` scope. `true` without\n`place`.",
+            "type": "boolean"
+          },
+          "receiverName": {
+            "description": "Its node's advertised name.",
+            "type": "string"
+          },
+          "sender": {
+            "description": "The sending radio's mesh node id, `meshcore:{public key}`.",
+            "example": "meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71",
+            "type": "string"
+          },
+          "senderInScope": {
+            "description": "Whether the sender is in the request's `place` scope. `true` without\n`place`.",
+            "type": "boolean"
+          },
+          "senderName": {
+            "description": "Its node's advertised name. Never a gateway's name.",
+            "type": "string"
+          },
+          "shareDelivered": {
+            "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`: unknown, not zero.",
+            "example": 0.857,
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "unknown": {
+            "description": "Checks with no known outcome. Not misses.",
+            "example": 1,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checks",
+          "heard",
+          "lastSentAt",
+          "medianDelayMs",
+          "medianHops",
+          "missed",
+          "receiver",
+          "receiverInScope",
+          "receiverName",
+          "sender",
+          "senderInScope",
+          "senderName",
+          "shareDelivered",
+          "unknown"
         ],
         "type": "object"
       },

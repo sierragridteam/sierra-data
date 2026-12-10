@@ -210,11 +210,18 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 	out := &gridv1.MeshDelivery{
 		From: timestamppb.New(from), To: timestamppb.New(to), Bucket: bucket,
 		MinListeningSeconds: deliveryMinListening, MinComparedPackets: deliveryMinCompared, Truncated: truncated, Scope: scope,
-		Receivers: []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
+		MinReachChecks: deliveryMinReachChecks,
+		Receivers:      []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
 		// Every row, listed receiver or not: the network's figures on a
 		// row already include what every receiver heard.
 		Activity: deliveryActivity(rows, start),
 		Stream:   &gridv1.MeshDeliveryStream{LastReceivedAt: tsOrNil(lastReceived), RolledUpThrough: tsOrNil(through)},
+	}
+
+	// Radio checks, over the same whole hours: every listed radio can be a
+	// receiver, and a pair is kept when either end is in scope.
+	if out.Reach, err = s.meshReach(ctx, from, to, nodes, inScope, place != nil); err != nil {
+		return nil, nil, err
 	}
 
 	byReceiver := map[string][]store.MeshHeardHour{}

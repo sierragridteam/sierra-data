@@ -371,8 +371,15 @@ type GridServiceClient interface {
 	// `activity` is what all receivers heard together, network-wide, whatever
 	// `place` is. Direct text packets are counted only: nothing here says who
 	// sent one or to whom. Whether a packet started in SIERRA's area or passed
-	// through, and whether one sent from a place reaches another, are not
-	// published.
+	// through is not published.
+	//
+	// `reach` is the one figure here about what was SENT: radio checks, short
+	// test messages a gateway radio sends a few times a day, and whether each
+	// other gateway radio received them. It is empty until checks are turned
+	// on. A check is one message on one path at one moment, and there are few
+	// a day: see `MeshDeliveryReach` before reading a missed check as a
+	// broken link. Nothing else says whether a message sent from one place
+	// reaches another.
 	//
 	// `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
 	// or its number (1, 2, 3); lower case is refused.
@@ -931,8 +938,15 @@ type GridServiceServer interface {
 	// `activity` is what all receivers heard together, network-wide, whatever
 	// `place` is. Direct text packets are counted only: nothing here says who
 	// sent one or to whom. Whether a packet started in SIERRA's area or passed
-	// through, and whether one sent from a place reaches another, are not
-	// published.
+	// through is not published.
+	//
+	// `reach` is the one figure here about what was SENT: radio checks, short
+	// test messages a gateway radio sends a few times a day, and whether each
+	// other gateway radio received them. It is empty until checks are turned
+	// on. A check is one message on one path at one moment, and there are few
+	// a day: see `MeshDeliveryReach` before reading a missed check as a
+	// broken link. Nothing else says whether a message sent from one place
+	// reaches another.
 	//
 	// `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
 	// or its number (1, 2, 3); lower case is refused.

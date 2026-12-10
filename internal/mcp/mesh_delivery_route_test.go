@@ -100,6 +100,20 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Radio checks Arnold's radio sent in that hour: Murphys recorded three
+	// of the four packets and was listening for the fourth.
+	var checks []store.MeshCheck
+	for i, n := range []int{0, 1, 2, 10} {
+		checks = append(checks, store.MeshCheck{ID: fmt.Sprintf("0000000%d", i), Sender: rxB, Hash: twenty[n] + "0000000000000",
+			SentAt: h.Add(time.Minute + time.Duration(n)*time.Second - 2*time.Second), Channel: "#sierra-test", ReceivedAt: now})
+	}
+	if _, err := st.InsertMeshChecks(ctx, checks); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ComputeMeshCheckResults(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+
 	svc := gridapi.NewService(st, nil, nil, cfg, nil)
 	svc.Now = func() time.Time { return now }
 	mux := runtime.NewServeMux(runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.JSONPb{MarshalOptions: prefab.JSONMarshalOptions}))
@@ -174,6 +188,55 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	town := res["places"].([]interface{})[0].(map[string]interface{})
 	if town["slug"] != "murphys" || town["share_heard_best"] != 0.25 || town["share_heard_worst"] != 0.25 || town["receivers_with_a_share"] != float64(1) {
 		t.Errorf("town = %v", town)
+	}
+
+	// The reach view, from the same route: pairs of radios, the checks one
+	// sent and what the other recorded, and how little that is.
+	res = structured(t, srv, "grid_mesh_delivery", `{}`)
+	if rc, _ := res["radio_checks"].(string); !strings.HasPrefix(rc, "1 pairs") || !strings.Contains(rc, "view=reach") {
+		t.Errorf("radio_checks = %q", rc)
+	}
+	res = structured(t, srv, "grid_mesh_delivery", `{"view":"reach"}`)
+	honest(t, res)
+	for _, k := range []string{"receivers", "places", "network_heard"} {
+		if _, has := res[k]; has {
+			t.Errorf("the reach view carries no %s", k)
+		}
+	}
+	pairs := res["reach"].([]interface{})
+	if len(pairs) != 1 {
+		t.Fatalf("one pair, Arnold to Murphys (the third radio has no mesh node): %v", pairs)
+	}
+	pr := pairs[0].(map[string]interface{})
+	if pr["from"] != "Arnold Gateway" || pr["to"] != "Murphys Gateway" || pr["checks_sent"] != float64(4) || pr["heard"] != float64(3) ||
+		pr["missed"] != float64(1) || pr["unknown"] != float64(0) || pr["share_delivered"] != 0.75 || pr["median_delay_seconds"] != float64(2) {
+		t.Errorf("pair = %v", pr)
+	}
+	if txt, _ := pr["share_delivered_text"].(string); !strings.Contains(txt, "75%") || !strings.Contains(txt, "3 of 4") {
+		t.Errorf("share_delivered_text = %q", txt)
+	}
+	basis, _ := res["basis"].(string)
+	for _, want := range []string{"ONE message", "not a broken link", "few checks a day", "never 'not delivered'", "Direction matters"} {
+		if !strings.Contains(basis, want) {
+			t.Errorf("the reach basis must say %q: %s", want, basis)
+		}
+	}
+	if ans, _ := res["answer"].(string); !strings.HasPrefix(ans, "1 of 1 pairs") || !strings.Contains(ans, "not a measure of the link") {
+		t.Errorf("answer = %q", ans)
+	}
+	// A town: the pair has only its receiver within the radius, and says so.
+	res = structured(t, srv, "grid_mesh_delivery", `{"location":"murphys","view":"reach"}`)
+	pairs = res["reach"].([]interface{})
+	if len(pairs) != 1 || pairs[0].(map[string]interface{})["in_scope"] != "receiver only" {
+		t.Errorf("pairs = %v", pairs)
+	}
+	// A window with no checks is unknown, never "nothing gets through".
+	res = structured(t, srv, "grid_mesh_delivery", `{"view":"reach","hours":1}`)
+	if ans, _ := res["answer"].(string); !strings.HasPrefix(ans, "UNKNOWN") || len(res["reach"].([]interface{})) != 0 {
+		t.Errorf("res = %v", res)
+	}
+	if out := call(t, srv, "tools/call", `{"name":"grid_mesh_delivery","arguments":{"view":"towns"}}`); out["isError"] != true {
+		t.Errorf("an unknown view is an error: %v", out)
 	}
 
 	// A town with no radio within its radius is answered from a place that

@@ -124,3 +124,42 @@ func TestListenerRoutesEachKind(t *testing.T) {
 type noGateways struct{}
 
 func (noGateways) Gateways() ([]*meshrelay.GatewayRecord, error) { return nil, nil }
+
+// Radio checks transmit from hosts' radios: off unless asked for, and a
+// setting that cannot be honoured stops the relay at startup.
+func TestChecksConfig(t *testing.T) {
+	base := config.MeshRelayTelemetryConfig{ExcludeGateways: []string{"private-box"}, Heard: true,
+		GridURL: "https://data.sierragridteam.org", IngestToken: "x"}
+	assert.False(t, base.Checks.Enabled, "off by default")
+	require.NoError(t, checkTelemetry(testCtx(), base))
+
+	on := base
+	on.Checks = config.MeshRelayChecksConfig{Enabled: true}
+	require.NoError(t, checkTelemetry(testCtx(), on))
+	cc, err := checksConfigFrom(on)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"private-box"}, cc.ExcludeGateways, "the poller's exclusions")
+	assert.Equal(t, "America/Los_Angeles", cc.Location.String())
+	assert.Equal(t, cc.QuietStart, cc.QuietEnd, "no quiet hours unless set")
+
+	on.Checks.QuietStart, on.Checks.QuietEnd = "22:00", "07:30"
+	cc, err = checksConfigFrom(on)
+	require.NoError(t, err)
+	assert.Equal(t, 22*60, cc.QuietStart)
+	assert.Equal(t, 7*60+30, cc.QuietEnd)
+
+	for name, bad := range map[string]config.MeshRelayChecksConfig{
+		"not a hashtag channel": {Enabled: true, Channel: "sierra-test"},
+		"too many a day":        {Enabled: true, PerDay: 100},
+		"half the quiet hours":  {Enabled: true, QuietStart: "22:00"},
+		"not a time":            {Enabled: true, QuietStart: "10pm", QuietEnd: "07:00"},
+		"no such zone":          {Enabled: true, TimeZone: "Sierra/Nowhere"},
+	} {
+		c := base
+		c.Checks = bad
+		assert.Error(t, checkTelemetry(testCtx(), c), name)
+		// Off, the same settings stop nothing.
+		c.Checks.Enabled = false
+		assert.NoError(t, checkTelemetry(testCtx(), c), name)
+	}
+}

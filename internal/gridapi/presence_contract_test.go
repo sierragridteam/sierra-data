@@ -296,6 +296,13 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 	require.NoError(t, err)
 	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
 	require.NoError(t, err)
+	// A radio check another listed radio sent while that one listened.
+	dlvNode(t, s, dlvB, "Gateway B")
+	_, err = s.Store.InsertMeshChecks(ctx, []store.MeshCheck{{ID: "7f3a9c21", Sender: dlvB, SentAt: base.Add(-90 * time.Minute),
+		Hash: "d8a02454762c254b", Channel: "#sierra-test", ReceivedAt: base}})
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}
 	s.Census = &fakeCensus{lat: 38.2552, lng: -120.3512, matched: "1 MAIN ST, ARNOLD, CA, 95223"}

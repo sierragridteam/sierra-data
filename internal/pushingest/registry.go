@@ -181,6 +181,9 @@ type Registry struct {
 	// heardMaxAge is how long ago a stretch may have ended and still be
 	// taken (the raw retention less a day).
 	heardMaxAge time.Duration
+	// checks is the store the mesh.check stream stages rows in
+	// (WithMeshChecks).
+	checks CheckStore
 
 	// mesh holds the latest full set per reporter: reporterID -> nodeID -> report.
 	// A report REPLACES its reporter's map wholesale, because a report is that

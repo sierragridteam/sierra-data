@@ -806,10 +806,14 @@ grid:
       # mesh.heard is the relay's alone: a record of each packet its
       # gateways' radios receive (never content), staged in mesh_heard. The
       # relay sends none until meshRelay.telemetry.heard is on.
+      # mesh.check is the relay's too: the radio checks its gateways' radios
+      # sent (id, sending radio, time, packet hash; never the text), staged
+      # in mesh_checks. None is sent until meshRelay.telemetry.checks.enabled
+      # is on, and it is off.
       - id: relay
         name: "SIERRA Mesh Relay"
         tokenSuppliedAtDeploy: true
-        streams: ["mesh.repeater", "mesh.packet", "mesh.heard"]
+        streams: ["mesh.repeater", "mesh.packet", "mesh.heard", "mesh.check"]
         staleAfter: "30m"
         minInterval: "30s"
         priority: 20
@@ -1066,4 +1070,34 @@ meshRelay:
     # STAYS OFF until gateway hosts have been told what is reported and how
     # to opt out.
     heard: false
+    # Radio checks (internal/relaychecks): each paired gateway's radio sends
+    # a short test message on a hashtag channel a few times a day, and the
+    # relay tells the Grid each one sent (the mesh.check stream), so the
+    # Grid can say which other gateway radios received it.
+    # STAYS OFF: this TRANSMITS from hosts' radios and adds a channel to
+    # their nodes, and hosts have not agreed to either. Turn it on only
+    # after they have, and only with `heard` on (the receivers' records are
+    # what a check is matched with).
+    # What it does when on: background priority, so a gateway in use,
+    # paused or offline skips that send, and a skipped send is never made
+    # up; excludeGateways never send (through any gateway pinning their
+    # radio) and are never reported; each radio sends at its own minute of
+    # the cycle, no two in the same minute; the text is "sierra check" and
+    # a random id, nothing naming a host (the node puts its own advertised
+    # name in front, as on every channel message); the channel goes into a
+    # free slot only, and a node with none sends nothing.
+    # Airtime, worked out from the LoRa formula and NOT measured: the
+    # packet is about 55 bytes, 0.2 s on the air at SF7/62.5 kHz and 0.6 s
+    # at SF11/250 kHz. At 4 a day that is 1 to 2.5 s a day from each
+    # gateway's own radio. It is a flood, so every repeater that hears it
+    # sends it on once: with 10 gateways and 20 repeaters carrying each
+    # check, 3 to 8.5 minutes a day summed over the whole mesh.
+    checks:
+      enabled: false
+      channel: "#sierra-test"
+      perDay: 4
+      # A daily stretch with no sends, "HH:MM" in timeZone; "" for none.
+      quietStart: ""
+      quietEnd: ""
+      timeZone: "America/Los_Angeles"
     gridUrl: "https://data.sierragridteam.org"
