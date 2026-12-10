@@ -1520,3 +1520,24 @@ The same cadence drives two more settings worth not "tidying":
   everything after the first.
 - **A bad reading in a report is a WARNING, not a rejection.** The next attempt
   is tomorrow, so one malformed line must not discard the ones that were read.
+
+### A third persistence: `mesh.heard` stages rows too (2026-12-10)
+
+`mesh.heard` (what the relay's gateway radios received;
+`internal/pushingest/heard.go`) stages in the store like burn.line, for the
+same reason in another form: a bridge lets go of a message once the relay
+has acknowledged it, so a buffer lost in a restart is lost for good. It
+writes no event and has no poller. The mesh maintenance tick
+(`heardMaintenance` in `scheduler.go`) folds the raw rows into
+`mesh_heard_hourly` and then prunes them, hourly, with one cutoff for both
+(see "What gateway radios heard" in `internal/store/AGENTS.md`). Three
+things that differ from the other streams, on purpose:
+
+- A store failure answers **503 with `Retry-After`** (`unavailableError`),
+  not 400: the relay's forwarder drops a report the Grid calls wrong and
+  keeps one the Grid could not take.
+- An accepted report moves the stream's rate-limit clock and **not the
+  reporter's health**. The relay posts here twice a minute; counting those
+  would show a relay whose telemetry poller has stopped as healthy.
+- Storing is idempotent on `(receiver, boot, seq)` and `idx`, and `accepted`
+  counts messages staged or already held, so a retried report reads the same.

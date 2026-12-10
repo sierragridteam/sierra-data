@@ -1,0 +1,233 @@
+package store
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	heardRxA = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	heardRxB = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+)
+
+func heardPkt(idx int, at time.Time, hash string, route, kind int) MeshHeardPacket {
+	return MeshHeardPacket{Idx: idx, HeardAt: at, Hash: hash, Route: route, Kind: kind,
+		Hops: 1, HashSize: 1, Path: "ab", SNR: 7.5, RSSI: -91}
+}
+
+func heardWin(rx, boot string, seq int64, from, to, received time.Time, lost int, pk ...MeshHeardPacket) MeshHeardWindow {
+	return MeshHeardWindow{Receiver: rx, Boot: boot, Seq: seq, From: from, To: to, Lost: lost, ReceivedAt: received, Packets: pk}
+}
+
+func heardHours(t *testing.T, s *Store, rx string, from, to time.Time) map[string]MeshHeardHour {
+	t.Helper()
+	rows, truncated, err := s.MeshHeardHourly(context.Background(), rx, from, to)
+	require.NoError(t, err)
+	require.False(t, truncated)
+	out := map[string]MeshHeardHour{}
+	for _, r := range rows {
+		out[r.Receiver[:2]+"@"+r.Hour.Format("15")] = r
+	}
+	return out
+}
+
+// A message handed over twice, in one call or in two, is stored once, and
+// what was stored first is not rewritten.
+func TestMeshHeardInsertIsIdempotent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	w := heardWin(heardRxA, "boot1", 1, h, h.Add(10*time.Minute), h.Add(11*time.Minute), 2,
+		heardPkt(0, h.Add(time.Minute), "1111111111111111", 1, 5),
+		heardPkt(1, h.Add(2*time.Minute), "2222222222222222", 2, 2))
+
+	nw, np, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{w, w})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, nw)
+	assert.EqualValues(t, 2, np)
+
+	again := w
+	again.Lost = 99
+	again.Packets = append([]MeshHeardPacket{}, w.Packets...)
+	again.Packets[0].Hash = "ffffffffffffffff"
+	// The same seq under another boot, and under another receiver, are
+	// different messages.
+	other := heardWin(heardRxA, "boot2", 1, h.Add(20*time.Minute), h.Add(30*time.Minute), h.Add(31*time.Minute), 0,
+		heardPkt(0, h.Add(21*time.Minute), "3333333333333333", 1, 5))
+	rxB := heardWin(heardRxB, "boot1", 1, h, h.Add(10*time.Minute), h.Add(11*time.Minute), 0,
+		heardPkt(0, h.Add(time.Minute), "1111111111111111", 1, 5))
+	nw, np, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{again, other, rxB,
+		{Receiver: "", Boot: "x", Seq: 1, From: h, To: h}, // no receiver
+		{Receiver: heardRxA, Boot: "x", Seq: 0, From: h, To: h},
+		{Receiver: heardRxA, Boot: "x", Seq: 1, From: h, To: h.Add(-time.Second)}})
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, nw)
+	assert.EqualValues(t, 2, np)
+
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(time.Hour))
+	require.NoError(t, err)
+	got := heardHours(t, s, heardRxA, h, h.Add(time.Hour))
+	require.Len(t, got, 1)
+	a := got["aa@12"]
+	assert.Equal(t, 3, a.Packets)
+	assert.Equal(t, 3, a.Messages)
+	assert.Equal(t, 2, a.Lost, "the first copy's count stands")
+	assert.Equal(t, 2, a.FloodMessages)
+	assert.Equal(t, 2, a.ChannelMessages)
+	assert.Equal(t, 1, a.DirectMessages)
+	assert.Equal(t, 1200, a.ListeningSeconds)
+	// 1111 (both receivers) and 3333; 2222 was direct and ffff never stored.
+	assert.Equal(t, 2, a.NetworkMessages)
+}
+
+func TestMeshHeardRollup(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	h13, h14, h15 := h12.Add(time.Hour), h12.Add(2*time.Hour), h12.Add(3*time.Hour)
+	rec := h15.Add(time.Minute)
+
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		// A: two windows that overlap by ten minutes (12:00-12:30 and
+		// 12:20-12:50), one copy of a flood heard twice (two paths).
+		heardWin(heardRxA, "b", 1, h12, h12.Add(30*time.Minute), rec, 1,
+			heardPkt(0, h12.Add(5*time.Minute), "1111111111111111", 1, 5),
+			heardPkt(1, h12.Add(5*time.Minute+time.Second), "1111111111111111", 1, 5),
+			heardPkt(2, h12.Add(6*time.Minute), "2222222222222222", 0, 2)),
+		heardWin(heardRxA, "b", 2, h12.Add(20*time.Minute), h12.Add(50*time.Minute), rec, 3,
+			heardPkt(0, h12.Add(40*time.Minute), "3333333333333333", 3, 2)),
+		// A: a window across the hour (13:45-14:15), nothing heard.
+		heardWin(heardRxA, "b", 3, h13.Add(45*time.Minute), h14.Add(15*time.Minute), rec, 4),
+		// B: listened all of 12:00-13:00 and heard one flood A did not.
+		heardWin(heardRxB, "b", 1, h12, h13, rec, 0,
+			heardPkt(0, h12.Add(7*time.Minute), "4444444444444444", 1, 5)),
+	})
+	require.NoError(t, err)
+
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n, "12, 13 and 14")
+
+	got := heardHours(t, s, "", h12, h15)
+	require.Len(t, got, 4)
+	a12 := got["aa@12"]
+	assert.Equal(t, 4, a12.Packets)
+	assert.Equal(t, 3, a12.Messages)
+	assert.Equal(t, 2, a12.FloodMessages)
+	assert.Equal(t, 1, a12.ChannelMessages)
+	assert.Equal(t, 2, a12.DirectMessages)
+	assert.Equal(t, 50*60, a12.ListeningSeconds, "the shared ten minutes count once")
+	assert.Equal(t, 4, a12.Lost)
+	assert.Equal(t, 3, a12.NetworkMessages, "1111, 2222 and B's 4444")
+	assert.Equal(t, rec.Unix(), a12.UpdatedAt.Unix())
+
+	b12 := got["bb@12"]
+	assert.Equal(t, 1, b12.FloodMessages)
+	assert.Equal(t, 3, b12.NetworkMessages)
+	assert.Equal(t, 3600, b12.ListeningSeconds)
+
+	// Listened and heard nothing: a row of zeros, not no row.
+	a13, ok := got["aa@13"]
+	require.True(t, ok)
+	assert.Equal(t, MeshHeardHour{Receiver: heardRxA, Hour: h13, ListeningSeconds: 15 * 60, Lost: 4, UpdatedAt: a13.UpdatedAt}, a13)
+	a14, ok := got["aa@14"]
+	require.True(t, ok)
+	assert.Equal(t, 15*60, a14.ListeningSeconds)
+	assert.Zero(t, a14.Lost, "a window's lost count goes to the hour it starts in, once")
+	assert.Zero(t, a14.Packets)
+	// No window: no row. B was not listening at 13:00, which is not zero.
+	_, ok = got["bb@13"]
+	assert.False(t, ok)
+
+	// Running it again changes nothing.
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	assert.Equal(t, got, heardHours(t, s, "", h12, h15))
+
+	// A late record for 12:00 at B updates that hour, for A too (the
+	// network's count), and only hours it touches are recomputed.
+	late := rec.Add(30 * time.Minute)
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxB, "b", 2, h12.Add(10*time.Minute), h12.Add(20*time.Minute), late, 0,
+			heardPkt(0, h12.Add(15*time.Minute), "5555555555555555", 1, 5))})
+	require.NoError(t, err)
+	n, err = s.RollupMeshHeard(ctx, late.Add(-time.Minute), time.Time{}, late)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	got = heardHours(t, s, "", h12, h15)
+	assert.Equal(t, 2, got["bb@12"].FloodMessages)
+	assert.Equal(t, 3600, got["bb@12"].ListeningSeconds)
+	assert.Equal(t, 4, got["aa@12"].NetworkMessages)
+	assert.Equal(t, 2, got["aa@12"].FloodMessages)
+	assert.Equal(t, rec.Unix(), got["aa@13"].UpdatedAt.Unix(), "13:00 was not touched")
+
+	// One receiver's rows, in a half-open window.
+	rows, _, err := s.MeshHeardHourly(ctx, heardRxA, h13, h14)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, h13, rows[0].Hour)
+}
+
+// The prune removes raw rows by the hour and never an hourly row, and the
+// rollup leaves alone an hour whose raw rows may be gone.
+func TestMeshHeardPruneKeepsTheHourlyRecord(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	h13, h14 := h12.Add(time.Hour), h12.Add(2*time.Hour)
+	rec := h14.Add(time.Minute)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h12, h12.Add(30*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(5*time.Minute), "1111111111111111", 1, 5)),
+		// Ends in the 13:00 hour: kept by a 13:00 cutoff.
+		heardWin(heardRxA, "b", 2, h12.Add(50*time.Minute), h13.Add(10*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(55*time.Minute), "2222222222222222", 1, 5),
+			heardPkt(1, h13.Add(5*time.Minute), "3333333333333333", 1, 5)),
+	})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	before := heardHours(t, s, "", h12, h14)
+	require.Len(t, before, 2)
+	assert.Equal(t, 2, before["aa@12"].Messages)
+
+	// The cutoff is taken down to its hour.
+	packets, windows, err := s.PruneMeshHeard(ctx, h13.Add(20*time.Minute))
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, packets)
+	assert.EqualValues(t, 1, windows)
+	assert.Equal(t, before, heardHours(t, s, "", h12, h14))
+
+	// A full rollup with the same floor recomputes 13:00 and not 12:00,
+	// whose rows are gone.
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, h13.Add(20*time.Minute), rec.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	after := heardHours(t, s, "", h12, h14)
+	assert.Equal(t, before["aa@12"], after["aa@12"])
+	assert.Equal(t, 1, after["aa@13"].Messages)
+	assert.Equal(t, 600, after["aa@13"].ListeningSeconds)
+
+	// A record that arrives for an hour below the floor is stored, not
+	// rolled up, and goes with the next prune.
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 3, h12.Add(31*time.Minute), h12.Add(40*time.Minute), rec.Add(2*time.Hour), 0,
+			heardPkt(0, h12.Add(35*time.Minute), "4444444444444444", 1, 5))})
+	require.NoError(t, err)
+	n, err = s.RollupMeshHeard(ctx, rec.Add(time.Hour), h13, rec.Add(2*time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.Equal(t, before["aa@12"], heardHours(t, s, "", h12, h14)["aa@12"])
+}
+
+func TestCoveredSeconds(t *testing.T) {
+	assert.Zero(t, coveredSeconds(nil))
+	assert.Zero(t, coveredSeconds([][2]int64{{5000, 5000}}))
+	assert.Equal(t, 30, coveredSeconds([][2]int64{{20000, 30000}, {0, 10000}, {5000, 25000}}))
+	assert.Equal(t, 20, coveredSeconds([][2]int64{{0, 10000}, {10000, 20000}}), "end to end")
+	assert.Equal(t, 15, coveredSeconds([][2]int64{{0, 10000}, {2000, 4000}, {60000, 65000}}), "one inside another")
+}

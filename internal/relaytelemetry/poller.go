@@ -310,6 +310,27 @@ func (p *Poller) Cycle(ctx context.Context) {
 	p.pushAdverts(ctx)
 }
 
+// Excluded turns meshRelay.telemetry.excludeGateways into the two sets
+// everything that publishes about a gateway's radio must check: the
+// excluded gateway names, and the radios they pin. A radio is excluded
+// through every gateway that pins it, since the host asked about their
+// radio and not about a gateway name. The heard-packet forwarder
+// (internal/relayheard) uses the same sets, so the two cannot disagree
+// about a host.
+func Excluded(exclude []string, recs []*meshrelay.GatewayRecord) (gateways, radios map[string]bool) {
+	gateways = make(map[string]bool, len(exclude))
+	for _, gw := range exclude {
+		gateways[gw] = true
+	}
+	radios = map[string]bool{}
+	for _, r := range recs {
+		if gateways[r.Name] && r.PinnedPubkey != "" {
+			radios[r.PinnedPubkey] = true
+		}
+	}
+	return gateways, radios
+}
+
 // radios groups the gateways to poll by pinned key, each group ordered most
 // recently seen first (then by name), so the gateway a radio is on now is
 // tried before one it left.
@@ -318,16 +339,7 @@ func (p *Poller) Cycle(ctx context.Context) {
 // radio through any other gateway that pins the same one. The host asked
 // about their radio, not about a gateway name.
 func (p *Poller) radios(ctx context.Context, recs []*meshrelay.GatewayRecord) map[string][]string {
-	excluded := map[string]bool{}
-	for _, gw := range p.cfg.ExcludeGateways {
-		excluded[gw] = true
-	}
-	excludedRadio := map[string]bool{}
-	for _, r := range recs {
-		if excluded[r.Name] && r.PinnedPubkey != "" {
-			excludedRadio[r.PinnedPubkey] = true
-		}
-	}
+	excluded, excludedRadio := Excluded(p.cfg.ExcludeGateways, recs)
 	now := p.cfg.Now()
 	type cand struct {
 		name string

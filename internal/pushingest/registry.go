@@ -171,6 +171,11 @@ type Registry struct {
 	// WithBurnAccepted). Must not block.
 	burnAccepted func()
 
+	// heard is the store the mesh.heard stream stages rows in (WithMeshHeard)
+	// and heardRetired the radios whose records are dropped.
+	heard        HeardStore
+	heardRetired map[string]bool
+
 	// mesh holds the latest full set per reporter: reporterID -> nodeID -> report.
 	// A report REPLACES its reporter's map wholesale, because a report is that
 	// reporter's complete current set — the same contract PollResult.Events has

@@ -1132,6 +1132,66 @@ spec:
           cleaned_transcription: {type: string}
           confidence: {type: integer, minimum: 0, maximum: 100}
           observed_at: {type: string, format: date-time, description: "When the line was called. Required; future stamps are clamped."}
+      MeshHeardReport:
+        type: object
+        description: |
+          `mesh.heard` (schema_version 1): what gateway radios received while
+          they listened, from the mesh relay (no other reporter is granted the
+          stream). A record says which packet a radio received, how it
+          travelled and how strong it was. It never carries a packet's payload:
+          no text, and for a direct message no sender or recipient. A receiver
+          is its radio's public key; no gateway is named.
+
+          Each message is one stretch of listening by one radio. A stretch with
+          no packets means it listened and heard nothing; time no message
+          covers means it was not listening, which is unknown and not zero.
+          `(receiver, boot, seq)` names a message and `idx` a record in it:
+          sending either again stores nothing new, so a retry is always safe.
+          A bad message or record is skipped with a warning and the rest are
+          stored (a skipped record is added to its message's `lost`). At most
+          200 messages and 2,400 records a report, 64 records a message.
+          Records are staged durably and are not published by any route yet.
+          When the report could not be stored the answer is `503` with
+          `Retry-After`: keep it and send it again.
+        required: [schema_version, messages]
+        properties:
+          schema_version: {type: integer, enum: [1]}
+          generated_at: {type: string, format: date-time}
+          messages:
+            type: array
+            minItems: 1
+            maxItems: 200
+            items: {$ref: "#/components/schemas/MeshHeardMessage"}
+      MeshHeardMessage:
+        type: object
+        required: [receiver, boot, seq, from, to]
+        properties:
+          receiver: {type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The hearing radio's full public key. A radio listed in `grid.meshcore.retired` is dropped."}
+          boot: {type: string, maxLength: 64, pattern: "^[A-Za-z0-9._-]+$", description: "The run of the bridge that reported it."}
+          seq: {type: integer, format: int64, minimum: 1, description: "The message's number within the run."}
+          from: {type: integer, format: int64, description: "Start of the stretch, unix MILLISECONDS."}
+          to: {type: integer, format: int64, description: "End of the stretch, unix milliseconds: not before `from`, at most 24 hours after it, not in the future, and not more than 6 days old."}
+          lost: {type: integer, minimum: 0, description: "Packets received in the stretch that are not in `packets`."}
+          packets:
+            type: array
+            maxItems: 64
+            items: {$ref: "#/components/schemas/MeshHeardPacket"}
+      MeshHeardPacket:
+        type: object
+        required: [idx, at, hash, route, kind, snr, rssi]
+        properties:
+          idx: {type: integer, minimum: 0, maximum: 4095, description: "The record's place in the bridge's message; unique within it."}
+          at: {type: integer, format: int64, description: "When it was received, unix milliseconds, within the message's `from`..`to`."}
+          hash: {type: string, pattern: "^[0-9a-fA-F]{16}$", description: "The firmware's packet hash: the same for every copy of a packet, at every receiver."}
+          route: {type: integer, minimum: 0, maximum: 3, description: "MeshCore route type: 0 and 1 flood, 2 and 3 direct."}
+          kind: {type: integer, minimum: 0, maximum: 15, description: "MeshCore payload type (2 direct text, 5 channel text)."}
+          hops: {type: integer, minimum: 0, maximum: 64}
+          hash_size: {type: integer, minimum: 0, maximum: 3, description: "Bytes per hop in `path`."}
+          path: {type: string, description: "Hex, `hops` x `hash_size` bytes: for a flood, the repeaters it came through."}
+          snr: {type: number, description: "dB."}
+          rssi: {type: integer, description: "dBm."}
+          scoped: {type: boolean, description: "The packet carried transport codes (a region scope)."}
+          channel: {type: string, pattern: "^[0-9a-fA-F]{2}$", description: "A channel packet's 1-byte channel hash."}
 
       # -------------------------------------------------------------------- MCP
 
@@ -1518,8 +1578,8 @@ spec:
           - name: stream
             in: path
             required: true
-            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport)."
-            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line]}
+            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport)."
+            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line, mesh.heard]}
           - name: preflight
             in: query
             required: false
@@ -1535,6 +1595,7 @@ spec:
                   - {$ref: "#/components/schemas/MeshRepeaterReport"}
                   - {$ref: "#/components/schemas/MeshPacketReport"}
                   - {$ref: "#/components/schemas/BurnLineReport"}
+                  - {$ref: "#/components/schemas/MeshHeardReport"}
               examples:
                 mesh.repeater:
                   summary: mesh.repeater - one node read, one unreachable
@@ -1549,6 +1610,11 @@ spec:
                   summary: burn.line - one Calaveras reading
                   value: {"schema_version": 1, "generated_at": "2026-11-06T15:02:10Z", "readings": [
                     {"line_id": "calaveras", "status": "green", "message": "Today is a permissive burn day.", "cleaned_transcription": "Today, Friday November 6th, is a permissive burn day in Calaveras County.", "confidence": 95, "observed_at": "2026-11-06T15:01:40Z"}]}
+                mesh.heard:
+                  summary: mesh.heard - one radio's ten minutes, one channel message heard through two repeaters
+                  value: {"schema_version": 1, "generated_at": "2026-12-10T12:10:30Z", "messages": [
+                    {"receiver": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609", "boot": "b-1796904000", "seq": 42, "from": 1796904000000, "to": 1796904600000, "lost": 0, "packets": [
+                      {"idx": 0, "at": 1796904123456, "hash": "9f1c2ab45d0e7783", "route": 1, "kind": 5, "hops": 2, "hash_size": 1, "path": "a1b2", "snr": 6.25, "rssi": -98, "channel": "7f"}]}]}
         responses:
           "202":
             description: Validated and queued.
@@ -1610,7 +1676,8 @@ spec:
               Retry after `Retry-After` seconds. Either no instance holds the
               writer role right now, or it did not answer the forwarded
               report (`rpcStatus` JSON, code 14 `UNAVAILABLE`,
-              `Retry-After: 2`), or this instance is shutting down (plain
+              `Retry-After: 2`), or a `mesh.heard` report could not be stored
+              (`Retry-After: 30`), or this instance is shutting down (plain
               text, as on every route).
             headers:
               Retry-After: {$ref: "#/components/headers/RetryAfter"}

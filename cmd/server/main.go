@@ -290,7 +290,12 @@ func meshMaintenanceConfig(cfg *config.Config) ingest.MeshMaintenance {
 	if telemetryRetention <= 0 {
 		telemetryRetention = 365 * 24 * time.Hour
 	}
+	heardRetention := mc.HeardRetention
+	if heardRetention <= 0 {
+		heardRetention = 7 * 24 * time.Hour
+	}
 	return ingest.MeshMaintenance{
+		HeardRetention:       heardRetention,
 		Interval:             interval,
 		ObservationRetention: obsRetention,
 		RollupRetention:      rollupRetention,

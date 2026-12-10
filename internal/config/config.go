@@ -172,6 +172,12 @@ type MeshRelayTelemetryConfig struct {
 	// changes by themselves, and polls those less. It makes the relay ask
 	// bridges for what their node sends while nobody is using the gateway.
 	RepeaterPush bool `koanf:"repeaterPush"`
+	// Heard asks bridges for a record of every packet their radio receives
+	// while nobody is using the gateway, and forwards the records to the
+	// Grid's mesh.heard stream (internal/relayheard): which packet, hops,
+	// path and signal, never content, the receiver named by its radio only,
+	// ExcludeGateways left out. Off until hosts have been told.
+	Heard bool `koanf:"heard"`
 }
 
 // Enabled reports whether the poller has everything it needs to run.
@@ -751,6 +757,12 @@ type MeshcoreConfig struct {
 	// for nine nodes a year costs tens of megabytes, which is why the default is
 	// generous.
 	TelemetryRetention time.Duration `koanf:"telemetryRetention"`
+	// HeardRetention caps the age of the raw heard-packet rows (mesh_heard,
+	// mesh_heard_windows: what gateway radios received, from the mesh.heard
+	// stream). Defaults to 7 days. The hourly record made from them
+	// (mesh_heard_hourly) is never pruned. A record that arrives later than
+	// this after it was heard is not counted.
+	HeardRetention time.Duration `koanf:"heardRetention"`
 	// SilenceAfter is how long a connected broker may carry no message at all
 	// before the `meshcore` source is reported as failing (and its sweep held
 	// off). The subscription is the global firehose — several messages a second

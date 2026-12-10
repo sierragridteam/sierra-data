@@ -39,6 +39,9 @@ func (r *Registry) dispatch(stream string) (streamHandler, bool) {
 		// confusing 404. An unconfigured deployment gets ingestBurn's explicit
 		// error instead, which says what is actually wrong.
 		return r.ingestBurn, true
+	case MeshHeardStream:
+		// Dispatched without a store too, like burn.line: see ingestHeard.
+		return r.ingestHeard, true
 	default:
 		return nil, false
 	}
@@ -51,7 +54,9 @@ func (r *Registry) dispatch(stream string) (streamHandler, bool) {
 // 404s, and the config is the wrong place to discover that.
 //
 // TestKnownStreamsAllDispatch keeps this honest.
-func KnownStreams() []string { return []string{MeshStream, MeshPacketStream, BurnStream} }
+func KnownStreams() []string {
+	return []string{MeshStream, MeshPacketStream, BurnStream, MeshHeardStream}
+}
 
 // ingestResponse is the 202 body. camelCase, like the rest of /api/v1.
 type ingestResponse struct {
@@ -183,6 +188,16 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 	accepted, warnings, err := handler(ctx, rep, body, r.cfg.MaxItemsOrDefault())
 	if err != nil {
 		r.recordFailure(rep, err.Error())
+		var unavailable unavailableError
+		if errors.As(err, &unavailable) {
+			// Our failure, not the report's: the reporter keeps it and
+			// sends it again.
+			logging.Errorw(ctx, "Push ingest: could not take a report",
+				"reporter", rep.cfg.ID, "stream", stream, "error", err)
+			w.Header().Set("Retry-After", "30")
+			writeStatus(w, http.StatusServiceUnavailable, codes.Unavailable, "the report could not be stored; send it again")
+			return
+		}
 		logging.Warnw(ctx, "Push ingest: rejected report",
 			"reporter", rep.cfg.ID, "stream", stream, "error", err)
 		writeStatus(w, http.StatusBadRequest, codes.InvalidArgument, err.Error())

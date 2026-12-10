@@ -21,6 +21,21 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later: an ingest stream for what gateway radios hear)
+
+### Added: the `mesh.heard` ingest stream
+
+`POST /api/v1/ingest/mesh.heard` takes records of the packets the mesh
+relay's gateway radios receive while they listen: which packet (the
+firmware's packet hash), its route, hops and path, and its signal. Never a
+packet's content, and the receiver is named by its radio's public key, not
+by a gateway. Only the relay's reporter is granted the stream, and the relay
+sends nothing until its own setting is turned on, which waits for gateway
+hosts to be told. The records are stored and counted by the hour; **no read
+route publishes them yet**, so no response changes. The request schema is
+`MeshHeardReport` in the OpenAPI spec. A report that could not be stored is
+answered `503` with `Retry-After` (this stream only).
+
 ## 2026-12-10 (mesh telemetry: readings a repeater sends by itself)
 
 ### Added: `how` on a mesh node's admin telemetry, and `pushed` on the telemetry archive

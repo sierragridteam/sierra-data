@@ -1,0 +1,363 @@
+package relayheard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	meshrelay "github.com/sierragridteam/sierra-meshrelay/relay"
+)
+
+const (
+	radioA = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	radioB = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	radioX = "ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55ee55"
+)
+
+var t0 = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+type fakeGateways struct {
+	mu   sync.Mutex
+	recs []*meshrelay.GatewayRecord
+	err  error
+}
+
+func (g *fakeGateways) Gateways() ([]*meshrelay.GatewayRecord, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.recs, g.err
+}
+
+func (g *fakeGateways) set(recs []*meshrelay.GatewayRecord, err error) {
+	g.mu.Lock()
+	g.recs, g.err = recs, err
+	g.mu.Unlock()
+}
+
+func gateways() *fakeGateways {
+	return &fakeGateways{recs: []*meshrelay.GatewayRecord{
+		{Name: "arnold", PinnedPubkey: radioA},
+		{Name: "dorrington", PinnedPubkey: radioB},
+		{Name: "private", PinnedPubkey: radioX},
+		// The private host's radio, moved to a second computer.
+		{Name: "private-new", PinnedPubkey: radioX},
+	}}
+}
+
+func heard(gateway, pubkey string, seq uint64, n int) meshrelay.Heard {
+	h := meshrelay.Heard{Gateway: gateway, Pubkey: pubkey, Boot: "boot-1", Seq: seq,
+		From: t0.Add(time.Duration(seq) * time.Minute), To: t0.Add(time.Duration(seq+1) * time.Minute), Lost: 1}
+	for i := 0; i < n; i++ {
+		var r meshrelay.HeardRecord
+		r.Index = i
+		r.At = h.From.UnixMilli() + int64(i)
+		r.Hash, r.Route, r.Kind, r.Hops, r.HashSize, r.Path = "0123456789abcdef", 1, 5, 2, 1, "a1b2"
+		r.SNR, r.RSSI, r.Channel = 6.25, -98, "7f"
+		h.Packets = append(h.Packets, r)
+	}
+	return h
+}
+
+// grid is a stand-in for the Grid's ingest endpoint.
+type grid struct {
+	mu       sync.Mutex
+	statuses []int // answered in order; 202 once used up
+	retry    string
+	bodies   []string
+	auth     []string
+	paths    []string
+}
+
+func (g *grid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	g.mu.Lock()
+	g.bodies = append(g.bodies, string(b))
+	g.auth = append(g.auth, r.Header.Get("Authorization"))
+	g.paths = append(g.paths, r.Method+" "+r.URL.Path)
+	status := http.StatusAccepted
+	if len(g.statuses) > 0 {
+		status, g.statuses = g.statuses[0], g.statuses[1:]
+	}
+	retry := g.retry
+	g.mu.Unlock()
+	if retry != "" && status != http.StatusAccepted {
+		w.Header().Set("Retry-After", retry)
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`{"accepted":1}`))
+}
+
+func (g *grid) reports(t *testing.T) []report {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []report
+	for _, b := range g.bodies {
+		var r report
+		require.NoError(t, json.Unmarshal([]byte(b), &r))
+		out = append(out, r)
+	}
+	return out
+}
+
+func forwarder(t *testing.T, g *grid, gws Gateways, mut ...func(*Config)) *Forwarder {
+	t.Helper()
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	cfg := Config{GridURL: srv.URL + "/", IngestToken: "tok", ExcludeGateways: []string{"private"},
+		Now: func() time.Time { return t0.Add(time.Hour) }}
+	for _, m := range mut {
+		m(&cfg)
+	}
+	return New(cfg, gws)
+}
+
+func TestForwardsWhatWasHeardWithoutTheGateway(t *testing.T) {
+	g := &grid{}
+	f := forwarder(t, g, gateways())
+	require.NoError(t, f.Heard(heard("arnold", strings.ToUpper(radioA), 1, 2)))
+	require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 0))) // listened, heard nothing
+	assert.Equal(t, 2, f.Queued())
+
+	_, ok := f.step(context.Background())
+	require.True(t, ok)
+	assert.Zero(t, f.Queued())
+
+	assert.Equal(t, []string{"POST /api/v1/ingest/mesh.heard"}, g.paths)
+	assert.Equal(t, []string{"Bearer tok"}, g.auth)
+	for _, name := range []string{"arnold", "dorrington", "gateway"} {
+		assert.NotContains(t, g.bodies[0], name, "a receiver is its radio, never a gateway")
+	}
+	reps := g.reports(t)
+	require.Len(t, reps, 1)
+	assert.Equal(t, 1, reps[0].SchemaVersion)
+	require.Len(t, reps[0].Messages, 2)
+	m := reps[0].Messages[0]
+	assert.Equal(t, radioA, m.Receiver)
+	assert.Equal(t, "boot-1", m.Boot)
+	assert.EqualValues(t, 1, m.Seq)
+	assert.Equal(t, t0.Add(time.Minute).UnixMilli(), m.From)
+	assert.Equal(t, t0.Add(2*time.Minute).UnixMilli(), m.To)
+	assert.Equal(t, 1, m.Lost)
+	require.Len(t, m.Packets, 2)
+	assert.Equal(t, packet{Idx: 1, At: m.From + 1, Hash: "0123456789abcdef", Route: 1, Kind: 5, Hops: 2,
+		HashSize: 1, Path: "a1b2", SNR: 6.25, RSSI: -98, Channel: "7f"}, m.Packets[1])
+	// An empty stretch is sent as one: `packets` is there, and empty.
+	assert.Contains(t, g.bodies[0], `"packets":[]`)
+
+	// Nothing queued: nothing posted.
+	_, ok = f.step(context.Background())
+	require.True(t, ok)
+	assert.Len(t, g.paths, 1)
+}
+
+// An excluded gateway's records are acknowledged and go nowhere, through
+// that gateway or any other that pins the same radio.
+func TestExcludedHostsNeverLeaveTheRelay(t *testing.T) {
+	g := &grid{}
+	f := forwarder(t, g, gateways())
+	require.NoError(t, f.Heard(heard("private", radioX, 1, 3)), "acknowledged, so the bridge lets go of it")
+	require.NoError(t, f.Heard(heard("private-new", radioX, 1, 3)), "the same radio through another gateway")
+	// Excluded by name alone, whatever radio it reports.
+	require.NoError(t, f.Heard(heard("private", radioB, 2, 1)))
+	assert.Zero(t, f.Queued())
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	_, ok := f.step(context.Background())
+	require.True(t, ok)
+	require.Len(t, g.bodies, 1)
+	assert.NotContains(t, g.bodies[0], radioX)
+	assert.NotContains(t, g.bodies[0], radioB)
+}
+
+// A radio that becomes excluded while its messages wait is taken out of
+// the queue before the next report.
+func TestQueuedMessagesOfANewlyExcludedRadioAreDropped(t *testing.T) {
+	g := &grid{}
+	gws := gateways()
+	f := forwarder(t, g, gws)
+	require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 1)))
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	// The excluded gateway is re-pinned to dorrington's radio.
+	gws.set([]*meshrelay.GatewayRecord{{Name: "arnold", PinnedPubkey: radioA},
+		{Name: "dorrington", PinnedPubkey: radioB}, {Name: "private", PinnedPubkey: radioB}}, nil)
+	_, ok := f.step(context.Background())
+	require.True(t, ok)
+	require.Len(t, g.bodies, 1)
+	assert.NotContains(t, g.bodies[0], radioB)
+	assert.Contains(t, g.bodies[0], radioA)
+	assert.Zero(t, f.Queued())
+}
+
+// Until the gateway list has been read nobody can say who is excluded, so
+// nothing is taken: the bridges keep their messages.
+func TestNothingIsTakenBeforeTheGatewaysAreKnown(t *testing.T) {
+	g := &grid{}
+	gws := gateways()
+	recs := gws.recs
+	gws.set(nil, errors.New("store is away"))
+	f := forwarder(t, g, gws)
+	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 1, 1)), ErrNotReady)
+	assert.Zero(t, f.Queued())
+
+	gws.set(recs, nil)
+	_, ok := f.step(context.Background())
+	require.True(t, ok)
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	require.NoError(t, f.Heard(heard("private", radioX, 1, 1)))
+	assert.Equal(t, 1, f.Queued())
+
+	// A later failure keeps the sets it had.
+	gws.set(nil, errors.New("store is away"))
+	_, ok = f.step(context.Background())
+	require.True(t, ok)
+	require.NoError(t, f.Heard(heard("private-new", radioX, 2, 1)))
+	assert.Zero(t, f.Queued())
+}
+
+func TestAFullQueueLeavesMessagesWithTheBridge(t *testing.T) {
+	g := &grid{statuses: []int{http.StatusServiceUnavailable}}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.QueueSize = 3 })
+	for seq := uint64(1); seq <= 3; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 1)))
+	}
+	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 4, 1)), ErrQueueFull)
+	// An excluded host's message is still acknowledged: it was never going
+	// to be queued.
+	require.NoError(t, f.Heard(heard("private", radioX, 1, 1)))
+	assert.Equal(t, 3, f.Queued())
+
+	// The Grid is down: still full.
+	_, ok := f.step(context.Background())
+	require.False(t, ok)
+	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 4, 1)), ErrQueueFull)
+
+	// It comes back: the queue drains and the bridge's resend is taken.
+	_, ok = f.step(context.Background())
+	require.True(t, ok)
+	require.NoError(t, f.Heard(heard("arnold", radioA, 4, 1)))
+	assert.Equal(t, 1, f.Queued())
+}
+
+// A report the Grid did not take is sent again, whole and in order, and
+// what was queued meanwhile follows it.
+func TestAFailedPostLosesNothing(t *testing.T) {
+	for name, status := range map[string]int{"unavailable": 503, "rate limited": 429, "unauthorized": 401, "old grid": 404} {
+		t.Run(name, func(t *testing.T) {
+			g := &grid{statuses: []int{status, status}, retry: "40"}
+			f := forwarder(t, g, gateways())
+			require.NoError(t, f.Heard(heard("arnold", radioA, 1, 2)))
+			require.NoError(t, f.Heard(heard("arnold", radioA, 2, 1)))
+
+			retry, ok := f.step(context.Background())
+			require.False(t, ok)
+			assert.Equal(t, 40*time.Second, retry)
+			assert.Equal(t, 2, f.Queued())
+			require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 1)))
+			_, ok = f.step(context.Background())
+			require.False(t, ok)
+			assert.Equal(t, 3, f.Queued())
+
+			_, ok = f.step(context.Background())
+			require.True(t, ok)
+			assert.Zero(t, f.Queued())
+			reps := g.reports(t)
+			require.Len(t, reps, 3)
+			assert.Len(t, reps[0].Messages, 2)
+			require.Len(t, reps[2].Messages, 3)
+			assert.EqualValues(t, 1, reps[2].Messages[0].Seq)
+			assert.EqualValues(t, 2, reps[2].Messages[1].Seq)
+			assert.Equal(t, radioB, reps[2].Messages[2].Receiver)
+		})
+	}
+}
+
+func TestAnUnreachableGridLosesNothing(t *testing.T) {
+	g := &grid{}
+	srv := httptest.NewServer(g)
+	url := srv.URL
+	srv.Close()
+	f := New(Config{GridURL: url, IngestToken: "tok"}, gateways())
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	_, ok := f.step(context.Background())
+	require.False(t, ok)
+	assert.Equal(t, 1, f.Queued())
+}
+
+// A report the Grid says is wrong would be wrong every time: it goes, so
+// the messages behind it are not held for ever.
+func TestAReportRefusedForGoodIsDropped(t *testing.T) {
+	g := &grid{statuses: []int{http.StatusBadRequest}}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.MaxMessages = 2 })
+	for seq := uint64(1); seq <= 3; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 1)))
+	}
+	_, ok := f.step(context.Background())
+	require.True(t, ok)
+	assert.Equal(t, 1, f.Queued())
+	_, ok = f.step(context.Background())
+	require.True(t, ok)
+	reps := g.reports(t)
+	require.Len(t, reps, 2)
+	require.Len(t, reps[1].Messages, 1)
+	assert.EqualValues(t, 3, reps[1].Messages[0].Seq)
+}
+
+func TestAReportIsBounded(t *testing.T) {
+	g := &grid{}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.MaxMessages, c.MaxPackets = 4, 50 })
+	for seq := uint64(1); seq <= 3; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 24)))
+	}
+	for seq := uint64(4); seq <= 10; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 0)))
+	}
+	for f.Queued() > 0 {
+		_, ok := f.step(context.Background())
+		require.True(t, ok)
+	}
+	var sizes []int
+	for _, r := range g.reports(t) {
+		sizes = append(sizes, len(r.Messages))
+	}
+	// 24+24 records fit under 50, the third message does not; then four at
+	// a time.
+	assert.Equal(t, []int{2, 4, 4}, sizes)
+}
+
+// Run stops with its context and makes a last attempt on the way out.
+func TestRunFlushesWhenItStops(t *testing.T) {
+	g := &grid{}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.Interval = time.Hour })
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+	assert.Zero(t, f.Queued())
+	assert.Len(t, g.reports(t), 1)
+}
+
+func TestRunPostsOnItsInterval(t *testing.T) {
+	g := &grid{}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.Interval = 10 * time.Millisecond })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.Run(ctx)
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	require.Eventually(t, func() bool { return f.Queued() == 0 }, 5*time.Second, 5*time.Millisecond)
+}

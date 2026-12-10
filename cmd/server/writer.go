@@ -405,9 +405,13 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 	// An accepted burn reading wakes the burn poller, so the event shows it
 	// right away instead of on the next hourly tick.
 	burnWake, wakeBurn := ingest.NewWake()
+	// Checked at startup (LoadConfig), so the error cannot happen here; a
+	// retired radio's heard-packet records are dropped at the door.
+	retiredRadios, _ := appConfig.Grid.Meshcore.RetiredKeys()
 	pushRegistry, err := pushingest.NewRegistry(appConfig.Grid.Ingest,
 		pushingest.WithBurnLines(gridStore, burnLineIDs),
-		pushingest.WithBurnAccepted(wakeBurn))
+		pushingest.WithBurnAccepted(wakeBurn),
+		pushingest.WithMeshHeard(gridStore, retiredRadios))
 	if err != nil {
 		return nil, fmt.Errorf("invalid grid.ingest configuration: %w", err)
 	}

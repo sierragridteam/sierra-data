@@ -33,6 +33,7 @@ import (
 
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/handoff"
+	"github.com/sierragridteam/sierra-data/internal/relayheard"
 	"github.com/sierragridteam/sierra-data/internal/relaytelemetry"
 
 	meshrelay "github.com/sierragridteam/sierra-meshrelay/relay"
@@ -271,16 +272,41 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 		Push:        a.telemetry.RepeaterPush && reps != nil,
 		GridURL:     a.telemetry.GridURL,
 		IngestToken: a.telemetry.IngestToken}, relay, st, reps)
+	l := listener{}
 	if a.telemetry.RepeaterPush && reps != nil {
-		relay.SetListener(pushListener{p})
+		l.push = p
+	}
+	if a.telemetry.Heard {
+		l.heard = relayheard.New(relayheard.Config{GridURL: a.telemetry.GridURL,
+			IngestToken: a.telemetry.IngestToken, ExcludeGateways: a.telemetry.ExcludeGateways}, st)
+	}
+	if l.push != nil || l.heard != nil {
+		relay.SetListener(l)
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
 	a.pollStop, a.pollDone = cancel, done
 	a.mu.Unlock()
+	// The forwarder reads relay.db (the gateway list) like the poller, so
+	// it shares the poller's stop: done closes when both have returned.
+	var workers sync.WaitGroup
+	if l.heard != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logging.Errorw(a.ctx, "Relay heard-packet forwarder panicked; stopped", "panic", r,
+						"stack", string(debug.Stack()))
+				}
+			}()
+			l.heard.Run(ctx)
+		}()
+	}
 	go func() {
 		defer close(done)
+		defer workers.Wait()
 		defer func() {
 			// A poller bug must not take the relay down with it.
 			if r := recover(); r != nil {
@@ -292,15 +318,28 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 	}()
 }
 
-// pushListener hands the poller what a gateway's node sends on its own.
-type pushListener struct{ p *relaytelemetry.Poller }
+// listener is the relay's one Listener: what a gateway's node sends on its
+// own goes to the poller, what its radio hears to the forwarder. Either may
+// be nil (its setting is off).
+type listener struct {
+	push  *relaytelemetry.Poller
+	heard *relayheard.Forwarder
+}
 
-func (l pushListener) Push(p meshrelay.Push) { l.p.Push(p) }
+func (l listener) Push(p meshrelay.Push) {
+	if l.push != nil {
+		l.push.Push(p)
+	}
+}
 
-// Heard is never called: the relay isn't configured to ask for heard
-// packets. Refusing keeps a bridge's records with the bridge if it ever is.
-func (pushListener) Heard(meshrelay.Heard) error {
-	return errors.New("heard packets are not taken yet")
+// Heard hands a bridge's records to the forwarder. With none (the relay
+// then doesn't ask for them either) it refuses, which keeps the records
+// with the bridge.
+func (l listener) Heard(h meshrelay.Heard) error {
+	if l.heard == nil {
+		return errors.New("heard packets are not taken")
+	}
+	return l.heard.Heard(h)
 }
 
 // Quiesce releases relay.db: stop admitting, close every session (leases end

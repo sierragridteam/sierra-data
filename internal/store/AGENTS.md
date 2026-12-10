@@ -627,6 +627,48 @@ Two details that look optional and are not:
   from consecutive rows per reporter (rows without a gateway are skipped, not
   counted as a move) and the event timeline lists them.
 
+### What gateway radios heard (`mesh_heard*`, migration 0010, `mesh_heard.go`)
+
+Records of the packets the relay's gateway radios received, from the
+`mesh.heard` ingest stream. Like `burn_readings`, an HTTP request writes
+them (through `inTx`, so the single writer holds), because nothing replays
+them: the bridge lets go of a message once the relay has it.
+
+| table | holds | kept |
+| --- | --- | --- |
+| `mesh_heard` | one row per packet received: hash, route, kind, hops, path, signal | `grid.meshcore.heardRetention` (7 days) |
+| `mesh_heard_windows` | one row per stretch a radio listened | the same |
+| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, and the network's distinct flood messages | for good |
+
+- **Never content.** No payload, and for a direct message no sender or
+  recipient. `receiver` is the radio's public key; no gateway name is stored.
+- **Unknown is not zero.** An hourly row exists for an hour a window touches.
+  A row with zero packets is "listened, heard nothing"; no row is "was not
+  listening". A reader must not fill missing hours with zeros, and a share
+  heard is only meaningful against `listening_seconds`.
+- **Idempotent by key.** `(receiver, boot, seq)` names a bridge's message and
+  `idx` a record in it; both inserts are `ON CONFLICT DO NOTHING`, since the
+  relay can hand a message over twice. The first copy stands.
+- **`heard_at`, `from_at`, `to_at` are unix milliseconds**, the one exception
+  to "bigint unix seconds": copies of one packet at two receivers are compared
+  at that grain. `received_at` and `hour` are seconds.
+- **The rollup recomputes whole hours** (`RollupMeshHeard`): every hour
+  touched by a row stored since the watermark (`received_at`), for every
+  receiver, because `network_messages` is shared by the hour's rows. It is
+  idempotent, so the scheduler's watermark lives in memory and the first tick
+  of a term redoes every hour still held raw. Listening time is the union of
+  the windows clipped to the hour; a window's `lost` goes to the hour it
+  starts in.
+- **Rollup and prune share one cutoff, taken down to the hour**
+  (`heardMaintenance` in `internal/ingest/scheduler.go`). The rollup never
+  recomputes an hour below it and the prune deletes only below it, so an
+  hour is either whole in the raw tables or frozen in the hourly one. A
+  record that arrives more than the retention late is stored, not counted,
+  and pruned; the ingest refuses stretches older than 6 days for that reason.
+  The prune never deletes an hourly row.
+- Nothing reads these tables through the API yet. `MeshHeardHourly` is the
+  read the delivery endpoint will use.
+
 No Tier 1 rollup here yet, deliberately: ~864 rows/day for nine nodes is 315k
 rows a year. `mesh_link_rollup` exists because the advert firehose is orders of
 magnitude larger. Adding one is additive when node count × cadence earns it.
@@ -704,12 +746,14 @@ either again; do not drop them (additive-only schema).
 `ErrNotFound` from point lookups (`GetEvent`, `GetPlace`) maps to HTTP 404 at the
 API layer — return it, don't invent a sentinel.
 
-## `burn_readings` — the one table an HTTP request writes
+## `burn_readings` — the first table an HTTP request writes
 
-Every other table here is written by the ingest scheduler. `burn_readings`
+Every other table here is written by the ingest scheduler (except the raw
+heard-packet tables, which follow the same staging pattern; see "What
+gateway radios heard"). `burn_readings`
 is written by the `burn.line` stream of the push-ingest endpoint
 (`internal/pushingest`), and it is the landing spot for a pushed burn-day
-reading. It is the only table an HTTP request writes: the sibling `mesh.repeater`
+reading. The sibling `mesh.repeater`
 stream buffers in memory instead, because it reports every few minutes whereas a
 burn line is called once a day and must survive a restart.
 

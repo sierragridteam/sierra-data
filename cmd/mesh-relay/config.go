@@ -42,9 +42,13 @@ func relayConfigFrom(c config.MeshRelayConfig) (meshrelay.Config, error) {
 	}
 	var listen []string
 	if c.Telemetry.RepeaterPush && c.Telemetry.Repeaters && c.Telemetry.Enabled() {
-		// Only what a subscribed repeater sends. Heard packets aren't asked
-		// for until something here takes them.
+		// What a subscribed repeater sends.
 		listen = append(listen, meshrelay.ListenPushes)
+	}
+	if c.Telemetry.Heard && c.Telemetry.Enabled() {
+		// Asked for only when the forwarder that takes them runs
+		// (startTelemetry): a bridge keeps records for a relay that asks.
+		listen = append(listen, meshrelay.ListenHeard)
 	}
 	return meshrelay.Config{
 		Listen:        listen,

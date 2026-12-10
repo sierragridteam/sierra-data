@@ -9,6 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/relayheard"
+
+	meshrelay "github.com/sierragridteam/sierra-meshrelay/relay"
 )
 
 func TestRelayConfigFrom(t *testing.T) {
@@ -76,3 +79,46 @@ func TestRelayListensOnlyForRepeaterPush(t *testing.T) {
 		assert.Empty(t, cfg.Listen, name)
 	}
 }
+
+// Heard packets are asked for only with the setting and a Grid to send them
+// to; they need no shared repeaters, and sit beside the pushes.
+func TestRelayListensForHeardOnlyWhenAsked(t *testing.T) {
+	on := config.MeshRelayTelemetryConfig{Heard: true, GridURL: "https://grid.example", IngestToken: "t"}
+	cfg, err := relayConfigFrom(config.MeshRelayConfig{Telemetry: on})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"heard"}, cfg.Listen)
+
+	both := on
+	both.RepeaterPush, both.Repeaters = true, true
+	cfg, err = relayConfigFrom(config.MeshRelayConfig{Telemetry: both})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"pushes", "heard"}, cfg.Listen)
+
+	for name, change := range map[string]func(*config.MeshRelayTelemetryConfig){
+		"heard off": func(c *config.MeshRelayTelemetryConfig) { c.Heard = false },
+		"no token":  func(c *config.MeshRelayTelemetryConfig) { c.IngestToken = "" },
+		"no grid":   func(c *config.MeshRelayTelemetryConfig) { c.GridURL = "" },
+	} {
+		c := on
+		change(&c)
+		cfg, err := relayConfigFrom(config.MeshRelayConfig{Telemetry: c})
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Listen, name)
+	}
+}
+
+// The relay has one listener: pushes go to the poller and heard records to
+// the forwarder, and either may be missing.
+func TestListenerRoutesEachKind(t *testing.T) {
+	assert.Error(t, listener{}.Heard(meshrelay.Heard{}), "no forwarder: the bridge keeps its records")
+	assert.NotPanics(t, func() { listener{}.Push(meshrelay.Push{}) })
+
+	f := relayheard.New(relayheard.Config{GridURL: "http://127.0.0.1:1", IngestToken: "t"}, noGateways{})
+	l := listener{heard: f}
+	require.NoError(t, l.Heard(meshrelay.Heard{Gateway: "g", Pubkey: "aa11", Boot: "b", Seq: 1}))
+	assert.Equal(t, 1, f.Queued())
+}
+
+type noGateways struct{}
+
+func (noGateways) Gateways() ([]*meshrelay.GatewayRecord, error) { return nil, nil }

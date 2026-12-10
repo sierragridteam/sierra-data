@@ -803,10 +803,13 @@ grid:
       # ("shadow" nodes at sensitive sites, published without geometry) or
       # lies outside the geofence. Passively heard locationless adverts are
       # still dropped.
+      # mesh.heard is the relay's alone: a record of each packet its
+      # gateways' radios receive (never content), staged in mesh_heard. The
+      # relay sends none until meshRelay.telemetry.heard is on.
       - id: relay
         name: "SIERRA Mesh Relay"
         tokenSuppliedAtDeploy: true
-        streams: ["mesh.repeater", "mesh.packet"]
+        streams: ["mesh.repeater", "mesh.packet", "mesh.heard"]
         staleAfter: "30m"
         minInterval: "30s"
         priority: 20
@@ -1042,4 +1045,13 @@ meshRelay:
     # archives what a repeater sends in mesh_pushed_readings.
     # Off until it has been tried against a 1.19 repeater.
     repeaterPush: false
+    # Ask bridges for a record of every packet their gateway's radio
+    # receives while nobody is using the gateway, and forward the records
+    # to the Grid's mesh.heard stream (internal/relayheard): which packet,
+    # its hops, path and signal. Never a packet's content; the receiver is
+    # named by its radio's key, not the gateway; excludeGateways' hosts are
+    # left out before anything leaves the relay.
+    # STAYS OFF until gateway hosts have been told what is reported and how
+    # to opt out.
+    heard: false
     gridUrl: "https://data.sierragridteam.org"

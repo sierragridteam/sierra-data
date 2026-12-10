@@ -18,6 +18,9 @@ this guide is about the first:
 
 A token can be authorized for either or both.
 
+(A third stream, `mesh.heard`, is the SIERRA mesh relay's own: a record of
+each packet its gateways' radios receive. No operator token is granted it.)
+
 **What your reports add.** The Grid otherwise learns about mesh nodes from
 community MQTT bridges, which only ever see what a node broadcasts. Your monitor
 logs into the node, so it can report things nothing broadcasts — battery,

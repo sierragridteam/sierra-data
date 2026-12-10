@@ -203,9 +203,10 @@ curl -s http://localhost:8181/api/v1/events?layer=road_incident | jq .
 - **One write endpoint, and only one**: `POST /api/v1/ingest/{stream}`
   (`internal/pushingest`) — the sole authenticated route (bearer token per
   reporter, hash-only in config). Streams today: `mesh.repeater` (operator
-  repeater telemetry) and `burn.line` (county burn-day readings). Neither writes
-  events: mesh buffers in memory, burn stages a store row, and the ingest
-  scheduler remains the only writer of events. It stays browser-unreachable
+  repeater telemetry), `mesh.packet` (forwarded adverts), `burn.line` (county
+  burn-day readings) and `mesh.heard` (what the relay's gateway radios
+  received). None writes events: mesh buffers in memory, burn and heard stage
+  store rows, and the ingest scheduler remains the only writer of events. It stays browser-unreachable
   cross-origin because `corsAllowMethods: [GET]` denies the POST preflight.
   Do not add POST to that list.
 - **CORS is open**: `corsOrigins: ["*"]` in `prefab.yaml` emits a literal
@@ -927,6 +928,26 @@ before. The report says what each success was (`how`: a read, `push`,
 archives once each in `mesh_pushed_readings` (`internal/store/AGENTS.md`). The setting also makes the relay keep
 what gateways' radios hear while unleased (`Listen: ["pushes"]`), which is
 how a push arrives.
+**Heard packets** (`internal/relayheard`, `meshRelay.telemetry.heard`, off
+until hosts have been told): the relay asks bridges for a record of every
+packet their radio receives while nobody uses the gateway (`Listen:
+["heard"]`) and forwards the records to the Grid's `mesh.heard` stream with
+the same ingest token. A record is which packet, its route, hops, path and
+signal; never a payload. The rules: an excluded gateway's records, and those
+of any gateway pinning the same radio (`relaytelemetry.Excluded`, the
+poller's own sets), are acknowledged and dropped inside the relay; the
+receiver is its radio's key and no gateway name is sent or logged; logs
+carry counts only. `Listener.Heard` runs on the bridge socket's goroutine,
+so it only queues (2,000 messages); a full queue returns an error, the relay
+does not acknowledge and the bridge resends, which is the back-pressure. A
+message leaves the queue when the Grid has it (or answers 400: wrong for
+good). The queue is memory: what was acknowledged and not yet posted is lost
+on a relay restart, apart from one attempt at Quiesce. The relay has ONE
+listener (`listener` in `cmd/mesh-relay/main.go`) routing pushes to the
+poller and heard records to the forwarder; the forwarder stops with the
+poller. On the Grid: `internal/pushingest/heard.go` and "What gateway radios
+heard" in `internal/store/AGENTS.md`.
+
 The key must stay stable across deploys: a new one makes every stored
 password unreadable. Each check also exports the repeater's last signed advert
 from the gateway's node; the poller forwards new ones on `mesh.packet` (no
