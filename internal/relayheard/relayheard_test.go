@@ -169,7 +169,7 @@ func TestForwardsWhatWasHeardWithoutTheGateway(t *testing.T) {
 	require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 0))) // listened, heard nothing
 	assert.Equal(t, 2, f.Queued())
 
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	assert.Zero(t, f.Queued())
 
@@ -196,7 +196,7 @@ func TestForwardsWhatWasHeardWithoutTheGateway(t *testing.T) {
 	assert.Contains(t, g.bodies[0], `"packets":[]`)
 
 	// Nothing queued: nothing posted.
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	assert.Len(t, g.paths, 1)
 }
@@ -212,7 +212,7 @@ func TestExcludedHostsNeverLeaveTheRelay(t *testing.T) {
 	require.NoError(t, f.Heard(heard("private", radioB, 2, 1)))
 	assert.Zero(t, f.Queued())
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.Len(t, g.bodies, 1)
 	assert.NotContains(t, g.bodies[0], radioX)
@@ -230,7 +230,7 @@ func TestQueuedMessagesOfANewlyExcludedRadioAreDropped(t *testing.T) {
 	// The excluded gateway is re-pinned to dorrington's radio.
 	gws.set([]*meshrelay.GatewayRecord{{Name: "arnold", PinnedPubkey: radioA},
 		{Name: "dorrington", PinnedPubkey: radioB}, {Name: "private", PinnedPubkey: radioB}}, nil)
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.Len(t, g.bodies, 1)
 	assert.NotContains(t, g.bodies[0], radioB)
@@ -250,7 +250,7 @@ func TestNothingIsTakenBeforeTheGatewaysAreKnown(t *testing.T) {
 	assert.Zero(t, f.Queued())
 
 	gws.set(recs, nil)
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
 	require.NoError(t, f.Heard(heard("private", radioX, 1, 1)))
@@ -260,7 +260,7 @@ func TestNothingIsTakenBeforeTheGatewaysAreKnown(t *testing.T) {
 	// sent. Heard still queues (against the sets it had, and the next good
 	// read filters the queue again) until the queue is full.
 	gws.set(nil, errors.New("store is away"))
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.False(t, ok)
 	assert.Empty(t, g.bodies, "nothing leaves while the gateway list cannot be read")
 	require.NoError(t, f.Heard(heard("private-new", radioX, 2, 1)))
@@ -268,7 +268,7 @@ func TestNothingIsTakenBeforeTheGatewaysAreKnown(t *testing.T) {
 	assert.Equal(t, 2, f.Queued())
 
 	gws.set(recs, nil)
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.Len(t, g.bodies, 1)
 	assert.Zero(t, f.Queued())
@@ -284,7 +284,7 @@ func TestAHungGatewayListStopsPostingNotTheForwarder(t *testing.T) {
 	gws.hang.Store(true)
 	for i := 0; i < 3; i++ {
 		start := time.Now()
-		_, ok := f.step(context.Background(), 20*time.Millisecond)
+		ok := f.step(context.Background(), 20*time.Millisecond).ok
 		require.False(t, ok)
 		assert.Less(t, time.Since(start), 2*time.Second)
 	}
@@ -293,7 +293,7 @@ func TestAHungGatewayListStopsPostingNotTheForwarder(t *testing.T) {
 
 	gws.hang.Store(false)
 	close(gws.release)
-	require.Eventually(t, func() bool { _, ok := f.step(context.Background(), time.Second); return ok && f.Queued() == 0 },
+	require.Eventually(t, func() bool { return f.step(context.Background(), time.Second).ok && f.Queued() == 0 },
 		5*time.Second, 10*time.Millisecond)
 	assert.Len(t, g.bodies, 1)
 }
@@ -306,13 +306,13 @@ func TestAnExcludedRadioLeavesABatchBeingRetried(t *testing.T) {
 	f := forwarder(t, g, gws)
 	require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 1)))
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.False(t, ok)
 	require.Contains(t, g.bodies[0], radioB)
 
 	gws.set([]*meshrelay.GatewayRecord{{Name: "arnold", PinnedPubkey: radioA},
 		{Name: "dorrington", PinnedPubkey: radioB}, {Name: "private", PinnedPubkey: strings.ToUpper(radioB)}}, nil)
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.Len(t, g.bodies, 2)
 	assert.NotContains(t, g.bodies[1], radioB)
@@ -332,12 +332,12 @@ func TestAFullQueueLeavesMessagesWithTheBridge(t *testing.T) {
 	assert.Equal(t, 3, f.Queued())
 
 	// The Grid is down: still full.
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.False(t, ok)
 	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 4, 1)), ErrQueueFull)
 
 	// It comes back: the queue drains and the bridge's resend is taken.
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.NoError(t, f.Heard(heard("arnold", radioA, 4, 1)))
 	assert.Equal(t, 1, f.Queued())
@@ -346,23 +346,25 @@ func TestAFullQueueLeavesMessagesWithTheBridge(t *testing.T) {
 // A report the Grid did not take is sent again, whole and in order, and
 // what was queued meanwhile follows it.
 func TestAFailedPostLosesNothing(t *testing.T) {
-	for name, status := range map[string]int{"unavailable": 503, "rate limited": 429, "unauthorized": 401, "old grid": 404} {
+	for name, status := range map[string]int{"unavailable": 503, "rate limited": 429, "unauthorized": 401, "old grid": 404,
+		"refused envelope": 400, "unprocessable": 422} {
 		t.Run(name, func(t *testing.T) {
 			g := &grid{statuses: []int{status, status}, retry: "40"}
 			f := forwarder(t, g, gateways())
 			require.NoError(t, f.Heard(heard("arnold", radioA, 1, 2)))
 			require.NoError(t, f.Heard(heard("arnold", radioA, 2, 1)))
 
-			retry, ok := f.step(context.Background(), time.Second)
-			require.False(t, ok)
-			assert.Equal(t, 40*time.Second, retry)
+			res := f.step(context.Background(), time.Second)
+			require.False(t, res.ok)
+			assert.Equal(t, 40*time.Second, res.retryAfter)
+			assert.Equal(t, status == 429, res.limited)
 			assert.Equal(t, 2, f.Queued())
 			require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 1)))
-			_, ok = f.step(context.Background(), time.Second)
+			ok := f.step(context.Background(), time.Second).ok
 			require.False(t, ok)
 			assert.Equal(t, 3, f.Queued())
 
-			_, ok = f.step(context.Background(), time.Second)
+			ok = f.step(context.Background(), time.Second).ok
 			require.True(t, ok)
 			assert.Zero(t, f.Queued())
 			reps := g.reports(t)
@@ -384,57 +386,216 @@ func TestAnUnreachableGridLosesNothing(t *testing.T) {
 	f := New(Config{GridURL: url, IngestToken: "tok"}, gateways())
 	f.setAccepting(true)
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.False(t, ok)
 	assert.Equal(t, 1, f.Queued())
 }
 
-// A report the Grid says is wrong is halved until the message it objects
-// to is alone: that one is dropped and every other is delivered, in order.
-func TestARefusedReportIsHalvedUntilOnlyTheBadMessageIsDropped(t *testing.T) {
-	for name, status := range map[string]int{"bad request": 400, "too large": 413} {
+// Only a 413 is about the report's size: it is halved until the message
+// the Grid finds too large is alone, that one is dropped and every other is
+// delivered, in order.
+func TestOnlyATooLargeReportIsHalved(t *testing.T) {
+	g := &grid{refuse: `"boot":"poison"`, refuseAs: http.StatusRequestEntityTooLarge}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.MaxMessages = 16 })
+	for seq := uint64(1); seq <= 40; seq++ {
+		h := heard("arnold", radioA, seq, 1)
+		if seq == 11 {
+			h.Boot = "poison"
+		}
+		require.NoError(t, f.Heard(h))
+	}
+	for i := 0; f.Queued() > 0; i++ {
+		require.Less(t, i, 40, "the queue drains")
+		require.True(t, f.step(context.Background(), time.Second).ok)
+	}
+	var got []uint64
+	g.mu.Lock()
+	bodies := append([]string(nil), g.bodies...)
+	g.mu.Unlock()
+	for _, b := range bodies {
+		if strings.Contains(b, `"boot":"poison"`) {
+			continue // refused
+		}
+		var r report
+		require.NoError(t, json.Unmarshal([]byte(b), &r))
+		for _, m := range r.Messages {
+			got = append(got, m.Seq)
+		}
+	}
+	var want []uint64
+	for seq := uint64(1); seq <= 40; seq++ {
+		if seq != 11 {
+			want = append(want, seq)
+		}
+	}
+	assert.Equal(t, want, got)
+	// Reports grow back once the bad one is out.
+	var last report
+	require.NoError(t, json.Unmarshal([]byte(bodies[len(bodies)-1]), &last))
+	assert.Greater(t, len(last.Messages), 1)
+}
+
+// A 400 or 422 is never a message's fault (the Grid skips a bad message
+// and answers 202): it is the envelope, the server or a proxy. Nothing is
+// dropped and the report is not cut up: it is kept whole and tried again.
+func TestARefusalNoMessageCausesDropsNothing(t *testing.T) {
+	for name, status := range map[string]int{"bad request": 400, "unprocessable": 422} {
 		t.Run(name, func(t *testing.T) {
-			g := &grid{refuse: `"boot":"poison"`, refuseAs: status}
+			g := &grid{}
+			for i := 0; i < 5; i++ {
+				g.statuses = append(g.statuses, status)
+			}
 			f := forwarder(t, g, gateways(), func(c *Config) { c.MaxMessages = 16 })
 			for seq := uint64(1); seq <= 40; seq++ {
-				h := heard("arnold", radioA, seq, 1)
-				if seq == 11 {
-					h.Boot = "poison"
-				}
-				require.NoError(t, f.Heard(h))
+				require.NoError(t, f.Heard(heard("arnold", radioA, seq, 1)))
 			}
-			for i := 0; f.Queued() > 0; i++ {
-				require.Less(t, i, 40, "the queue drains")
-				_, ok := f.step(context.Background(), time.Second)
-				require.True(t, ok)
+			for i := 0; i < 5; i++ {
+				res := f.step(context.Background(), time.Second)
+				require.False(t, res.ok)
+				require.False(t, res.limited)
+				require.Equal(t, 40, f.Queued(), "nothing is dropped")
+			}
+			reps := g.reports(t)
+			require.Len(t, reps, 5, "one post a step: no halving")
+			for _, r := range reps {
+				assert.Len(t, r.Messages, 16, "the report is not cut up")
+			}
+			// The Grid is put right: everything arrives, in order.
+			for f.Queued() > 0 {
+				require.True(t, f.step(context.Background(), time.Second).ok)
 			}
 			var got []uint64
-			g.mu.Lock()
-			bodies := append([]string(nil), g.bodies...)
-			g.mu.Unlock()
-			for _, b := range bodies {
-				if strings.Contains(b, `"boot":"poison"`) {
-					continue // refused
-				}
-				var r report
-				require.NoError(t, json.Unmarshal([]byte(b), &r))
+			for _, r := range g.reports(t)[5:] {
 				for _, m := range r.Messages {
 					got = append(got, m.Seq)
 				}
 			}
-			var want []uint64
-			for seq := uint64(1); seq <= 40; seq++ {
-				if seq != 11 {
-					want = append(want, seq)
-				}
-			}
-			assert.Equal(t, want, got)
-			// Reports grow back once the bad one is out.
-			var last report
-			require.NoError(t, json.Unmarshal([]byte(bodies[len(bodies)-1]), &last))
-			assert.Greater(t, len(last.Messages), 1)
+			require.Len(t, got, 40)
+			assert.EqualValues(t, 1, got[0])
+			assert.EqualValues(t, 40, got[39])
 		})
 	}
+}
+
+// The stop against a Grid that refuses every report (a schema version, a
+// stream not enabled): one try, and every message is still queued. It used
+// to drop all 2,000, one at a time, in 4,005 posts.
+func TestStoppingAgainstARefusingGridDropsNothing(t *testing.T) {
+	g := &grid{}
+	for i := 0; i < 10000; i++ {
+		g.statuses = append(g.statuses, http.StatusBadRequest)
+	}
+	f := forwarder(t, g, gateways(), func(c *Config) { c.Interval, c.QueueSize = time.Hour, 2000 })
+	f.setAccepting(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
+	require.Eventually(t, func() bool { return f.Heard(heard("arnold", radioA, 1, 1)) == nil }, 5*time.Second, time.Millisecond)
+	for seq := uint64(2); seq <= 2000; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 1)))
+	}
+	cancel()
+	<-done
+	assert.Equal(t, 2000, f.Queued(), "messages nothing is wrong with are not dropped")
+	assert.Len(t, g.reports(t), 1, "a refusal ends the flush")
+}
+
+// The stop has one deadline for everything: a gateway list that does not
+// answer uses it up, and nothing is posted.
+func TestTheStopDeadlineCoversTheGatewayRead(t *testing.T) {
+	g := &grid{}
+	gws := &hangingGateways{fakeGateways: gateways(), release: make(chan struct{})}
+	defer close(gws.release)
+	f := forwarder(t, g, gws, func(c *Config) { c.StopTimeout, c.RefreshTimeout = 60*time.Millisecond, time.Minute })
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	gws.hang.Store(true)
+	start := time.Now()
+	f.flush(context.Background())
+	assert.Less(t, time.Since(start), 5*time.Second, "not RefreshTimeout: what is left of StopTimeout")
+	assert.Empty(t, g.bodies)
+	assert.Equal(t, 1, f.Queued())
+}
+
+// A read of the gateway list that timed out answers later, with the list
+// as it was when it began. A step never posts on that: a radio excluded in
+// between would leave the relay.
+func TestALateGatewayReadIsNotTakenAsCurrent(t *testing.T) {
+	g := &grid{}
+	gws := &hangingGateways{fakeGateways: gateways(), release: make(chan struct{})}
+	f := forwarder(t, g, gws)
+	require.NoError(t, f.Heard(heard("dorrington", radioB, 1, 1)))
+	gws.hang.Store(true)
+	require.False(t, f.step(context.Background(), 20*time.Millisecond).ok, "the read has not answered")
+	// The slow read answers with the list it read; meanwhile the excluded
+	// gateway is pinned to dorrington's radio.
+	gws.hang.Store(false)
+	gws.set([]*meshrelay.GatewayRecord{{Name: "dorrington", PinnedPubkey: radioB}, {Name: "private", PinnedPubkey: radioB}}, nil)
+	close(gws.release)
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.pending != nil && len(f.pending.ch) == 1
+	}, 5*time.Second, time.Millisecond, "the old read has answered")
+	require.True(t, f.step(context.Background(), time.Second).ok)
+	assert.Empty(t, g.bodies, "the step read the list again and dropped the excluded radio's message")
+	assert.Zero(t, f.Queued())
+	assert.EqualValues(t, 3, gws.calls.Load(), "New's, the slow one, and a fresh one in the step that could post")
+}
+
+// A read that never returns does not stop reads for good: after
+// abandonReadAfter timeouts it is parked and a fresh one started. Only one
+// is ever parked.
+func TestAGatewayReadThatNeverReturnsIsAbandoned(t *testing.T) {
+	g := &grid{}
+	gws := &hangingGateways{fakeGateways: gateways(), release: make(chan struct{})}
+	defer close(gws.release)
+	f := forwarder(t, g, gws, func(c *Config) { c.RefreshTimeout = 10 * time.Millisecond })
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	gws.hang.Store(true)
+	require.False(t, f.step(context.Background(), 10*time.Millisecond).ok)
+	require.False(t, f.step(context.Background(), 10*time.Millisecond).ok, "still out, not yet abandoned: fail closed, no new read")
+	require.EqualValues(t, 2, gws.calls.Load())
+	time.Sleep(abandonReadAfter * 10 * time.Millisecond)
+	// The second read hangs as well: now two are out, and no third starts.
+	require.False(t, f.step(context.Background(), 10*time.Millisecond).ok)
+	require.EqualValues(t, 3, gws.calls.Load(), "the first is parked, a fresh one started")
+	time.Sleep(abandonReadAfter * 10 * time.Millisecond)
+	for i := 0; i < 3; i++ {
+		require.ErrorIs(t, f.refresh(10*time.Millisecond), errRefreshStuck)
+	}
+	require.EqualValues(t, 3, gws.calls.Load(), "never more than one parked and one pending")
+	assert.Empty(t, g.bodies)
+	assert.Equal(t, 1, f.Queued())
+}
+
+// The store answers again while an old read is still stuck: the fresh read
+// is the one that counts.
+func TestAFreshGatewayReadReplacesAStuckOne(t *testing.T) {
+	g := &grid{}
+	gws := &hangingGateways{fakeGateways: gateways(), release: make(chan struct{})}
+	defer close(gws.release)
+	f := forwarder(t, g, gws, func(c *Config) { c.RefreshTimeout = 10 * time.Millisecond })
+	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
+	gws.hang.Store(true)
+	require.False(t, f.step(context.Background(), 10*time.Millisecond).ok)
+	gws.hang.Store(false) // later reads answer; the first stays stuck
+	time.Sleep(abandonReadAfter * 10 * time.Millisecond)
+	require.True(t, f.step(context.Background(), time.Second).ok)
+	assert.Len(t, g.bodies, 1)
+	assert.Zero(t, f.Queued())
+}
+
+// A gateway excluded by name is known from the config: its messages are
+// acknowledged and dropped even before the gateway list was ever read,
+// while everyone else's stay with their bridges.
+func TestAGatewayExcludedByNameIsDroppedBeforeTheFirstRead(t *testing.T) {
+	g := &grid{}
+	gws := gateways()
+	gws.set(nil, errors.New("store is away"))
+	f := forwarder(t, g, gws)
+	require.NoError(t, f.Heard(heard("private", radioX, 1, 1)), "acknowledged: it is never ours to send")
+	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 1, 1)), ErrNotReady)
+	assert.Zero(t, f.Queued())
 }
 
 // What the Grid could never take is acknowledged and dropped at the door,
@@ -454,6 +615,8 @@ func TestMessagesTheGridCannotTakeAreNotQueued(t *testing.T) {
 		"too long a stretch":    func(h *meshrelay.Heard) { h.From = h.To.Add(-meshheard.MaxStretch - time.Millisecond) },
 		"no times":              func(h *meshrelay.Heard) { h.From, h.To = time.Time{}, time.Time{} },
 		"too many records":      func(h *meshrelay.Heard) { *h = heard("arnold", radioA, 5, meshheard.MaxPacketsPerMessage+1) },
+		"lost below zero":       func(h *meshrelay.Heard) { h.Lost = -1 },
+		"lost past the bound":   func(h *meshrelay.Heard) { h.Lost = meshheard.MaxLost + 1 },
 	} {
 		h := heard("arnold", radioA, 5, 1)
 		change(&h)
@@ -464,6 +627,7 @@ func TestMessagesTheGridCannotTakeAreNotQueued(t *testing.T) {
 	edge := heard("arnold", radioA, meshheard.MaxSeq, meshheard.MaxPacketsPerMessage)
 	edge.Boot = strings.Repeat("b", meshheard.MaxBoot)
 	edge.From = edge.To.Add(-meshheard.MaxStretch)
+	edge.Lost = meshheard.MaxLost
 	require.NoError(t, f.Heard(edge))
 	assert.Equal(t, 1, f.Queued())
 }
@@ -490,8 +654,10 @@ func TestHeardTakesNothingWhileTheForwarderIsNotRunning(t *testing.T) {
 	assert.Len(t, g.reports(t), 1)
 }
 
-// A panic inside Run leaves the forwarder refusing too.
-func TestHeardTakesNothingAfterAPanic(t *testing.T) {
+// A panic in the loop does not end the forwarder. Heard refuses while it
+// is down, the loop starts again after a pause, and what was queued is
+// still queued and is sent.
+func TestAPanicRestartsTheLoopAfterAPause(t *testing.T) {
 	g := &grid{}
 	var boom atomic.Bool
 	f := forwarder(t, g, gateways(), func(c *Config) {
@@ -504,18 +670,47 @@ func TestHeardTakesNothingAfterAPanic(t *testing.T) {
 		}
 	})
 	f.setAccepting(false)
-	done := make(chan any)
-	go func() {
-		defer func() { done <- recover() }()
-		f.Run(context.Background())
-	}()
+	// The pause after a panic is held until the test lets it go.
+	const pause = 7 * time.Second
+	gate := make(chan time.Time)
+	paused := make(chan struct{}, 8)
+	f.pause = pause
+	f.after = func(d time.Duration) <-chan time.Time {
+		if d == pause {
+			paused <- struct{}{}
+			return gate
+		}
+		return time.After(d)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
 	require.Eventually(t, func() bool { return f.Heard(heard("arnold", radioA, 1, 1)) == nil }, 5*time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { return f.Queued() == 0 }, 5*time.Second, time.Millisecond)
+	// The loop panics building its next report, which needs a message.
 	boom.Store(true)
-	// Run panics building its next report; until then Heard may take one.
 	require.NoError(t, f.Heard(heard("arnold", radioA, 2, 1)))
-	require.NotNil(t, <-done)
-	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 3, 1)), ErrNotRunning)
+	select {
+	case <-paused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the loop did not panic and pause")
+	}
+	assert.ErrorIs(t, f.Heard(heard("arnold", radioA, 3, 1)), ErrNotRunning, "nobody would post it")
+	assert.Equal(t, 1, f.Queued(), "the queue is as it was")
+
+	boom.Store(false)
+	gate <- time.Time{}
+	require.Eventually(t, func() bool { return f.Heard(heard("arnold", radioA, 4, 1)) == nil }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return f.Queued() == 0 }, 5*time.Second, time.Millisecond)
+	var seqs []uint64
+	for _, r := range g.reports(t) {
+		for _, m := range r.Messages {
+			seqs = append(seqs, m.Seq)
+		}
+	}
+	assert.Equal(t, []uint64{1, 2, 4}, seqs, "the message queued before the panic was sent after it")
+	cancel()
+	<-done
 }
 
 // A panic reading the gateway list (it runs on its own goroutine, which
@@ -526,11 +721,11 @@ func TestAPanicReadingGatewaysIsAFailedRead(t *testing.T) {
 	f := forwarder(t, g, gws)
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
 	gws.panic.Store(true)
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.False(t, ok)
 	assert.Empty(t, g.bodies)
 	gws.panic.Store(false)
-	_, ok = f.step(context.Background(), time.Second)
+	ok = f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	assert.Len(t, g.bodies, 1)
 }
@@ -545,7 +740,7 @@ func TestAReportIsBounded(t *testing.T) {
 		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 0)))
 	}
 	for f.Queued() > 0 {
-		_, ok := f.step(context.Background(), time.Second)
+		ok := f.step(context.Background(), time.Second).ok
 		require.True(t, ok)
 	}
 	var sizes []int

@@ -198,7 +198,7 @@ func TestMeshHeardPruneKeepsTheHourlyRecord(t *testing.T) {
 	assert.Equal(t, 2, before["aa@12"].Messages)
 
 	// The cutoff is taken down to its hour.
-	packets, windows, err := s.PruneMeshHeard(ctx, h13.Add(20*time.Minute))
+	packets, windows, _, err := s.PruneMeshHeard(ctx, h13.Add(20*time.Minute))
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, packets)
 	assert.EqualValues(t, 1, windows)
@@ -254,7 +254,7 @@ func TestMeshHeardRollupNeverGoesBelowAPrune(t *testing.T) {
 
 	// A week on: the 7-day cutoff is 13:01, so hour 12 is pruned.
 	now := h12.Add(7*24*time.Hour + 61*time.Minute)
-	packets, _, err := s.PruneMeshHeard(ctx, now.Add(-7*24*time.Hour))
+	packets, _, _, err := s.PruneMeshHeard(ctx, now.Add(-7*24*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, packets)
 
@@ -269,7 +269,7 @@ func TestMeshHeardRollupNeverGoesBelowAPrune(t *testing.T) {
 
 	// A later prune with an EARLIER cutoff (the longer retention) does not
 	// lower the floor.
-	_, _, err = s.PruneMeshHeard(ctx, now.Add(-14*24*time.Hour))
+	_, _, _, err = s.PruneMeshHeard(ctx, now.Add(-14*24*time.Hour))
 	require.NoError(t, err)
 	n, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
 	require.NoError(t, err)
@@ -355,7 +355,7 @@ func TestMeshHeardPurgeReceivers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
 	require.NoError(t, err)
-	_, _, err = s.PruneMeshHeard(ctx, h10.Add(time.Hour)) // 10:00 is no longer raw
+	_, _, _, err = s.PruneMeshHeard(ctx, h10.Add(time.Hour)) // 10:00 is no longer raw
 	require.NoError(t, err)
 	before := heardHours(t, s, "", h10, h13)
 	require.Len(t, before, 4)
@@ -387,4 +387,74 @@ func TestMeshHeardPurgeReceivers(t *testing.T) {
 	raw, hourly, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, rec)
 	require.NoError(t, err)
 	assert.Zero(t, raw+hourly)
+}
+
+// A prune whose cutoff is past all the data (one tick with the clock far
+// ahead) deletes the data, which is accepted, but may not carry the floor
+// with it: the floor stops an hour past the newest raw row, and what is
+// heard afterwards is counted. Uncapped, the floor stayed 33 days ahead and
+// three days of listening left no hourly row.
+func TestMeshHeardPruneDoesNotCarryTheFloorPastTheData(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	bad := now.Add(40 * 24 * time.Hour).Add(-7 * 24 * time.Hour)
+	listen := func(t *testing.T, s *Store, from int) int {
+		t.Helper()
+		for d := from; d < from+3; d++ {
+			at := now.Add(time.Duration(d) * 24 * time.Hour)
+			_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", int64(d+10), at, at.Add(10*time.Minute), at.Add(11*time.Minute), 0,
+				heardPkt(0, at.Add(time.Minute), "1111111111111111", 1, 5))})
+			require.NoError(t, err)
+			tick := at.Add(30 * time.Minute)
+			_, err = s.RollupMeshHeard(ctx, time.Time{}, tick.Add(-7*24*time.Hour), tick)
+			require.NoError(t, err)
+		}
+		rows, _, err := s.MeshHeardHourly(ctx, heardRxA, now.Add(time.Hour), now.Add(10*24*time.Hour))
+		require.NoError(t, err)
+		return len(rows)
+	}
+
+	t.Run("nothing held", func(t *testing.T) {
+		s := newTestStore(t)
+		packets, windows, used, err := s.PruneMeshHeard(ctx, bad)
+		require.NoError(t, err)
+		assert.Zero(t, packets+windows)
+		assert.True(t, used.IsZero(), "nothing to delete: the prune did nothing")
+		floor, err := s.MeshHeardFloor(ctx)
+		require.NoError(t, err)
+		assert.True(t, floor.IsZero(), "and the floor did not move")
+		assert.Equal(t, 3, listen(t, s, 1))
+	})
+
+	t.Run("rows held", func(t *testing.T) {
+		s := newTestStore(t)
+		_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 1, now, now.Add(10*time.Minute), now.Add(11*time.Minute), 0,
+			heardPkt(0, now.Add(time.Minute), "1111111111111111", 1, 5))})
+		require.NoError(t, err)
+		packets, windows, used, err := s.PruneMeshHeard(ctx, bad)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, packets, "the rows that tick deleted are gone")
+		assert.EqualValues(t, 1, windows)
+		want := time.Date(2026, 12, 10, 13, 0, 0, 0, time.UTC)
+		assert.Equal(t, want, used, "capped an hour past the newest row's hour")
+		floor, err := s.MeshHeardFloor(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, want, floor)
+		assert.Equal(t, 3, listen(t, s, 1), "what is heard after the cap is counted")
+	})
+
+	// The cap changes nothing for a cutoff inside the data.
+	t.Run("an ordinary cutoff", func(t *testing.T) {
+		s := newTestStore(t)
+		old := now.Add(-8 * 24 * time.Hour)
+		_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+			heardWin(heardRxA, "b", 1, old, old.Add(10*time.Minute), old.Add(11*time.Minute), 0),
+			heardWin(heardRxA, "b", 2, now, now.Add(10*time.Minute), now.Add(11*time.Minute), 0)})
+		require.NoError(t, err)
+		cutoff := now.Add(-7 * 24 * time.Hour)
+		_, windows, used, err := s.PruneMeshHeard(ctx, cutoff)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, windows)
+		assert.Equal(t, cutoff.Truncate(time.Hour), used)
+	})
 }

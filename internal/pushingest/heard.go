@@ -50,13 +50,16 @@ type HeardStore interface {
 	InsertMeshHeard(ctx context.Context, windows []store.MeshHeardWindow) (newWindows, newPackets int64, err error)
 }
 
-// WithMeshHeard enables the mesh.heard stream, staging rows in st. retired
-// is grid.meshcore.retired's keys: a retired radio's records are dropped.
+// WithMeshHeard enables the mesh.heard stream, staging rows in st. dropped
+// is the radios whose records are not taken: grid.meshcore.retired's keys
+// (a retired node's history stays, nothing new is added) and
+// grid.meshcore.heardForget's (a host asked for their radio's record to be
+// removed; the maintenance tick deletes what is held).
 // retention is how long the raw rows are kept (grid.meshcore.heardRetention;
 // 0 for the default week): a stretch that ended within a day of it is
 // refused, since its rows would be pruned before they were ever counted.
 // Without the option the stream still routes and answers 400.
-func WithMeshHeard(st HeardStore, retired map[string]bool, retention time.Duration) Option {
+func WithMeshHeard(st HeardStore, dropped map[string]bool, retention time.Duration) Option {
 	return func(r *Registry) {
 		if st == nil {
 			return
@@ -64,7 +67,7 @@ func WithMeshHeard(st HeardStore, retired map[string]bool, retention time.Durati
 		if retention <= 0 {
 			retention = defaultHeardRetention
 		}
-		r.heard, r.heardRetired = st, retired
+		r.heard, r.heardRetired = st, dropped
 		r.heardMaxAge = max(retention-24*time.Hour, time.Hour)
 	}
 }
@@ -76,9 +79,20 @@ type StreamHealth struct {
 	ReporterID     string
 	LastAttemptAt  time.Time
 	LastAcceptedAt time.Time
-	LastError      string
-	LastErrorAt    time.Time
-	Reports        int64
+	// LastError is the last attempt's failure; empty when it was accepted.
+	// FailingSince is the first failure since the last acceptance and
+	// Failures how many there have been since.
+	LastError    string
+	LastErrorAt  time.Time
+	FailingSince time.Time
+	Failures     int64
+	// Totals since the writer term began: reports accepted, and the
+	// messages and records in them that were staged (or already held), and
+	// the messages skipped (bad, or from a retired or forgotten radio).
+	Reports  int64
+	Messages int64
+	Records  int64
+	Skipped  int64
 }
 
 // HeardHealth returns each granted reporter's mesh.heard state. In memory:
@@ -150,9 +164,11 @@ func (e unavailableError) Unwrap() error { return e.err }
 
 // ingestHeard validates one mesh.heard report and stages it.
 //
-// A malformed envelope rejects the request. A bad message is skipped with a
-// warning and the rest land; a bad record is skipped, warned about and
-// counted in its message's lost, so "received but not kept" stays visible.
+// A malformed envelope rejects the request (400). A bad message is skipped
+// with a warning and the rest land; a bad record is skipped, warned about
+// and counted in its message's lost, so "received but not kept" stays
+// visible. A well-formed report is answered 202 whatever its messages are,
+// even when all were skipped (`accepted: 0`): see below for why.
 // Storing is idempotent: `accepted` counts the messages staged or already
 // held, so a relay that sends a report twice sees the same answer.
 func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, maxItems int) (accepted int, warnings []string, err error) {
@@ -242,13 +258,20 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 		accepted++
 	}
 	if retired > 0 {
-		warn("%d messages from retired radios dropped", retired)
+		warn("%d messages from radios this server does not take dropped", retired)
 	}
 	if suppressed > 0 {
 		warnings = append(warnings, fmt.Sprintf("... and %d more warnings", suppressed))
 	}
-	if accepted == 0 && retired == 0 {
-		return 0, warnings, errors.New("no usable messages in report: " + strings.Join(warnings, "; "))
+	// A report is never refused because of its messages, not even when
+	// every one was skipped: a 400 from this stream always means the
+	// envelope or the server. The relay relies on that. A 400 it gets is
+	// never the fault of a message it could drop, so it keeps the report;
+	// and what a 202 covers (stored, already held, or skipped with a
+	// warning) is settled and leaves its queue.
+	records := 0
+	for _, w := range windows {
+		records += len(w.Packets)
 	}
 	if _, _, err := r.heard.InsertMeshHeard(ctx, windows); err != nil {
 		// Ours, not the reporter's: it must keep the report and retry.
@@ -264,7 +287,11 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	rep.lastAcceptedByStream[MeshHeardStream] = now
 	rep.heardHealth.LastAcceptedAt = now
 	rep.heardHealth.LastError, rep.heardHealth.LastErrorAt = "", time.Time{}
+	rep.heardHealth.FailingSince, rep.heardHealth.Failures = time.Time{}, 0
 	rep.heardHealth.Reports++
+	rep.heardHealth.Messages += int64(len(windows))
+	rep.heardHealth.Records += int64(records)
+	rep.heardHealth.Skipped += int64(len(payload.Messages) - accepted)
 	r.mu.Unlock()
 	return accepted, warnings, nil
 }
@@ -286,8 +313,8 @@ func checkHeardMessage(m heardMessageIn, now time.Time, maxAge time.Duration) st
 		// By its end, not its start: a bridge that was away for days
 		// reports one long stretch, and its recent hours still count.
 		return fmt.Sprintf("the stretch ended more than %s ago", maxAge)
-	case m.Lost < 0 || m.Lost > 1_000_000:
-		return "lost must be 0 to 1000000"
+	case m.Lost < 0 || m.Lost > meshheard.MaxLost:
+		return fmt.Sprintf("lost must be 0 to %d", meshheard.MaxLost)
 	}
 	return ""
 }

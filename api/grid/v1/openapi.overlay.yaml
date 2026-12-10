@@ -1148,9 +1148,15 @@ spec:
           `(receiver, boot, seq)` names a message and `idx` a record in it:
           sending either again stores nothing new, so a retry is always safe.
           A bad message or record is skipped with a warning and the rest are
-          stored (a skipped record is added to its message's `lost`). At most
-          200 messages and 2,400 records a report, 64 records a message; a
-          report over a limit is refused whole (400). This stream's rate
+          stored (a skipped record is added to its message's `lost`). A
+          report is never refused because of a message in it: a well-formed
+          report is answered `202` even when every message was skipped
+          (`accepted: 0`, the warnings say why), and that answer settles
+          every message it carried. So a `400` always means the envelope or
+          the server (malformed JSON, `schema_version`, a limit below, the
+          stream not enabled): keep the report, it is not a message's fault.
+          At most 200 messages and 2,400 records a report, 64 records a
+          message; a report over a limit is refused whole (400). This stream's rate
           limit is one accepted report per 5 seconds, or the reporter's
           minimum interval if that is shorter.
           Records are staged durably and are not published by any route yet.
@@ -1632,7 +1638,7 @@ spec:
           "204":
             description: "`?preflight=true` and the token is granted this stream. No body."
           "400":
-            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged.
+            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. A `mesh.heard` report with no usable entries is the exception, answered 202 with zero accepted (see MeshHeardReport).
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}

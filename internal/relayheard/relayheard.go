@@ -28,16 +28,28 @@
 //   - A message the Grid could never take (meshheard's limits) is
 //     acknowledged and dropped at the door, counted; so is an excluded
 //     host's. Neither is queued.
-//   - A queued message leaves the queue when the Grid has it. A report the
-//     Grid refuses as wrong (400, 413, 422) is halved and sent again until
-//     the one message it objects to is alone, and only that one is dropped.
+//   - A queued message leaves the queue when the Grid has answered for it:
+//     a 202 covers every message of the report, stored or skipped with a
+//     warning (the Grid never refuses a report because of a message in
+//     it). Anything else keeps the whole report: a 400 or 422 means the
+//     envelope or the server is wrong (a schema version, a stream not
+//     enabled, a proxy), not a message, so nothing is dropped and the
+//     forwarder backs off and logs. Only a 413 makes the report smaller:
+//     it is halved and sent again, and a single message answered 413 is
+//     dropped (meshheard's limits make that impossible while they hold).
 //   - While the gateway list cannot be read nothing is posted: nobody can
-//     say who is excluded. The queue fills and Heard refuses.
-//   - The queue is memory. When Run stops it posts what is queued, batch
-//     after batch, for up to flushTimeout. Whatever is still queued when
-//     the process ends is lost: the bridges were told the relay had it.
-//     That is everything queued on a crash or a kill, and on a clean stop
-//     whatever the Grid did not take in those seconds.
+//     say who is excluded. A report is only posted on a list whose read
+//     began in the same step. The queue fills and Heard refuses.
+//   - The queue is memory. When Run stops it has StopTimeout, counted from
+//     the stop signal, for the gateway read and the posting together. The
+//     Grid's rate limit (meshheard.MinInterval) makes that one report, or
+//     two; anything but a 202 or a rate limit ends it. Whatever is still
+//     queued when the process ends is lost: the bridges were told the
+//     relay had it. That is everything queued on a crash or a kill, and on
+//     a clean stop all but the first report or two.
+//   - A panic in the loop does not end the forwarder: Run logs it, waits
+//     (5 s, doubling to 5 min) and starts again, with the queue as it was.
+//     Heard refuses while it waits.
 package relayheard
 
 import (
@@ -48,6 +60,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,9 +87,17 @@ const (
 	// DefaultRefreshTimeout bounds one read of the gateway list.
 	DefaultRefreshTimeout = 5 * time.Second
 	maxBackoff            = 10 * time.Minute
-	// flushTimeout is how long Run keeps posting after it is told to stop.
-	// The relay waits 10 s for its workers (control.workerStopTimeout).
-	flushTimeout = 8 * time.Second
+	// DefaultStopTimeout is how long Run has after it is told to stop, for
+	// everything. The relay waits 10 s for its workers
+	// (control.workerStopTimeout).
+	DefaultStopTimeout = 8 * time.Second
+	// abandonReadAfter is how many RefreshTimeouts a read of the gateway
+	// list may stay unanswered before a second one is started beside it.
+	abandonReadAfter = 3
+	// A loop that panicked starts again after restartPause, doubling up to
+	// maxRestartPause; a run that lasted that long resets it.
+	restartPause    = 5 * time.Second
+	maxRestartPause = 5 * time.Minute
 )
 
 // Gateways lists the relay's gateways: *meshrelay.Store.
@@ -99,8 +120,11 @@ type Config struct {
 	MaxMessages, MaxPackets int
 	// RefreshTimeout bounds one read of the gateway list.
 	RefreshTimeout time.Duration
-	HTTPClient     *http.Client
-	Now            func() time.Time
+	// StopTimeout is how long Run has after ctx ends: one deadline for the
+	// gateway read and the posting together.
+	StopTimeout time.Duration
+	HTTPClient  *http.Client
+	Now         func() time.Time
 }
 
 // Forwarder queues heard messages and posts them to the Grid.
@@ -115,18 +139,35 @@ type Forwarder struct {
 	accepting bool
 	// excludedGateways is fixed; excludedRadios comes from the gateway
 	// list. loaded is false until that list was read once: until then
-	// nothing is taken. current says the LAST read succeeded: while it did
-	// not, nothing is posted (a radio excluded since could be in the queue).
+	// nothing is taken from a gateway not excluded by name.
 	excludedGateways map[string]bool
 	excludedRadios   map[string]bool
-	loaded, current  bool
-	// refreshing is a read of the gateway list that has not answered yet.
-	refreshing chan error
+	loaded           bool
+	// pending is a read of the gateway list that did not answer in its
+	// step; parked is an older one given up on. See refresh.
+	pending, parked *gatewayRead
 	// limit is how many messages the next report may hold: MaxMessages,
-	// halved while the Grid refuses a report and doubled as it takes them.
+	// halved while the Grid answers 413 and doubled as it takes them.
 	limit int
 	// Counters since the last log line.
 	taken, excluded, unusable, refused, rejected int
+
+	// clock and after are time.Now and time.After, and pause the first
+	// wait after a panic; tests replace them.
+	clock func() time.Time
+	after func(time.Duration) <-chan time.Time
+	pause time.Duration
+}
+
+// gatewayRead is one read of the gateway list, on its own goroutine.
+type gatewayRead struct {
+	ch      chan gatewayList // buffered: the goroutine never blocks on it
+	started time.Time
+}
+
+type gatewayList struct {
+	recs []*meshrelay.GatewayRecord
+	err  error
 }
 
 // message is one bridge message as the Grid's mesh.heard stream takes it.
@@ -191,6 +232,9 @@ func New(cfg Config, gws Gateways) *Forwarder {
 	if cfg.RefreshTimeout <= 0 {
 		cfg.RefreshTimeout = DefaultRefreshTimeout
 	}
+	if cfg.StopTimeout <= 0 {
+		cfg.StopTimeout = DefaultStopTimeout
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -198,60 +242,88 @@ func New(cfg Config, gws Gateways) *Forwarder {
 		cfg.Now = time.Now
 	}
 	cfg.GridURL = strings.TrimRight(cfg.GridURL, "/")
-	f := &Forwarder{cfg: cfg, gws: gws, limit: cfg.MaxMessages}
+	f := &Forwarder{cfg: cfg, gws: gws, limit: cfg.MaxMessages, clock: time.Now, after: time.After, pause: restartPause}
 	f.excludedGateways, _ = relaytelemetry.Excluded(cfg.ExcludeGateways, nil)
 	_ = f.refresh(cfg.RefreshTimeout)
 	return f
 }
 
-var errRefreshPending = errors.New("the gateway list has not answered")
+var (
+	errRefreshPending = errors.New("the gateway list has not answered")
+	errRefreshStuck   = errors.New("two reads of the gateway list have not answered; no third is started while both are outstanding")
+)
 
 // refresh reads the gateway list, waiting at most d, and recomputes the
-// excluded radios. The read has no context of its own (the relay's store
-// interface takes none), so it runs on a goroutine: one that has not
-// answered is waited for again by the next call, and no second one is
-// started beside it. Any failure leaves the forwarder not current, which
-// stops posting until a read succeeds.
+// excluded radios. nil means the list in force was read by THIS call: the
+// only state in which a report may be posted.
+//
+// The read has no context of its own (the relay's store interface takes
+// none), so it runs on a goroutine, and one that does not answer in d is
+// left pending. A pending read's answer is never used: it tells who was
+// excluded when it began, which may be several backoffs ago, and a radio
+// excluded since would be posted. So the next call fails closed while the
+// read is still out, and once it has answered throws the answer away and
+// reads again.
+//
+// A read that never returns must not stop reads for good. After
+// abandonReadAfter timeouts it is parked and a fresh one started. Only one
+// read is ever parked: if the fresh one hangs too, refresh fails (and step
+// logs it) at every step until one of the two returns. A third would only
+// be a third goroutine stuck in the same store.
 func (f *Forwarder) refresh(d time.Duration) error {
 	f.mu.Lock()
-	ch := f.refreshing
-	if ch == nil {
-		ch = make(chan error, 1)
-		f.refreshing = ch
-		go func() {
-			// Nothing else would recover a panic on this goroutine, and a
-			// bug in a store read must not take the relay down.
-			defer func() {
-				if r := recover(); r != nil {
-					ch <- fmt.Errorf("listing gateways panicked: %v", r)
-				}
-			}()
-			recs, err := f.gws.Gateways()
-			if err == nil {
-				f.apply(recs)
-			}
-			ch <- err
-		}()
+	if f.parked != nil {
+		select {
+		case <-f.parked.ch:
+			f.parked = nil
+		default:
+		}
 	}
+	if r := f.pending; r != nil {
+		select {
+		case <-r.ch:
+			f.pending = nil // answered a question asked earlier: discarded
+		default:
+			if time.Since(r.started) < abandonReadAfter*f.cfg.RefreshTimeout {
+				f.mu.Unlock()
+				return errRefreshPending
+			}
+			if f.parked != nil {
+				f.mu.Unlock()
+				return errRefreshStuck
+			}
+			f.parked, f.pending = r, nil
+		}
+	}
+	r := &gatewayRead{ch: make(chan gatewayList, 1), started: time.Now()}
 	f.mu.Unlock()
+	go func() {
+		// Nothing else would recover a panic on this goroutine, and a bug
+		// in a store read must not take the relay down.
+		defer func() {
+			if p := recover(); p != nil {
+				r.ch <- gatewayList{err: fmt.Errorf("listing gateways panicked: %v", p)}
+			}
+		}()
+		recs, err := f.gws.Gateways()
+		r.ch <- gatewayList{recs: recs, err: err}
+	}()
 
 	timer := time.NewTimer(d)
 	defer timer.Stop()
-	var err error
 	select {
-	case err = <-ch:
-		f.mu.Lock()
-		f.refreshing = nil
-		f.mu.Unlock()
+	case res := <-r.ch:
+		if res.err != nil {
+			return res.err
+		}
+		f.apply(res.recs)
+		return nil
 	case <-timer.C:
-		err = errRefreshPending
-	}
-	if err != nil {
 		f.mu.Lock()
-		f.current = false
+		f.pending = r
 		f.mu.Unlock()
+		return errRefreshPending
 	}
-	return err
 }
 
 // apply takes a gateway list that was just read.
@@ -263,7 +335,7 @@ func (f *Forwarder) apply(recs []*meshrelay.GatewayRecord) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.excludedRadios, f.loaded, f.current = lower, true, true
+	f.excludedRadios, f.loaded = lower, true
 	// Whatever was queued before a radio became excluded goes too.
 	kept := f.queue[:0]
 	for _, m := range f.queue {
@@ -277,13 +349,15 @@ func (f *Forwarder) apply(recs []*meshrelay.GatewayRecord) {
 	f.queue = kept
 }
 
-// usable reports whether the Grid's stream could take the message at all.
-// One it could not would be refused with its whole report, every time, so
-// it must not reach the queue.
+// usable reports whether the Grid's stream could take the message at all
+// (meshheard's rules). One it could not would be skipped there every time,
+// and one with too many records would have its whole report refused, so
+// neither reaches the queue.
 func usable(receiver string, h meshrelay.Heard) bool {
 	return meshheard.ValidReceiver(receiver) && meshheard.ValidBoot(h.Boot) &&
 		h.Seq >= 1 && h.Seq <= meshheard.MaxSeq &&
 		len(h.Packets) <= meshheard.MaxPacketsPerMessage &&
+		h.Lost >= 0 && h.Lost <= meshheard.MaxLost &&
 		h.From.UnixMilli() > 0 && !h.To.Before(h.From) && h.To.Sub(h.From) <= meshheard.MaxStretch
 }
 
@@ -299,11 +373,17 @@ func (f *Forwarder) Heard(h meshrelay.Heard) error {
 		f.refused++
 		return ErrNotRunning
 	}
+	// A gateway excluded by name is known from the config alone: dropped
+	// even before the gateway list was ever read.
+	if f.excludedGateways[h.Gateway] {
+		f.excluded++
+		return nil
+	}
 	if !f.loaded {
 		f.refused++
 		return ErrNotReady
 	}
-	if f.excludedGateways[h.Gateway] || f.excludedRadios[receiver] {
+	if f.excludedRadios[receiver] {
 		f.excluded++
 		return nil
 	}
@@ -341,15 +421,48 @@ func (f *Forwarder) setAccepting(v bool) {
 	f.mu.Unlock()
 }
 
-// Run posts the queue to the Grid until ctx ends, then keeps posting what
-// is left for up to flushTimeout. Heard takes messages only between Run's
-// start and the moment ctx ends, however Run leaves (a panic included).
+// Run posts the queue to the Grid until ctx ends, then has StopTimeout to
+// post what it can of the rest. Heard takes messages only while the loop
+// is running. A panic in the loop is logged and the loop started again
+// after a pause, the queue as it was; Run returns only when ctx has ended.
 func (f *Forwarder) Run(ctx context.Context) {
 	ctx = logging.EnsureLogger(ctx)
-	defer f.setAccepting(false)
-	f.setAccepting(true)
 	logging.Infow(ctx, "Relay heard-packet forwarder started", "interval", f.cfg.Interval,
 		"queueSize", f.cfg.QueueSize, "excludedGateways", len(f.cfg.ExcludeGateways))
+	pause := f.pause
+	for {
+		began := time.Now()
+		p := f.loop(ctx)
+		if p == nil || ctx.Err() != nil {
+			// Stopped; or it panicked while stopping, and there is no
+			// time for a second try.
+			logging.Infow(ctx, "Relay heard-packet forwarder stopped", "leftQueued", f.Queued(), "panicked", p != nil)
+			return
+		}
+		if time.Since(began) >= maxRestartPause {
+			pause = f.pause
+		}
+		logging.Errorw(ctx, "Relay heard-packet forwarder panicked; it starts again after a pause and takes nothing until then",
+			"panic", fmt.Sprint(p), "pause", pause.String(), "queued", f.Queued())
+		select {
+		case <-ctx.Done(): // the loop runs once more, to flush
+		case <-f.after(pause):
+		}
+		pause = min(pause*2, maxRestartPause)
+	}
+}
+
+// loop is Run's loop. It returns nil when ctx ended and the flush is done,
+// or the value it panicked with. Either way Heard takes nothing afterwards.
+func (f *Forwarder) loop(ctx context.Context) (panicked any) {
+	defer func() {
+		f.setAccepting(false)
+		if panicked = recover(); panicked != nil {
+			logging.Errorw(ctx, "Relay heard-packet forwarder: panic in the loop", "panic", fmt.Sprint(panicked),
+				"stack", string(debug.Stack()))
+		}
+	}()
+	f.setAccepting(true)
 	wait := f.cfg.Interval
 	failures := 0
 	for {
@@ -357,101 +470,109 @@ func (f *Forwarder) Run(ctx context.Context) {
 		case <-ctx.Done():
 			f.setAccepting(false)
 			f.flush(ctx)
-			logging.Infow(ctx, "Relay heard-packet forwarder stopped", "leftQueued", f.Queued())
-			return
-		case <-time.After(wait):
+			return nil
+		case <-f.after(wait):
 		}
-		retryAfter, ok := f.step(ctx, f.cfg.RefreshTimeout)
-		switch {
-		case ok:
+		res := f.step(ctx, f.cfg.RefreshTimeout)
+		if res.ok {
 			failures, wait = 0, f.cfg.Interval
-		default:
+		} else {
 			failures++
 			wait = min(f.cfg.Interval<<min(failures, 8), maxBackoff)
 		}
-		if retryAfter > 0 {
+		if res.retryAfter > 0 {
 			// The Grid said when: sooner than the backoff, or later.
-			wait = min(retryAfter, maxBackoff)
+			wait = min(res.retryAfter, maxBackoff)
 		}
 	}
 }
 
-// flush posts what is queued, batch after batch, until the queue is empty,
-// the Grid stops taking reports, or flushTimeout has passed. The read of
-// the gateway list comes out of the same time: if it has not answered,
-// nothing is posted.
+// flush posts what it can of the queue before the process ends. It has one
+// deadline, StopTimeout from now, and the read of the gateway list, every
+// post and every wait come out of it. A report taken is followed by the
+// next; a rate limit (429) is waited out when the wait fits; anything else
+// ends the flush with the rest still queued: a Grid that is down or
+// refusing will not change its mind in these seconds.
 func (f *Forwarder) flush(parent context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), flushTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), f.cfg.StopTimeout)
 	defer cancel()
-	deadline, _ := ctx.Deadline()
-	refresh := min(f.cfg.RefreshTimeout, flushTimeout/2)
+	deadline := f.clock().Add(f.cfg.StopTimeout)
 	for f.Queued() > 0 {
-		retryAfter, ok := f.step(ctx, refresh)
-		if ok {
+		left := deadline.Sub(f.clock())
+		if left <= 0 {
+			return
+		}
+		res := f.step(ctx, min(f.cfg.RefreshTimeout, left))
+		if res.ok {
 			continue
 		}
-		// Not taken. Worth another try only if the Grid said when and
-		// that is still inside the time we have (its rate limit).
-		if retryAfter <= 0 || time.Until(deadline) <= retryAfter {
+		if !res.limited || res.retryAfter <= 0 || deadline.Sub(f.clock()) <= res.retryAfter {
 			return
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retryAfter):
+		case <-f.after(res.retryAfter):
 		}
 	}
 }
 
-// step reads the gateway list and posts one report. ok is false when
-// nothing could be posted: the gateway list could not be read, or the Grid
-// could not be reached or would not take the report yet.
-func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) (retryAfter time.Duration, ok bool) {
+// stepResult is what one step did. ok: a report was taken, or there was
+// nothing to send. Otherwise nothing left the queue; limited says the Grid
+// answered with its rate limit, and retryAfter when it asked to be tried.
+type stepResult struct {
+	ok         bool
+	limited    bool
+	retryAfter time.Duration
+}
+
+// step reads the gateway list and posts one report.
+func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) stepResult {
 	ctx = logging.EnsureLogger(ctx)
 	if err := f.refresh(refreshTimeout); err != nil {
 		// Fail closed. The excluded gateways' names are config, but which
-		// radios they pin is in the list: without it a radio excluded
-		// since the last read could be in the queue. Nothing leaves until
-		// the list is read again; the queue fills and Heard refuses.
+		// radios they pin is in the list: without a list read now, a radio
+		// excluded since the last one could be in the queue. Nothing
+		// leaves until a read answers in its own step; the queue fills and
+		// Heard refuses.
 		f.logCounts(ctx, 0)
 		logging.Warnw(ctx, "Relay heard packets: could not list gateways; nothing is sent until it can",
 			"error", err, "queued", f.Queued())
-		return 0, false
+		return stepResult{}
 	}
 	for {
 		batch := f.batch()
 		f.logCounts(ctx, len(batch))
 		if len(batch) == 0 {
-			return 0, true
+			return stepResult{ok: true}
 		}
 		outcome, retryAfter := f.post(ctx, batch)
 		switch {
-		case outcome == keep:
-			return retryAfter, false
-		case outcome == discard && len(batch) > 1:
-			// The Grid refuses the report as wrong. Something in it is,
-			// and the rest was acknowledged to its bridges: send half, and
-			// go on halving until the one it objects to is alone. A
-			// refusal does not move the Grid's rate limit, so this needs
+		case outcome == keep || outcome == limited:
+			return stepResult{limited: outcome == limited, retryAfter: retryAfter}
+		case outcome == tooLarge && len(batch) > 1:
+			// 413 is the one answer that is about the report's size. Send
+			// half. It does not move the Grid's rate limit, so this needs
 			// no waiting.
 			f.mu.Lock()
 			f.limit = len(batch) / 2
 			f.mu.Unlock()
 			continue
 		}
-		// Taken, or a single message refused for good: these leave the
-		// queue. Only this goroutine removes, Heard only appends, and
-		// apply (which may drop an excluded radio's) ran before batch().
+		// Taken, or a single message the Grid finds too large (which the
+		// shared limits rule out): these leave the queue. Only this
+		// goroutine removes, Heard only appends, and apply (which may drop
+		// an excluded radio's) ran before batch().
 		f.mu.Lock()
 		n := copy(f.queue, f.queue[len(batch):])
 		clear(f.queue[n:])
 		f.queue = f.queue[:n]
 		f.limit = min(max(f.limit, 1)*2, f.cfg.MaxMessages)
-		if outcome == discard {
+		if outcome == tooLarge {
 			f.rejected++
 		}
 		f.mu.Unlock()
-		return 0, true
+		return stepResult{ok: true}
 	}
 }
 
@@ -486,16 +607,17 @@ func (f *Forwarder) logCounts(ctx context.Context, sending int) {
 	}
 	if unusable+rejected > 0 {
 		logging.Warnw(ctx, "Relay heard packets: messages the Grid cannot take were dropped",
-			"atTheDoor", unusable, "refusedByTheGrid", rejected)
+			"atTheDoor", unusable, "tooLargeForTheGrid", rejected)
 	}
 }
 
 type outcome int
 
 const (
-	done    outcome = iota // the Grid has them
-	discard                // the Grid will never take this report
-	keep                   // try again
+	done     outcome = iota // the Grid answered for every message
+	tooLarge                // 413: the report is too big
+	limited                 // 429: the report is fine, the Grid said when
+	keep                    // anything else: keep the report, try later
 )
 
 // post sends one report. The body is never logged: the Grid's answer is,
@@ -508,8 +630,10 @@ func (f *Forwarder) post(ctx context.Context, batch []message) (outcome, time.Du
 	body, err := json.Marshal(report{SchemaVersion: meshheard.SchemaVersion,
 		GeneratedAt: f.cfg.Now().UTC().Format(time.RFC3339), Messages: batch})
 	if err != nil {
-		logging.Errorw(ctx, "Relay heard packets: encoding a report failed; dropped", "messages", len(batch), "error", err)
-		return discard, 0
+		// Cannot happen for these types; kept, like every failure that is
+		// not the Grid's answer for the messages.
+		logging.Errorw(ctx, "Relay heard packets: encoding a report failed; kept", "messages", len(batch), "error", err)
+		return keep, 0
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.cfg.GridURL+"/api/v1/ingest/"+Stream, bytes.NewReader(body))
 	if err != nil {
@@ -543,17 +667,36 @@ func (f *Forwarder) post(ctx context.Context, batch []message) (outcome, time.Du
 			logging.Debugw(ctx, "Relay heard packets: report accepted", "messages", len(batch), "records", records)
 		}
 		return done, 0
-	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge ||
-		resp.StatusCode == http.StatusUnprocessableEntity:
-		// The report itself is refused, and would be every time. step
-		// halves it and sends again; a report of one message is dropped.
-		logging.Errorw(ctx, "Relay heard packets: the Grid refused a report as wrong", "status", resp.StatusCode,
-			"messages", len(batch), "records", records, "body", string(out))
-		return discard, 0
+	case resp.StatusCode == http.StatusRequestEntityTooLarge:
+		logging.Errorw(ctx, "Relay heard packets: the Grid found a report too large", "messages", len(batch),
+			"records", records, "bytes", len(body), "reason", reason(out))
+		return tooLarge, 0
+	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
+		// Never a message's fault: the Grid skips a bad message and
+		// answers 202. This is the envelope (a schema version this relay
+		// and the Grid disagree on), a Grid without the stream, or
+		// something in between. Dropping would lose messages nothing is
+		// wrong with, so the report is kept until a deploy settles it.
+		logging.Errorw(ctx, "Relay heard packets: the Grid refused the report itself, not a message in it; kept",
+			"status", resp.StatusCode, "messages", len(batch), "records", records, "reason", reason(out))
+		return keep, retryAfter
+	case resp.StatusCode == http.StatusTooManyRequests:
+		logging.Debugw(ctx, "Relay heard packets: rate limited; kept", "messages", len(batch), "retryAfter", retryAfter.String())
+		return limited, retryAfter
 	default:
-		// 429, 401/403/404 (a deploy fixes those), 5xx: the report is fine.
+		// 401/403/404 (a deploy fixes those), 5xx: the report is fine.
 		logging.Warnw(ctx, "Relay heard packets: the Grid did not take the report; kept", "status", resp.StatusCode,
-			"messages", len(batch), "retryAfter", retryAfter.String(), "body", string(out))
+			"messages", len(batch), "retryAfter", retryAfter.String(), "reason", reason(out))
 		return keep, retryAfter
 	}
+}
+
+// reason is the answer's body for a log line, cut short: the Grid's names
+// positions and reasons, never a record.
+func reason(body []byte) string {
+	const most = 400
+	if len(body) > most {
+		return string(body[:most]) + "..."
+	}
+	return string(body)
 }

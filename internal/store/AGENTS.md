@@ -669,7 +669,7 @@ them: the bridge lets go of a message once the relay has it.
   of a term redoes every hour still held raw. Listening time is the union of
   the windows clipped to the hour; a window's `lost` goes to the hour it
   starts in. An hourly row in a recomputed hour that nothing accounts for
-  any more is deleted (only a purge leaves one).
+  any more is deleted (only a forgotten radio's purge leaves one).
 - **The rollup never goes below a prune** (`mesh_heard_state.pruned_before`,
   `heardMaintenance` in `internal/ingest/scheduler.go`). The prune deletes
   raw rows of hours before its cutoff's hour and records the cutoff, in one
@@ -684,8 +684,25 @@ them: the bridge lets go of a message once the relay has it.
   past it); and one that arrives between the tick that last rolled its hour
   up and the tick that prunes it is counted only if that tick's rollup
   succeeds. The prune never deletes an hourly row.
-- **A retired radio is purged** (`PurgeMeshHeardReceivers`, each tick, for
-  `grid.meshcore.retired`): its raw and hourly rows are deleted, and the
+- **The floor cannot run far ahead, and nothing lowers it.** A prune given a
+  cutoff past all the data (one tick with the clock weeks ahead) deletes the
+  data, which is accepted, but caps the cutoff at an hour past the newest
+  raw row (`PruneMeshHeard` returns the cutoff it used; with no raw rows it
+  does nothing). Uncapped, the floor went wherever the wrong clock pointed
+  and nothing was counted until real time caught up. A floor can still be
+  ahead of the clock by up to that hour, or more if rows stamped in the
+  future were stored (the ingest allows `to` 5 minutes ahead): while it is,
+  `heardMaintenance` logs an ERROR every tick naming the floor
+  (`MeshHeardFloor`). Lowering it is a deliberate act, by hand:
+  `UPDATE mesh_heard_state SET pruned_before = <unix seconds, an hour's start>`.
+  Hours between the new and the old floor are then recomputed from whatever
+  raw rows are left, which can shrink an hour that was pruned: that is why
+  no code does it.
+- **A retired radio keeps its history.** `grid.meshcore.retired` only stops
+  its new records at the ingest, like the rest of a retired node's record.
+- **A forgotten radio is purged** (`PurgeMeshHeardReceivers`, each tick, for
+  `grid.meshcore.heardForget`: a host asked for their radio's record to be
+  removed): its raw and hourly rows are deleted, and the
   hours it had raw rows in that are still above the prune floor are
   recomputed, so the other receivers' `network_messages` stops counting
   what only it heard. Hours below the floor keep the `network_messages`

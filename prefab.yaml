@@ -895,6 +895,15 @@ grid:
         name: "SIERRA Eagle One"
         since: "2026-11-20"
         note: "Decommissioned, not expected back. A monitor last reached it on 2026-10-22."
+    # Radios whose heard-packet record is REMOVED and no longer taken: full
+    # 64-character public keys. For a gateway host who asks for what their
+    # radio heard to be deleted from the Grid. The next mesh maintenance
+    # tick deletes the radio's rows (raw and hourly) and the mesh.heard
+    # stream drops its new records. It deletes history, unlike `retired`,
+    # and touches nothing but the heard-packet record. Excluding the gateway
+    # on the relay (meshRelay.telemetry.excludeGateways) stops new records
+    # at the source; this removes what already arrived.
+    heardForget: []
     # Relay-topology store (docs/design/mesh-topology-design.md). Every received advert is
     # kept as an append-only observation (Tier 0); a maintenance tick folds those
     # into a per-link-per-day rollup (Tier 1) and prunes. spamFloor caps the raw

@@ -571,9 +571,29 @@ func (s *Store) MeshHeardHourly(ctx context.Context, receiver string, from, to t
 // remembered (mesh_heard_state, the greatest ever used), in the same
 // transaction as the delete, and no later rollup recomputes an hour before
 // it.
-func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, windows int64, err error) {
+//
+// The cutoff is capped at an hour past the newest raw row held (its hour's
+// start): a cutoff beyond all the data deletes all of it either way, and
+// uncapped it would also carry the floor to wherever a wrong clock pointed,
+// where it would stay, the rollup counting nothing until real time caught
+// up. Capped, the floor can be at most an hour past data that really
+// arrived. With no raw rows there is nothing to delete and the floor does
+// not move. It returns the cutoff it used (the zero time when it did
+// nothing).
+func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, windows int64, used time.Time, err error) {
 	ms := cutoff.Truncate(time.Hour).UnixMilli()
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		packets, windows, used = 0, 0, time.Time{}
+		var newest sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT GREATEST((SELECT max(heard_at) FROM mesh_heard), (SELECT max(to_at) FROM mesh_heard_windows))`).Scan(&newest); err != nil {
+			return fmt.Errorf("store: reading the newest heard row: %w", err)
+		}
+		if !newest.Valid {
+			return nil
+		}
+		ms := min(ms, (newest.Int64/hourMs+1)*hourMs)
+		used = time.UnixMilli(ms).UTC()
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO mesh_heard_state (id, pruned_before) VALUES (1, $1)
 			ON CONFLICT (id) DO UPDATE SET pruned_before = GREATEST(mesh_heard_state.pruned_before, excluded.pruned_before)`,
@@ -592,13 +612,34 @@ func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, 
 		windows, _ = res.RowsAffected()
 		return nil
 	})
-	return packets, windows, err
+	return packets, windows, used, err
+}
+
+// MeshHeardFloor is the hour below which the rollup recomputes nothing: the
+// greatest cutoff a prune has used. The zero time before the first prune.
+// A floor ahead of the clock means nothing arriving now is being counted;
+// the maintenance tick says so. To lower one that is wrong, set
+// mesh_heard_state.pruned_before by hand (unix seconds, an hour's start):
+// hours between the new and the old floor whose raw rows are gone will then
+// be recomputed from what is left, which is the reason nothing lowers it
+// automatically.
+func (s *Store) MeshHeardFloor(ctx context.Context) (time.Time, error) {
+	var v int64
+	err := s.db.QueryRowContext(ctx, `SELECT pruned_before FROM mesh_heard_state WHERE id = 1`).Scan(&v)
+	if err != nil && err != sql.ErrNoRows {
+		return time.Time{}, fmt.Errorf("store: reading the heard prune floor: %w", err)
+	}
+	if v == 0 {
+		return time.Time{}, nil
+	}
+	return time.Unix(v, 0).UTC(), nil
 }
 
 // PurgeMeshHeardReceivers removes everything held about the given radios
 // (full public keys): their raw rows and their hourly rows. It is for a
-// radio retired after its records arrived (grid.meshcore.retired); the
-// ingest already refuses a retired radio's new ones.
+// radio whose host asked for its record to be removed
+// (grid.meshcore.heardForget); the ingest drops such a radio's new records.
+// A RETIRED radio is not purged: a retired node keeps its history.
 //
 // The other receivers' network_messages is recomputed for the hours the
 // purged radios had raw rows in and that are still raw (at or after the

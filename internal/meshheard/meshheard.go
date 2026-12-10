@@ -2,11 +2,18 @@
 // its two ends must agree on: the Grid's handler (internal/pushingest) and
 // the relay's forwarder (internal/relayheard).
 //
-// A report the Grid refuses is refused whole, so the forwarder must never
-// queue a message the handler would not take. Both read the limits from
-// here; neither copies a number. The package imports nothing of either
-// side, so the relay binary does not link the Grid's store and the Grid
-// does not link the relay.
+// The handler never refuses a report because of a message in it (a bad one
+// is skipped with a warning), and the forwarder does not queue a message
+// that breaks one of the rules below, which both ends read from here. The
+// package imports nothing of either side, so the relay binary does not link
+// the Grid's store and the Grid does not link the relay.
+//
+// What is NOT shared, because only the Grid can judge it: whether a stretch
+// is too old or in the future (its clock, and its raw retention), every
+// check on a single record (hash, route, path, signal), and which radios it
+// does not take (retired, forgotten). Those end as a skipped message or
+// record in a 202, never as a refusal. And one number is a copy: MaxStretch
+// mirrors sierra-meshrelay's relay.maxHeardStretch, which is unexported.
 package meshheard
 
 import (
@@ -31,13 +38,17 @@ const (
 	MaxSeq = math.MaxInt64
 	// MaxBoot is the longest boot name.
 	MaxBoot = 64
-	// MaxStretch is the longest stretch one message may claim: the relay's
-	// own cap (sierra-meshrelay relay.maxHeardStretch).
+	// MaxStretch is the longest stretch one message may claim. It mirrors
+	// the relay's own cap (sierra-meshrelay relay.maxHeardStretch, 7 days),
+	// by hand: change them together.
 	MaxStretch = 7 * 24 * time.Hour
+	// MaxLost is the largest lost count a message may carry.
+	MaxLost = 1_000_000
 	// MinInterval is the stream's own rate limit, whatever the reporter's
 	// minInterval says (the lower of the two applies). The relay posts
-	// every PostInterval and must be able to empty its queue when it
-	// stops, which the reporter's 30 s would defeat.
+	// every PostInterval, and when it stops it has a few seconds to send
+	// what it holds: under the reporter's 30 s it could send nothing then,
+	// under this it sends one report, or two.
 	MinInterval = 5 * time.Second
 	// PostInterval is how often the relay posts.
 	PostInterval = 10 * time.Second

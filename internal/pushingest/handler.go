@@ -256,7 +256,12 @@ func (r *Registry) recordFailure(rep *reporter, stream, msg string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if stream == MeshHeardStream {
-		rep.heardHealth.LastError, rep.heardHealth.LastErrorAt = msg, r.now()
+		h := &rep.heardHealth
+		h.LastError, h.LastErrorAt = msg, r.now()
+		if h.FailingSince.IsZero() {
+			h.FailingSince = h.LastErrorAt
+		}
+		h.Failures++
 		return
 	}
 	rep.lastError = msg

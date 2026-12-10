@@ -16,6 +16,7 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/pushingest"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -67,9 +68,13 @@ type MeshMaintenance struct {
 	// HeardRetention is the age cap of the raw heard-packet rows; the tick
 	// also folds them into mesh_heard_hourly. 0 skips both.
 	HeardRetention time.Duration
-	// HeardRetired are the radios (full public keys) whose heard-packet
-	// rows the tick removes: grid.meshcore.retired.
-	HeardRetired []string
+	// HeardForget are the radios (full public keys) whose heard-packet
+	// rows the tick removes: grid.meshcore.heardForget. Never the retired
+	// ones, whose history stays.
+	HeardForget []string
+	// HeardHealth, when set, returns the mesh.heard stream's state
+	// (pushingest.Registry.HeardHealth) for the tick to log.
+	HeardHealth func() []pushingest.StreamHealth
 }
 
 // RoadSampling archives each monitored road segment's status and travel time
@@ -120,8 +125,10 @@ type Scheduler struct {
 	// heardRolledAt is when the last heard-packet rollup began: the next
 	// one's watermark. Only the mesh maintenance goroutine touches it.
 	heardRolledAt time.Time
-	roadSampling  RoadSampling
-	weatherSamp   WeatherSampling
+	// heardSeen is each reporter's mesh.heard totals at the last tick.
+	heardSeen    map[string]pushingest.StreamHealth
+	roadSampling RoadSampling
+	weatherSamp  WeatherSampling
 
 	// Lifecycle (Start/Stop). stopCh asks the loops to exit between ticks;
 	// cancel aborts a tick in progress; wg counts every goroutine Start ran.
@@ -546,6 +553,10 @@ func (s *Scheduler) safeMeshMaintenance(ctx context.Context) {
 // little twice costs nothing.
 const heardRollupOverlap = 5 * time.Minute
 
+// heardSilentAfter is how long the mesh.heard stream may fail with nothing
+// accepted before the tick warns about it.
+const heardSilentAfter = 15 * time.Minute
+
 // heardMaintenance folds the raw heard-packet rows (store mesh_heard,
 // mesh_heard_windows) into mesh_heard_hourly, then prunes the raw rows past
 // their retention. The rollup runs first and both use the same cutoff, and
@@ -554,19 +565,37 @@ const heardRollupOverlap = 5 * time.Minute
 // counts it had, also after the retention is raised. The first run of a
 // writer term recomputes every hour still held raw.
 //
-// Before either, the rows of radios retired since their records arrived
-// are removed (the ingest already refuses their new ones).
+// Before either, the rows of radios in grid.meshcore.heardForget are
+// removed (the ingest drops their new ones). Retired radios keep theirs.
 func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours int, packets, windows, purged int64) {
 	if s.meshMaint.HeardRetention <= 0 {
 		return 0, 0, 0, 0
 	}
-	if raw, hourly, err := s.store.PurgeMeshHeardReceivers(ctx, s.meshMaint.HeardRetired, now); err != nil {
-		logging.Errorw(ctx, "Mesh maintenance: purging retired radios' heard packets failed", "error", err)
-	} else {
-		purged = raw + hourly
+	s.logHeardStream(ctx, now)
+	if raw, hourly, err := s.store.PurgeMeshHeardReceivers(ctx, s.meshMaint.HeardForget, now); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: removing forgotten radios' heard packets failed", "error", err)
+	} else if purged = raw + hourly; purged > 0 {
+		logging.Infow(ctx, "Mesh maintenance: removed the heard-packet record of radios in grid.meshcore.heardForget",
+			"radios", len(s.meshMaint.HeardForget), "rawRows", raw, "hourlyRows", hourly)
+	}
+	// A floor ahead of the clock (a prune that ran while the clock was
+	// wrong, or rows stamped in the future) means the hours from now to the
+	// floor are not being counted. The prune caps how far it can go, but
+	// nothing lowers it: say so every tick until someone does.
+	if floor, ahead := s.heardFloorAhead(ctx, now); ahead {
+		logging.Errorw(ctx, "Mesh maintenance: the heard-packet rollup floor is ahead of the clock; "+
+			"packets heard before it are stored but NOT counted in mesh_heard_hourly "+
+			"(lower mesh_heard_state.pruned_before to correct it; see internal/store/AGENTS.md)",
+			"floor", floor.Format(time.RFC3339), "now", now.UTC().Format(time.RFC3339), "ahead", floor.Sub(now).String())
 	}
 	cutoff := now.Add(-s.meshMaint.HeardRetention)
 	since := s.heardRolledAt
+	if since.After(now) {
+		// The last tick ran with the clock ahead of this one: its
+		// watermark is in the future and would hide every row stored
+		// until then. Start over; a rollup is idempotent.
+		since = time.Time{}
+	}
 	if !since.IsZero() {
 		since = since.Add(-heardRollupOverlap)
 	}
@@ -578,11 +607,84 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 		return 0, 0, 0, purged
 	}
 	s.heardRolledAt = now
-	packets, windows, err = s.store.PruneMeshHeard(ctx, cutoff)
+	packets, windows, _, err = s.store.PruneMeshHeard(ctx, cutoff)
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning heard packets failed", "error", err)
 	}
 	return hours, packets, windows, purged
+}
+
+// logHeardStream reports how the mesh.heard stream is doing. Its health is
+// kept apart from the reporter's /sources row on purpose, and until the
+// delivery API publishes it this log is the only place it shows.
+func (s *Scheduler) logHeardStream(ctx context.Context, now time.Time) {
+	for _, l := range s.heardStreamLines(now) {
+		if l.warn {
+			logging.Warnw(ctx, l.msg, l.fields...)
+		} else {
+			logging.Infow(ctx, l.msg, l.fields...)
+		}
+	}
+}
+
+// heardStreamLine is one line logHeardStream writes.
+type heardStreamLine struct {
+	warn   bool
+	msg    string
+	fields []any
+}
+
+// heardStreamLines decides what the tick says about each reporter's
+// mesh.heard stream: a warning while its last attempt failed and nothing
+// has been accepted for heardSilentAfter (the reason, how many failures,
+// since when), otherwise a line with what was accepted since the last tick,
+// when anything was. A stream nobody posts to says nothing.
+func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
+	if s.meshMaint.HeardHealth == nil {
+		return nil
+	}
+	if s.heardSeen == nil {
+		s.heardSeen = map[string]pushingest.StreamHealth{}
+	}
+	var out []heardStreamLine
+	for _, h := range s.meshMaint.HeardHealth() {
+		prev := s.heardSeen[h.ReporterID]
+		s.heardSeen[h.ReporterID] = h
+		// Quiet since the last acceptance, or since the failures began
+		// when this term has accepted nothing.
+		quietSince := h.LastAcceptedAt
+		if quietSince.IsZero() {
+			quietSince = h.FailingSince
+		}
+		if h.LastError != "" && now.Sub(quietSince) >= heardSilentAfter {
+			lastAccepted := "never (this term)"
+			if !h.LastAcceptedAt.IsZero() {
+				lastAccepted = h.LastAcceptedAt.UTC().Format(time.RFC3339)
+			}
+			out = append(out, heardStreamLine{warn: true,
+				msg: "Mesh heard packets: the stream is failing and nothing has been accepted",
+				fields: []any{"reporter", h.ReporterID, "reason", h.LastError, "failures", h.Failures,
+					"failingSince", h.FailingSince.UTC().Format(time.RFC3339), "lastAccepted", lastAccepted}})
+			continue
+		}
+		if reports := h.Reports - prev.Reports; reports > 0 {
+			out = append(out, heardStreamLine{msg: "Mesh heard packets: accepted since the last tick",
+				fields: []any{"reporter", h.ReporterID, "reports", reports, "messages", h.Messages - prev.Messages,
+					"records", h.Records - prev.Records, "skippedMessages", h.Skipped - prev.Skipped}})
+		}
+	}
+	return out
+}
+
+// heardFloorAhead reports the rollup's floor when it is ahead of now: the
+// hours from now to the floor are then not being counted.
+func (s *Scheduler) heardFloorAhead(ctx context.Context, now time.Time) (time.Time, bool) {
+	floor, err := s.store.MeshHeardFloor(ctx)
+	if err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: reading the heard-packet floor failed", "error", err)
+		return time.Time{}, false
+	}
+	return floor, floor.After(now)
 }
 
 func (s *Scheduler) run(ctx context.Context, spec PollerSpec) {

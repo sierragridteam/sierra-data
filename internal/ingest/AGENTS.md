@@ -1530,24 +1530,44 @@ has acknowledged it, so a buffer lost in a restart is lost for good. It
 writes no event and has no poller. The mesh maintenance tick
 (`heardMaintenance` in `scheduler.go`) folds the raw rows into
 `mesh_heard_hourly` and then prunes them, hourly, with one cutoff for both,
-after purging the rows of radios in `grid.meshcore.retired`
-(see "What gateway radios heard" in `internal/store/AGENTS.md`). Three
-things that differ from the other streams, on purpose:
+after purging the rows of radios in `grid.meshcore.heardForget`
+(see "What gateway radios heard" in `internal/store/AGENTS.md`). A radio in
+`grid.meshcore.retired` is NOT purged: its new records are dropped at the
+ingest and its hourly history stays, as a retired node's history does.
+Things that differ from the other streams, on purpose:
 
+- **A report is never refused because of its messages.** A bad message is
+  skipped with a warning, and a well-formed report is answered 202 even
+  when every message was skipped (`accepted: 0`); the other streams answer
+  400 "no usable entries" there. The relay's forwarder depends on it: a 202
+  settles every message of the report, and a 400 means the envelope or the
+  server, so it keeps the report and never drops a message over one. Do not
+  add a per-message reason to refuse a report.
 - A store failure answers **503 with `Retry-After`** (`unavailableError`),
-  not 400: the relay's forwarder treats a 400 as "this report is wrong"
-  (it halves it to find the message at fault) and keeps a report the Grid
-  could not take.
+  not 400: it is ours, and says when to come back.
 - The stream has **its own health and its own rate limit**. Its attempts,
   errors and acceptances are kept in `Registry.HeardHealth()` and never
   touch the reporter's row on `/sources`: the relay posts here every ten
   seconds, so a success would vouch for a dead telemetry poller and a
   failure would put this stream's error on the poller's row. The limit is
   one report per 5 s (`meshheard.MinInterval`) whatever the reporter's
-  `minInterval`, so the relay can empty its queue when it stops.
+  `minInterval`, so the relay can send a report, or two, in the 8 s it has
+  when it stops (under 30 s it could send none).
+- **Its health shows in one place only, for now: the maintenance tick's
+  log** (`logHeardStream` in `scheduler.go`, fed by `HeardHealth` through
+  `MeshMaintenance.HeardHealth`). Each tick logs what was accepted since the
+  last one (reports, messages, records, skipped messages) when anything
+  was, and a WARNING while the stream's last attempt failed and nothing has
+  been accepted for 15 minutes: the reason, the failures, since when. No
+  route, no `/sources` row and no alarm carries it; the delivery API will
+  publish it. Until then a relay whose reports are all refused is visible
+  only there and in the relay's own log.
 - The limits both ends must agree on are in `internal/meshheard`, a leaf
   package the relay's forwarder reads too. Change a limit there, never in
-  one end. A record's `at` may fall up to a second outside its stretch (the
+  one end. Rules only the Grid can judge (too old, in the future, a single
+  record's fields, a retired or forgotten radio) are not shared: they end
+  as a skipped message in a 202. `MaxStretch` is a copy of the relay
+  library's unexported cap, kept in step by hand. A record's `at` may fall up to a second outside its stretch (the
   relay's rounding) and is moved to the nearer end. A stretch may be 7 days
   long (the relay's cap) and is refused by when it ENDED, against the raw
   retention less a day.

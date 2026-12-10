@@ -802,6 +802,32 @@ type MeshcoreConfig struct {
 	// brings it back until the entry is removed. See "Retired nodes" in
 	// internal/ingest/AGENTS.md.
 	Retired []MeshcoreRetiredNode `koanf:"retired"`
+	// HeardForget lists radios (full public keys) whose heard-packet record
+	// is removed and no longer taken: a gateway host who asks for what their
+	// radio heard to be deleted. The mesh maintenance tick deletes the
+	// radio's raw and hourly rows (store PurgeMeshHeardReceivers) and the
+	// mesh.heard stream drops its new records. Unlike Retired it deletes
+	// history, and it is about the radio as a RECEIVER only: its node event
+	// is untouched. Empty by default.
+	HeardForget []string `koanf:"heardForget"`
+}
+
+// HeardForgetKeys returns grid.meshcore.heardForget's keys, lowercased, or
+// an error naming the first entry that is not a full key (a skipped entry
+// would leave a record the config says is removed).
+func (m MeshcoreConfig) HeardForgetKeys() (map[string]bool, error) {
+	if len(m.HeardForget) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]bool, len(m.HeardForget))
+	for i, k := range m.HeardForget {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("grid.meshcore.heardForget[%d]: must be the radio's full public key, 64 hex characters, got %q", i, k)
+		}
+		out[key] = true
+	}
+	return out, nil
 }
 
 // MeshcoreRetiredNode is one grid.meshcore.retired entry. Only Key acts; the
@@ -1261,6 +1287,9 @@ func LoadConfig() *Config {
 		log.Fatalf("Failed to unmarshal grid section: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.RetiredKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.HeardForgetKeys(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	return appConfig

@@ -260,6 +260,24 @@ func meshcoreClientConfig(cfg *config.Config) meshcore.Config {
 	}
 }
 
+// heardDroppedRadios is the radios whose mesh.heard records the ingest does
+// not take: the retired ones (grid.meshcore.retired; their history stays)
+// and the forgotten ones (grid.meshcore.heardForget; the maintenance tick
+// deletes theirs). Both lists are checked at startup (LoadConfig), so the
+// errors cannot happen here.
+func heardDroppedRadios(mc config.MeshcoreConfig) map[string]bool {
+	retired, _ := mc.RetiredKeys()
+	forgotten, _ := mc.HeardForgetKeys()
+	out := make(map[string]bool, len(retired)+len(forgotten))
+	for key := range retired {
+		out[key] = true
+	}
+	for key := range forgotten {
+		out[key] = true
+	}
+	return out
+}
+
 // meshMaintenanceConfig maps the grid.meshcore config onto the scheduler's
 // relay-topology maintenance tick (compaction + prune). A disabled meshcore
 // source returns a zero config (Interval 0), which turns the tick off entirely.
@@ -294,16 +312,16 @@ func meshMaintenanceConfig(cfg *config.Config) ingest.MeshMaintenance {
 	if heardRetention <= 0 {
 		heardRetention = 7 * 24 * time.Hour
 	}
-	// Checked at startup (LoadConfig); a retired radio's heard-packet rows
-	// are removed by the tick.
-	retired, _ := mc.RetiredKeys()
-	heardRetired := make([]string, 0, len(retired))
-	for key := range retired {
-		heardRetired = append(heardRetired, key)
+	// Checked at startup (LoadConfig). NOT grid.meshcore.retired: a retired
+	// node keeps its history.
+	forget, _ := mc.HeardForgetKeys()
+	heardForget := make([]string, 0, len(forget))
+	for key := range forget {
+		heardForget = append(heardForget, key)
 	}
-	sort.Strings(heardRetired)
+	sort.Strings(heardForget)
 	return ingest.MeshMaintenance{
-		HeardRetired:         heardRetired,
+		HeardForget:          heardForget,
 		HeardRetention:       heardRetention,
 		Interval:             interval,
 		ObservationRetention: obsRetention,

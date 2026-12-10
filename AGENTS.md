@@ -939,32 +939,53 @@ signal; never a payload. The rules:
   and those of any gateway pinning the same radio (`relaytelemetry.Excluded`,
   the poller's own sets), are acknowledged and dropped. Which radios the
   excluded gateways pin comes from the gateway list, re-read before every
-  post, and it **fails closed**: before the first read nothing is taken, and
-  while a read fails or hangs (bounded, 5 s) nothing is posted; the queue
-  fills and `Heard` refuses. Excluding a gateway later does not reach
-  records the Grid already holds: retire the radio on the Grid
-  (`grid.meshcore.retired` purges its rows) or let the raw rows age out
-  (7 days); its hourly counts stay unless it is retired.
+  post, and it **fails closed**: before the first read nothing is taken
+  (except from a gateway excluded by name, which is dropped from the config
+  alone), and while a read fails or hangs (bounded, 5 s) nothing is posted;
+  the queue fills and `Heard` refuses. A report is only posted on a list
+  whose read BEGAN in that step: a read that timed out and answers later
+  tells who was excluded when it began, so its answer is thrown away and the
+  list read again. A read that never returns is parked after three timeouts
+  and a fresh one started; only one is ever parked, so two stuck reads stop
+  posting (logged at every step) until one returns. Excluding a gateway
+  later does not reach records the Grid already holds: add the radio's key
+  to `grid.meshcore.heardForget` on the Grid, which deletes its raw and
+  hourly rows and drops what still arrives. Without that the raw rows age
+  out (7 days) and the hourly counts stay. `grid.meshcore.retired` is NOT
+  the tool: it stops new records and keeps the history, like everything
+  else about a retired node.
 - The receiver is its radio's key; no gateway name is sent or logged. Logs
   carry counts only.
 - `Listener.Heard` runs on the bridge socket's goroutine, so it only queues
   (2,000 messages). A full queue returns an error, the relay does not
   acknowledge and the bridge resends: that is the back-pressure. `Heard`
   also returns an error whenever the forwarder is not running (before
-  `Run`, once it is told to stop, after it returns or panics), so nothing
-  is acknowledged that nobody will post.
+  `Run`, once it is told to stop, after it returns, and while its loop is
+  down after a panic: `Run` logs the panic and starts the loop again after
+  5 s, doubling to 5 min, with the queue as it was), so nothing is
+  acknowledged that nobody will post.
 - A message the Grid could never take (the limits in `internal/meshheard`,
-  which both ends read: seq past int64, boot, records a message, stretch) is
-  acknowledged and dropped at the door, counted. A report the Grid still
-  refuses as wrong (400/413/422) is halved and re-sent until the one message
-  it objects to is alone; only that one is dropped. Anything else (429,
-  5xx, 401/403/404, no answer) keeps the report.
+  which both ends read: seq past int64, boot, records a message, stretch,
+  lost) is acknowledged and dropped at the door, counted.
+- **A refusal never drops a message.** The Grid does not refuse a
+  `mesh.heard` report because of a message in it: it skips a bad one with a
+  warning and answers 202, also when every message was skipped, and a 202
+  settles the whole report. So a 400 or 422 means the envelope or the
+  server (a schema version the two disagree on, a Grid without the stream,
+  a proxy), and the forwarder keeps the report whole, backs off (to 10 min)
+  and logs the Grid's reason and the counts. It halved such a report once,
+  to find "the bad message", and a wrong schema version emptied a full
+  queue one message at a time. Only a 413 halves (it is about size), and a
+  single message answered 413 is dropped, which the shared limits rule out.
+  Anything else (429, 5xx, 401/403/404, no answer) keeps the report too.
 - It posts every 10 s; the Grid limits this stream to one report per 5 s
   whatever the reporter's `minInterval` (`meshheard.MinInterval`).
 - **What can still be lost:** the queue is memory. On a stop the forwarder
-  posts what is queued for up to 8 s, waiting out the Grid's 5 s limit
-  when it meets it: that is one report of up to 180 messages (ten seconds'
-  worth, normally everything), two at most.
+  has ONE deadline of 8 s from the stop signal, for the gateway read and
+  the posting together. It waits out the Grid's 5 s limit when the wait
+  fits, so it sends one report of up to 180 messages (ten seconds' worth,
+  normally everything), two at most; it does not empty a long queue. Any
+  answer but a 202 or a rate limit ends it at once.
   Whatever is still queued when the process ends was acknowledged to its
   bridge and is gone: everything queued on a crash or kill, and on a clean
   stop whatever did not fit in those seconds, which after a Grid outage is

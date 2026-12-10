@@ -204,6 +204,12 @@ type Registry struct {
 // a collaborator can be wired without changing every call site.
 type Option func(*Registry)
 
+// WithClock replaces the registry's clock (the rate limits, the stamps on
+// what it stages). For tests that drive time.
+func WithClock(now func() time.Time) Option {
+	return func(r *Registry) { r.now = now }
+}
+
 // WithBurnLines enables the burn.line stream, staging readings in st and
 // accepting only the given line ids. Without it the stream still routes (so a
 // granted reporter never sees a confusing 404) but every report is rejected

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sierragridteam/sierra-data/internal/pushingest"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -70,9 +71,12 @@ func TestMeshMaintenanceRollsUpAndPrunesHeardPackets(t *testing.T) {
 	assert.Equal(t, 2, rows[0].Messages)
 }
 
-// A radio retired after its records arrived: the tick removes what is held
-// about it and stops counting, for the others, what only it heard.
-func TestMeshMaintenancePurgesRetiredRadiosHeardPackets(t *testing.T) {
+// A radio whose host asked for its record to be removed
+// (grid.meshcore.heardForget): the tick removes what is held about it and
+// stops counting, for the others, what only it heard. Nothing else purges:
+// a RETIRED radio is not in this list and keeps its hourly history (see
+// cmd/server's TestHeardForgetIsNotRetired).
+func TestMeshMaintenanceForgetsARadiosHeardPackets(t *testing.T) {
 	st := newSchedStore(t)
 	ctx := testCtx()
 	const keep = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
@@ -96,8 +100,8 @@ func TestMeshMaintenancePurgesRetiredRadiosHeardPackets(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.Equal(t, 2, rows[0].NetworkMessages)
 
-	// The next term's config lists the radio as retired.
-	maint.HeardRetired = []string{gone}
+	// The next term's config lists the radio in heardForget.
+	maint.HeardForget = []string{gone}
 	s = NewScheduler(st, SchedulerConfig{MeshMaintenance: maint})
 	now = now.Add(time.Hour)
 	s.now = func() time.Time { return now }
@@ -110,4 +114,106 @@ func TestMeshMaintenancePurgesRetiredRadiosHeardPackets(t *testing.T) {
 	nw, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(gone, "2222222222222222")})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, nw, "its raw rows were removed too")
+}
+
+// One tick with the clock far ahead cannot carry the rollup's floor past
+// the data: the prune caps it an hour past the newest row, so what is heard
+// after that is counted. And while a floor IS ahead of the clock, the tick
+// says so.
+func TestMeshMaintenanceSurvivesATickWithTheClockAhead(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const rx = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	win := func(seq int64, at time.Time) store.MeshHeardWindow {
+		return store.MeshHeardWindow{Receiver: rx, Boot: "b", Seq: seq, From: at, To: at.Add(10 * time.Minute),
+			ReceivedAt: at.Add(11 * time.Minute), Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: at.Add(time.Minute),
+				Hash: "1111111111111111", Route: 1, Kind: 5, SNR: 5, RSSI: -90}}}
+	}
+	_, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(1, h)})
+	require.NoError(t, err)
+	now := h.Add(40 * 24 * time.Hour) // one tick reads a wrong clock
+	s := NewScheduler(st, SchedulerConfig{MeshMaintenance: MeshMaintenance{Interval: time.Hour, ObservationRetention: time.Hour,
+		RollupRetention: time.Hour, TelemetryRetention: time.Hour, HeardRetention: 7 * 24 * time.Hour}})
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx)
+	floor, err := st.MeshHeardFloor(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, h.Add(time.Hour), floor, "an hour past the newest row's hour, not 33 days ahead")
+
+	// The clock is right again. The floor is still ahead of it for the
+	// rest of this hour, and the tick knows.
+	now = h.Add(30 * time.Minute)
+	got, ahead := s.heardFloorAhead(ctx, now)
+	assert.True(t, ahead)
+	assert.Equal(t, floor, got)
+	// Three days of listening are counted from the next hour on.
+	for d := 0; d < 3; d++ {
+		at := h.Add(time.Duration(d)*24*time.Hour + time.Hour)
+		_, _, err = st.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(int64(d+2), at)})
+		require.NoError(t, err)
+		now = at.Add(30 * time.Minute)
+		s.safeMeshMaintenance(ctx)
+	}
+	_, ahead = s.heardFloorAhead(ctx, now)
+	assert.False(t, ahead)
+	rows, _, err := st.MeshHeardHourly(ctx, rx, h.Add(time.Hour), h.Add(10*24*time.Hour))
+	require.NoError(t, err)
+	assert.Len(t, rows, 3)
+}
+
+// The mesh.heard stream's health shows only in the maintenance tick's log:
+// what was accepted since the last tick, and a warning once the stream has
+// been failing with nothing accepted for a quarter of an hour.
+func TestMeshMaintenanceReportsTheHeardStream(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var health []pushingest.StreamHealth
+	s := NewScheduler(nil, SchedulerConfig{MeshMaintenance: MeshMaintenance{
+		HeardHealth: func() []pushingest.StreamHealth { return health }}})
+	field := func(l heardStreamLine, key string) any {
+		for i := 0; i+1 < len(l.fields); i += 2 {
+			if l.fields[i] == key {
+				return l.fields[i+1]
+			}
+		}
+		return nil
+	}
+
+	assert.Empty(t, s.heardStreamLines(t0), "nobody has posted")
+
+	health = []pushingest.StreamHealth{{ReporterID: "relay", LastAttemptAt: t0, LastAcceptedAt: t0, Reports: 300, Messages: 900, Records: 4000, Skipped: 2}}
+	lines := s.heardStreamLines(t0.Add(time.Minute))
+	require.Len(t, lines, 1)
+	assert.False(t, lines[0].warn)
+	assert.EqualValues(t, 300, field(lines[0], "reports"))
+	assert.EqualValues(t, 4000, field(lines[0], "records"))
+	assert.Empty(t, s.heardStreamLines(t0.Add(2*time.Minute)), "nothing new since the last tick")
+
+	health[0].Reports, health[0].Messages, health[0].Records, health[0].Skipped = 310, 950, 4100, 5
+	lines = s.heardStreamLines(t0.Add(time.Hour))
+	require.Len(t, lines, 1)
+	assert.EqualValues(t, 10, field(lines[0], "reports"), "since the last tick, not since the term began")
+	assert.EqualValues(t, 50, field(lines[0], "messages"))
+	assert.EqualValues(t, 3, field(lines[0], "skippedMessages"))
+
+	// Failing, but something was accepted ten minutes ago: not yet.
+	failing := t0.Add(time.Hour + 5*time.Minute)
+	health[0].LastError, health[0].LastErrorAt, health[0].FailingSince, health[0].Failures = "staging heard packets: boom", failing.Add(9*time.Minute), failing, 40
+	health[0].LastAcceptedAt = failing.Add(-time.Minute)
+	assert.Empty(t, s.heardStreamLines(failing.Add(9*time.Minute)))
+	lines = s.heardStreamLines(failing.Add(14 * time.Minute))
+	require.Len(t, lines, 1)
+	assert.True(t, lines[0].warn)
+	assert.Equal(t, "staging heard packets: boom", field(lines[0], "reason"))
+	assert.EqualValues(t, 40, field(lines[0], "failures"))
+	assert.Equal(t, failing.Format(time.RFC3339), field(lines[0], "failingSince"))
+
+	// A term that has accepted nothing counts from the first failure.
+	health = []pushingest.StreamHealth{{ReporterID: "relay", LastError: "unsupported schema_version 2", LastErrorAt: failing, FailingSince: failing, Failures: 1}}
+	s.heardSeen = nil
+	assert.Empty(t, s.heardStreamLines(failing.Add(14*time.Minute)))
+	lines = s.heardStreamLines(failing.Add(15 * time.Minute))
+	require.Len(t, lines, 1)
+	assert.True(t, lines[0].warn)
+	assert.Equal(t, "never (this term)", field(lines[0], "lastAccepted"))
 }

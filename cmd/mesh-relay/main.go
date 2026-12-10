@@ -297,7 +297,9 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 			defer workers.Done()
 			defer func() {
 				if r := recover(); r != nil {
-					logging.Errorw(a.ctx, "Relay heard-packet forwarder panicked; stopped", "panic", r,
+					// Run restarts its own loop after a panic; this is
+					// for one outside it.
+					logging.Errorw(a.ctx, "Relay heard-packet forwarder panicked outside its loop; stopped", "panic", r,
 						"stack", string(debug.Stack()))
 				}
 			}()

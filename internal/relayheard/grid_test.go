@@ -60,15 +60,15 @@ func (m *memStore) counts() (windows, packets int) {
 	return len(m.windows), len(m.packets)
 }
 
-// realGrid serves the Grid's ingest handler. Its clock is the wall clock:
-// the rate limit is real.
-func realGrid(t *testing.T, minInterval time.Duration) (*memStore, string, *pushingest.Registry) {
+// realGrid serves the Grid's ingest handler. Its clock is the wall clock,
+// and its rate limit real, unless an option says otherwise.
+func realGrid(t *testing.T, minInterval time.Duration, opts ...pushingest.Option) (*memStore, string, *pushingest.Registry) {
 	t.Helper()
 	st := &memStore{}
 	reg, err := pushingest.NewRegistry(config.IngestConfig{Reporters: []config.Reporter{{
 		ID: "relay", TokenSha256: pushingest.TokenHash(gridToken),
 		Streams: []string{pushingest.MeshHeardStream, pushingest.MeshStream}, MinInterval: minInterval,
-	}}}, pushingest.WithMeshHeard(st, nil, 0))
+	}}}, append([]pushingest.Option{pushingest.WithMeshHeard(st, nil, 0)}, opts...)...)
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reg.ServeStream(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/ingest/"))
@@ -123,7 +123,7 @@ func TestTheGridTakesWhatTheForwarderSendsAtTheBounds(t *testing.T) {
 		require.NoError(t, f.Heard(h))
 	}
 	require.Equal(t, 6, f.Queued())
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	assert.Zero(t, f.Queued())
 	windows, packets := st.counts()
@@ -146,17 +146,48 @@ func TestOneBadSeqDoesNotPoisonAReport(t *testing.T) {
 	bad := recent(1, 0)
 	bad.Boot, bad.Seq = "other-bridge", 1<<63
 	require.NoError(t, f.Heard(bad), "acknowledged: it would be no more usable sent again")
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	windows, _ := st.counts()
 	assert.Equal(t, 179, windows)
 	assert.Zero(t, f.Queued())
 }
 
-// And if a message the Grid refuses does reach the queue (a rule one end
-// has and the other does not), halving finds it against the real handler:
-// here, a report body the handler rejects whole.
-func TestTheRealGridsRefusalIsHalvedToOneMessage(t *testing.T) {
+// The Grid never refuses a report because of its messages. Sixty at the
+// queue's head that it skips (they ended longer ago than it keeps) do not
+// hold up the fresh one behind them, and a report of nothing but skipped
+// messages is answered for too: the 202 covers them, and they leave.
+func TestTheRealGridAnswersForMessagesItSkips(t *testing.T) {
+	st, url, _ := realGrid(t, time.Nanosecond)
+	f := against(t, url)
+	stale := func(seq uint64) meshrelay.Heard {
+		h := recent(seq, 1)
+		h.From, h.To = h.From.Add(-6*24*time.Hour-time.Hour), h.To.Add(-6*24*time.Hour-time.Hour)
+		return h
+	}
+	for seq := uint64(1); seq <= 60; seq++ {
+		require.NoError(t, f.Heard(stale(seq)))
+	}
+	require.NoError(t, f.Heard(recent(100, 1)))
+	require.True(t, f.step(context.Background(), time.Second).ok)
+	windows, _ := st.counts()
+	assert.Equal(t, 1, windows, "the fresh message is stored by the first report")
+	assert.Zero(t, f.Queued(), "the skipped ones were answered for")
+
+	// Nothing but skipped messages: still a 202.
+	for seq := uint64(200); seq < 210; seq++ {
+		require.NoError(t, f.Heard(stale(seq)))
+	}
+	require.True(t, f.step(context.Background(), time.Second).ok, "an all-skipped report is not a refusal")
+	assert.Zero(t, f.Queued())
+	windows, _ = st.counts()
+	assert.Equal(t, 1, windows)
+}
+
+// What the real handler does refuse is the envelope. If one that breaks a
+// limit ever leaves (a rule one end has and the other lost), nothing is
+// dropped: the report is kept, whole.
+func TestTheRealGridsEnvelopeRefusalDropsNothing(t *testing.T) {
 	st, url, _ := realGrid(t, time.Nanosecond)
 	f := against(t, url, func(c *Config) { c.MaxMessages = 32 })
 	for seq := uint64(1); seq <= 40; seq++ {
@@ -167,13 +198,12 @@ func TestTheRealGridsRefusalIsHalvedToOneMessage(t *testing.T) {
 	f.mu.Lock()
 	f.queue[7].Packets = make([]packet, meshheard.MaxPacketsPerMessage+1)
 	f.mu.Unlock()
-	for i := 0; f.Queued() > 0; i++ {
-		require.Less(t, i, 60)
-		_, ok := f.step(context.Background(), time.Second)
-		require.True(t, ok)
+	for i := 0; i < 4; i++ {
+		require.False(t, f.step(context.Background(), time.Second).ok)
+		require.Equal(t, 40, f.Queued())
 	}
 	windows, _ := st.counts()
-	assert.Equal(t, 39, windows, "only the refused message is gone")
+	assert.Zero(t, windows)
 }
 
 // The relay moves a stretch and its records onto its own clock; rounded a
@@ -195,7 +225,7 @@ func TestARecordAMillisecondPastItsStretchIsKept(t *testing.T) {
 	}
 	require.Greater(t, last.At, h.To.UnixMilli(), "the case: at is past to")
 	require.NoError(t, f.Heard(h))
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	require.Len(t, st.windows, 1)
 	for _, w := range st.windows {
@@ -206,35 +236,44 @@ func TestARecordAMillisecondPastItsStretchIsKept(t *testing.T) {
 	}
 }
 
-// When the relay stops, what it acknowledged is posted, every batch, even
-// though the Grid's rate limit refuses the first try: the stream's own
-// limit is short enough to wait out. Afterwards Heard takes nothing.
-func TestStoppingPostsEveryBatchThroughTheRateLimit(t *testing.T) {
-	// The reporter's 30 s (prefab.yaml) would defeat the flush; the
-	// stream's own limit applies instead.
-	st, url, _ := realGrid(t, 30*time.Second)
-	f := New(Config{GridURL: url, IngestToken: gridToken, Interval: 20 * time.Millisecond, MaxMessages: 2}, gateways())
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { f.Run(ctx); close(done) }()
-	require.Eventually(t, func() bool { return f.Heard(recent(1, 1)) == nil }, 5*time.Second, time.Millisecond)
-	require.Eventually(t, func() bool { w, _ := st.counts(); return w == 1 }, 5*time.Second, 5*time.Millisecond)
-	// Acknowledged to their bridges just before the stop: two batches, and
-	// the Grid took a report a moment ago.
+// When the relay stops it has StopTimeout, and the Grid's rate limit for
+// this stream is short enough to fit one wait: after a report taken a
+// moment before the stop, the flush sends ONE more, and what is left stays
+// queued (and is lost with the process). The reporter's own 30 s would let
+// none through. Time is the test's: the Grid's clock and the forwarder's
+// are one, and waiting moves it.
+func TestStoppingSendsOneMoreReportThroughTheRateLimit(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Now()
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	var waited []time.Duration
+	st, url, _ := realGrid(t, 30*time.Second, pushingest.WithClock(clock))
+	f := against(t, url, func(c *Config) { c.MaxMessages = 2 })
+	f.clock = clock
+	f.after = func(d time.Duration) <-chan time.Time {
+		mu.Lock()
+		now = now.Add(d)
+		waited = append(waited, d)
+		mu.Unlock()
+		ch := make(chan time.Time, 1)
+		ch <- time.Time{}
+		return ch
+	}
+	require.NoError(t, f.Heard(recent(1, 1)))
+	require.True(t, f.step(context.Background(), time.Second).ok)
+	// Acknowledged to their bridges just before the stop: two reports' worth.
 	for seq := uint64(2); seq <= 4; seq++ {
 		require.NoError(t, f.Heard(recent(seq, 1)))
 	}
-	start := time.Now()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(flushTimeout + 5*time.Second):
-		t.Fatal("Run did not stop")
-	}
-	assert.Less(t, time.Since(start), flushTimeout+time.Second)
+	f.setAccepting(false)
+	f.flush(context.Background())
+
+	require.Len(t, waited, 1, "one wait for the rate limit fits in StopTimeout; a second does not")
+	assert.GreaterOrEqual(t, waited[0], meshheard.MinInterval)
+	assert.Less(t, waited[0], DefaultStopTimeout)
 	windows, _ := st.counts()
-	assert.Equal(t, 3, windows, "one batch got through the rate limit; the second would need another 5 s")
-	assert.Equal(t, 1, f.Queued())
+	assert.Equal(t, 3, windows, "the first report and one more")
+	assert.Equal(t, 1, f.Queued(), "the second would need another wait")
 	assert.ErrorIs(t, f.Heard(recent(5, 1)), ErrNotRunning)
 }
 
@@ -261,15 +300,15 @@ func TestHeardReportsLeaveTheReportersHealthAlone(t *testing.T) {
 	// Heard reports, one accepted and one refused, change nothing there.
 	f := against(t, url)
 	require.NoError(t, f.Heard(recent(1, 1)))
-	_, ok := f.step(context.Background(), time.Second)
+	ok := f.step(context.Background(), time.Second).ok
 	require.True(t, ok)
 	assert.Equal(t, before, health(), "a heard success does not clear the poller's error or vouch for it")
 
 	f.mu.Lock()
 	f.queue = append(f.queue, message{Receiver: radioA, Boot: "b", Seq: 9, Packets: make([]packet, meshheard.MaxPacketsPerMessage+1)})
 	f.mu.Unlock()
-	_, ok = f.step(context.Background(), time.Second)
-	require.True(t, ok)
+	ok = f.step(context.Background(), time.Second).ok
+	require.False(t, ok, "an envelope refusal: kept")
 	assert.Equal(t, before, health(), "a heard failure is not written on the reporter's row")
 
 	hh := reg.HeardHealth()

@@ -180,7 +180,6 @@ func TestHeardRejectsBadEnvelopes(t *testing.T) {
 		"no messages":       {`{"schema_version":1,"messages":[]}`, "no messages"},
 		"too many messages": {heardBody(t, many...), "limit is 200"},
 		"too many packets":  {heardBody(t, heardMessage(1, nil, big...)), "limit is 64"},
-		"nothing usable":    {heardBody(t, heardMessage(1, hp{"receiver": "aa11"})), "no usable messages"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -292,7 +291,7 @@ func TestHeardDropsRetiredReceivers(t *testing.T) {
 		heardMessage(1, hp{"receiver": heardRetired}, heardPacket(0, heardAt(1), nil)), heardMessage(2, nil)))
 	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"accepted":1`)
-	assert.Contains(t, w.Body.String(), "1 messages from retired radios dropped")
+	assert.Contains(t, w.Body.String(), "1 messages from radios this server does not take dropped")
 	require.Len(t, st.windows, 1)
 	assert.Empty(t, st.packets)
 
@@ -389,19 +388,28 @@ func TestHeardStretchLimitsFollowTheRelayAndTheRetention(t *testing.T) {
 	r, st := reg(0)
 	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshHeardStream, heardBody(t, week(10*time.Minute))).Code)
 	require.Len(t, st.windows, 1)
-	// Default retention 7 days: ended 6 days ago is the edge.
+	// Default retention 7 days: ended 6 days ago is the edge. Past it the
+	// message is skipped (a 202 that accepted nothing), not the report refused.
 	r, _ = reg(0)
-	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshHeardStream, heardBody(t, week(6*24*time.Hour))).Code)
-	r, _ = reg(0)
-	w := post(r, testToken, MeshHeardStream, heardBody(t, week(6*24*time.Hour+time.Minute)))
-	require.Equal(t, http.StatusBadRequest, w.Code)
+	w := post(r, testToken, MeshHeardStream, heardBody(t, week(6*24*time.Hour)))
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `"accepted":1`)
+	r, st = reg(0)
+	w = post(r, testToken, MeshHeardStream, heardBody(t, week(6*24*time.Hour+time.Minute)))
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `"accepted":0`)
 	assert.Contains(t, w.Body.String(), "ended more than 144h")
+	assert.Empty(t, st.windows)
 	// A longer retention takes older stretches; a shorter one fewer.
 	r, _ = reg(14 * 24 * time.Hour)
-	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshHeardStream, heardBody(t, week(12*24*time.Hour))).Code)
-	r, _ = reg(3 * 24 * time.Hour)
+	w = post(r, testToken, MeshHeardStream, heardBody(t, week(12*24*time.Hour)))
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `"accepted":1`)
+	r, st = reg(3 * 24 * time.Hour)
 	w = post(r, testToken, MeshHeardStream, heardBody(t, week(3*24*time.Hour)))
-	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `"accepted":0`)
+	assert.Empty(t, st.windows)
 	assert.Contains(t, w.Body.String(), "ended more than 48h")
 }
 
@@ -440,4 +448,61 @@ func TestHeardRateLimitIsItsOwn(t *testing.T) {
 	mesh := `{"schema_version":1,"generated_at":"2026-12-10T12:30:00+00:00","repeaters":[
 	  {"id":"de0715314cfa9b5e","name":"Rptr","last_attempt":1796905800,"last_success":1796905800,"nb_sent":5}]}`
 	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshStream, mesh).Code)
+}
+
+// A report is never refused because of its messages, not even when every
+// one is skipped: the relay takes a 400 to mean the envelope or the server
+// and keeps the report, so a 400 here would hold its queue for good.
+func TestHeardAnswersForAReportOfNothingUsable(t *testing.T) {
+	st := &memHeard{}
+	r := heardRegistry(t, st)
+	w := post(r, testToken, MeshHeardStream, heardBody(t,
+		heardMessage(1, hp{"receiver": "aa11"}),
+		heardMessage(2, hp{"from": heardNow.Add(-7 * 24 * time.Hour).UnixMilli(), "to": heardNow.Add(-6*24*time.Hour - time.Minute).UnixMilli()})))
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"accepted":0`)
+	assert.Contains(t, w.Body.String(), "messages[0]: ")
+	assert.Contains(t, w.Body.String(), "messages[1]: ")
+	assert.Empty(t, st.windows)
+	hh := r.HeardHealth()
+	require.Len(t, hh, 1)
+	assert.Empty(t, hh[0].LastError, "it was answered, not refused")
+	assert.EqualValues(t, 1, hh[0].Reports)
+	assert.EqualValues(t, 2, hh[0].Skipped)
+	assert.Zero(t, hh[0].Messages)
+}
+
+// The stream's health counts what it took and how long it has been failing.
+func TestHeardHealthCountsAndFailingSince(t *testing.T) {
+	st := &memHeard{}
+	r := heardRegistry(t, st)
+	ok := heardBody(t, heardMessage(1, nil, heardPacket(0, heardAt(1), nil), heardPacket(1, heardAt(2), nil)),
+		heardMessage(2, nil), heardMessage(3, hp{"seq": 0}))
+	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshHeardStream, ok).Code)
+	hh := r.HeardHealth()
+	require.Len(t, hh, 1)
+	assert.EqualValues(t, 1, hh[0].Reports)
+	assert.EqualValues(t, 2, hh[0].Messages)
+	assert.EqualValues(t, 2, hh[0].Records)
+	assert.EqualValues(t, 1, hh[0].Skipped)
+	assert.True(t, hh[0].FailingSince.IsZero())
+
+	st.err = errors.New("database is away")
+	require.Equal(t, http.StatusServiceUnavailable, post(r, testToken, MeshHeardStream, ok).Code)
+	first := r.HeardHealth()[0]
+	require.False(t, first.FailingSince.IsZero())
+	require.Equal(t, http.StatusServiceUnavailable, post(r, testToken, MeshHeardStream, ok).Code)
+	require.Equal(t, http.StatusBadRequest, post(r, testToken, MeshHeardStream, `{"schema_version":2,"messages":[{}]}`).Code)
+	later := r.HeardHealth()[0]
+	assert.Equal(t, first.FailingSince, later.FailingSince, "the first failure since the last acceptance")
+	assert.EqualValues(t, 3, later.Failures)
+	assert.Contains(t, later.LastError, "schema_version")
+	assert.True(t, later.LastErrorAt.After(first.LastErrorAt))
+
+	st.err = nil
+	require.Equal(t, http.StatusAccepted, post(r, testToken, MeshHeardStream, ok).Code)
+	healed := r.HeardHealth()[0]
+	assert.True(t, healed.FailingSince.IsZero())
+	assert.Zero(t, healed.Failures)
+	assert.EqualValues(t, 2, healed.Reports)
 }
