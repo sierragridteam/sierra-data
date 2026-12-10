@@ -1172,6 +1172,17 @@ message MeshAdminTelemetry {
   // per sample, so the series shows when a node's read path moved from one
   // gateway to another; the event timeline lists those moves (`READ_PATH`).
   string via = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"6f1c0d4a9b7e2c35a8d0f4e1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5\""}];
+  // What `lastSuccessAt` was, when it was not a read of the node's status.
+  // Empty string: a read, and every value below is from it. `push`: the node
+  // sent its battery and temperature by itself (MeshCore 1.19 and later);
+  // every other value is from the last read, which is older than
+  // `lastSuccessAt`. `alive`: the node answered the monitor and nothing was
+  // read; every value is from the last read. Either way the node was reached
+  // at `lastSuccessAt`.
+  string how = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+    example: "\"\""
+    enum: ["", "push", "alive"]
+  }];
 
   // Battery voltage in volts. Nullable.
   google.protobuf.DoubleValue battery_volts = 10 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "3.97"}];
@@ -2636,8 +2647,19 @@ message MeshTelemetryArchive {
   // the series ends early. Narrow the window to see the rest.
   bool truncated = 7;
 
-  // Samples in the window, oldest first.
+  // Samples in the window, oldest first: the monitor's reads of the node.
   repeated MeshTelemetrySample samples = 8;
+
+  // Readings the node sent by itself in the window (`reading.how` is `push`),
+  // oldest first; empty list for a node that sends none. Each carries
+  // `batteryVolts`, `batteryPercent` and `temperatureC` only: every other
+  // gauge is `null` and the counters are `"0"` because they were not read, so
+  // never compute a rate or a reboot from this list. `reading.lastSuccessAt`
+  // is when the node sent it. A node sends one when its battery or
+  // temperature has moved, so the list has no cadence, and these readings are
+  // not counted in `coverage`, `cadenceSeconds` or `reboots`. Draw them as
+  // extra points on a battery or temperature line.
+  repeated MeshTelemetrySample pushed = 9;
 }
 
 // MeshTelemetryCoverage is the span of the whole archive for one node.

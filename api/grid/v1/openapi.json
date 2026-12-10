@@ -7849,6 +7849,16 @@
             "format": "int64",
             "type": "string"
           },
+          "how": {
+            "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent its battery and temperature by itself (MeshCore 1.19 and later);\nevery other value is from the last read, which is older than\n`lastSuccessAt`. `alive`: the node answered the monitor and nothing was\nread; every value is from the last read. Either way the node was reached\nat `lastSuccessAt`.",
+            "enum": [
+              "",
+              "push",
+              "alive"
+            ],
+            "example": "",
+            "type": "string"
+          },
           "humidity": {
             "description": "Relative humidity in percent. Nullable (most nodes have no sensor).",
             "format": "double",
@@ -7982,6 +7992,7 @@
           "directDups",
           "floodDups",
           "fullEvents",
+          "how",
           "humidity",
           "lastAttemptAt",
           "lastRssiDbm",
@@ -8180,6 +8191,13 @@
             "description": "The requested node, normalized to the bare lowercase key (no `meshcore:`\nprefix).",
             "type": "string"
           },
+          "pushed": {
+            "description": "Readings the node sent by itself in the window (`reading.how` is `push`),\noldest first; empty list for a node that sends none. Each carries\n`batteryVolts`, `batteryPercent` and `temperatureC` only: every other\ngauge is `null` and the counters are `\"0\"` because they were not read, so\nnever compute a rate or a reboot from this list. `reading.lastSuccessAt`\nis when the node sent it. A node sends one when its battery or\ntemperature has moved, so the list has no cadence, and these readings are\nnot counted in `coverage`, `cadenceSeconds` or `reboots`. Draw them as\nextra points on a battery or temperature line.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshTelemetrySample"
+            },
+            "type": "array"
+          },
           "reboots": {
             "description": "Sample times where the node's uptime went backwards, i.e. it rebooted. Every\ncounter restarts there, so break counter lines at these times. Empty list\nwhen none.",
             "items": {
@@ -8189,7 +8207,7 @@
             "type": "array"
           },
           "samples": {
-            "description": "Samples in the window, oldest first.",
+            "description": "Samples in the window, oldest first: the monitor's reads of the node.",
             "items": {
               "$ref": "#/components/schemas/v1MeshTelemetrySample"
             },
@@ -8210,6 +8228,7 @@
           "coverage",
           "from",
           "node",
+          "pushed",
           "reboots",
           "samples",
           "to",

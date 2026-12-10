@@ -164,6 +164,12 @@ type meshRepeaterIn struct {
 	// Via is the one of them that took THIS reading (the read at
 	// last_success). Optional, like read_via.
 	Via string `json:"via"`
+	// How says what last_success was when it was not a read of the node's
+	// status: "push", the node sent its battery and temperature by itself
+	// (the other values are the last read's), or "alive", the node answered
+	// the monitor without being read (every value is the last read's).
+	// Optional; absent or empty is a read.
+	How string `json:"how"`
 }
 
 // ingestMesh parses, validates and buffers one mesh.repeater report. It returns
@@ -226,6 +232,12 @@ func (r *Registry) ingestMesh(_ context.Context, rep *reporter, body []byte, max
 		if !nr.LastSuccess.IsZero() && hasAnyMetric(in) {
 			nr.Telemetry = adminProto(in, nr)
 			nr.Telemetry.Via = last
+			switch how := strings.ToLower(strings.TrimSpace(in.How)); how {
+			case "", HowPush, HowAlive:
+				nr.Telemetry.How = how
+			default:
+				warnings = append(warnings, fmt.Sprintf("repeaters[%d]: how %q is not \"push\" or \"alive\"; taken as a read", i, in.How))
+			}
 		}
 		all := in.ReadVia
 		if last != "" {
@@ -368,6 +380,12 @@ func int32Value(v *int32) *wrapperspb.Int32Value {
 	}
 	return wrapperspb.Int32(*v)
 }
+
+// What a report's how may say (MeshAdminTelemetry.how).
+const (
+	HowPush  = "push"
+	HowAlive = "alive"
+)
 
 // maxReadVia bounds the gateways one node's report may name.
 const maxReadVia = 16

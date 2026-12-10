@@ -36,6 +36,10 @@ type MeshTelemetrySample struct {
 	// Via is the gateway node (public key) the read was taken through, ""
 	// when the monitor states none.
 	Via string
+	// How is how the reading came about: "" a read, TelemetryPush for one the
+	// node sent by itself. A pushed row holds battery and temperature only;
+	// its counters are zero and were not read.
+	How string
 
 	// Gauges — nil means "not read".
 	BatteryVolts     *float64
@@ -72,7 +76,14 @@ const telemetryColumns = `pubkey, reported_at, received_at, reporter, last_succe
 	noise_floor_dbm, last_snr_db, last_rssi_dbm, tx_queue_len,
 	uptime_s, airtime_ms, rx_airtime_ms, packets_sent, packets_recv,
 	sent_flood, sent_direct, recv_flood, recv_direct,
-	direct_dups, flood_dups, full_evts, recv_errors, via`
+	direct_dups, flood_dups, full_evts, recv_errors, via, how`
+
+// TelemetryPush is MeshTelemetrySample.How for telemetry a node sent by
+// itself.
+const TelemetryPush = "push"
+
+// telemetryParams is the number of columns in telemetryColumns.
+const telemetryParams = 31
 
 // InsertMeshTelemetry appends a batch of samples in one transaction, on the
 // single writer goroutine (the scheduler drains them from a PollResult, exactly
@@ -118,15 +129,20 @@ func (s *Store) InsertMeshTelemetry(ctx context.Context, samples []MeshTelemetry
 	})
 }
 
-// telemetryChunk bounds one INSERT: 30 parameters a row against PostgreSQL's
+// telemetryChunk bounds one INSERT: 31 parameters a row against PostgreSQL's
 // 65,535, with headroom.
 const telemetryChunk = 1000
 
-// telemetryPrev is the row a sample is compared with: the node's previous
-// sample from the same reporter.
+// telemetryPrev is what a sample is compared with, from the node's previous
+// samples by the same reporter: the last one of any kind (for "the same
+// reading, reported again"), and the last READ (for "a cached reading re-sent
+// as new"). They differ when a pushed row sits between two reads: it has no
+// uptime or counters to compare with.
 type telemetryPrev struct {
 	reportedAt  int64
 	lastSuccess sql.NullInt64
+	haveRead    bool
+	readAt      int64
 	uptime      int64
 	sent, recv  int64
 }
@@ -152,13 +168,18 @@ func insertTelemetryChunk(ctx context.Context, tx *sql.Tx, chunk []MeshTelemetry
 	rows, err := tx.QueryContext(ctx, `
 		SELECT t.ord,
 		       EXISTS (SELECT 1 FROM mesh_telemetry c WHERE c.pubkey = t.pubkey AND c.reported_at = t.reported_at),
-		       p.reported_at, p.last_success_at, p.uptime_s, p.packets_sent, p.packets_recv
+		       p.reported_at, p.last_success_at, q.reported_at, q.uptime_s, q.packets_sent, q.packets_recv
 		FROM unnest($1::text[], $2::text[], $3::bigint[]) WITH ORDINALITY AS t(pubkey, reporter, reported_at, ord)
 		LEFT JOIN LATERAL (
-		  SELECT m.reported_at, m.last_success_at, m.uptime_s, m.packets_sent, m.packets_recv
+		  SELECT m.reported_at, m.last_success_at
 		  FROM mesh_telemetry m
 		  WHERE m.pubkey = t.pubkey AND m.reporter = t.reporter AND m.reported_at < t.reported_at
-		  ORDER BY m.reported_at DESC LIMIT 1) p ON true`, pubkey, reporter, reported)
+		  ORDER BY m.reported_at DESC LIMIT 1) p ON true
+		LEFT JOIN LATERAL (
+		  SELECT m.reported_at, m.uptime_s, m.packets_sent, m.packets_recv
+		  FROM mesh_telemetry m
+		  WHERE m.pubkey = t.pubkey AND m.reporter = t.reporter AND m.reported_at < t.reported_at AND m.how = ''
+		  ORDER BY m.reported_at DESC LIMIT 1) q ON true`, pubkey, reporter, reported)
 	if err != nil {
 		return fmt.Errorf("store: looking up mesh telemetry predecessors: %w", err)
 	}
@@ -167,14 +188,15 @@ func insertTelemetryChunk(ctx context.Context, tx *sql.Tx, chunk []MeshTelemetry
 	for rows.Next() {
 		var ord int
 		var exists bool
-		var at, up, sent, recv, last sql.NullInt64
-		if err := rows.Scan(&ord, &exists, &at, &last, &up, &sent, &recv); err != nil {
+		var at, readAt, up, sent, recv, last sql.NullInt64
+		if err := rows.Scan(&ord, &exists, &at, &last, &readAt, &up, &sent, &recv); err != nil {
 			rows.Close()
 			return fmt.Errorf("store: scanning mesh telemetry predecessor: %w", err)
 		}
 		collides[ord-1] = exists
 		if at.Valid {
-			stored[ord-1] = telemetryPrev{reportedAt: at.Int64, lastSuccess: last, uptime: up.Int64, sent: sent.Int64, recv: recv.Int64}
+			stored[ord-1] = telemetryPrev{reportedAt: at.Int64, lastSuccess: last, haveRead: readAt.Valid,
+				readAt: readAt.Int64, uptime: up.Int64, sent: sent.Int64, recv: recv.Int64}
 		}
 	}
 	rows.Close()
@@ -193,18 +215,25 @@ func insertTelemetryChunk(ctx context.Context, tx *sql.Tx, chunk []MeshTelemetry
 	for i, t := range chunk {
 		prev, have := stored[i]
 		for _, j := range kept[seriesKey{t.PubKey, t.Reporter}] {
-			if r := chunk[j].ReportedAt.Unix(); r < reported[i] && (!have || r > prev.reportedAt) {
-				prev, have = telemetryPrev{reportedAt: r, uptime: chunk[j].UptimeS,
-					sent: chunk[j].PacketsSent, recv: chunk[j].PacketsRecv}, true
+			r := chunk[j].ReportedAt.Unix()
+			if r >= reported[i] {
+				continue
+			}
+			if !have || r > prev.reportedAt {
+				prev.reportedAt, prev.lastSuccess, have = r, sql.NullInt64{}, true
 				if !chunk[j].LastSuccessAt.IsZero() {
 					prev.lastSuccess = sql.NullInt64{Int64: chunk[j].LastSuccessAt.Unix(), Valid: true}
 				}
 			}
+			if chunk[j].How == "" && (!prev.haveRead || r > prev.readAt) {
+				prev.haveRead, prev.readAt = true, r
+				prev.uptime, prev.sent, prev.recv = chunk[j].UptimeS, chunk[j].PacketsSent, chunk[j].PacketsRecv
+			}
 		}
 		switch {
 		case have && !t.LastSuccessAt.IsZero() && prev.lastSuccess.Valid && prev.lastSuccess.Int64 == t.LastSuccessAt.Unix():
-			continue // the same read, reported again
-		case have && t.UptimeS > 0 && t.UptimeS == prev.uptime && t.PacketsSent == prev.sent && t.PacketsRecv == prev.recv:
+			continue // the same reading, reported again
+		case t.How == "" && prev.haveRead && t.UptimeS > 0 && t.UptimeS == prev.uptime && t.PacketsSent == prev.sent && t.PacketsRecv == prev.recv:
 			continue // a cached reading re-sent as new: the node's clock did not move
 		}
 		pk := pointKey{t.PubKey, reported[i]}
@@ -220,13 +249,13 @@ func insertTelemetryChunk(ctx context.Context, tx *sql.Tx, chunk []MeshTelemetry
 		return nil
 	}
 
-	args := make([]any, 0, len(keep)*30)
+	args := make([]any, 0, len(keep)*telemetryParams)
 	var values strings.Builder
 	for i, t := range keep {
 		if i > 0 {
 			values.WriteString(", ")
 		}
-		values.WriteString("(" + params(i*30+1, 30) + ")")
+		values.WriteString("(" + params(i*telemetryParams+1, telemetryParams) + ")")
 		args = append(args,
 			t.PubKey, t.ReportedAt.Unix(), t.ReceivedAt.Unix(), t.Reporter,
 			unixTimeOrNil(t.LastSuccessAt), unixTimeOrNil(t.LastAttemptAt),
@@ -234,7 +263,7 @@ func insertTelemetryChunk(ctx context.Context, tx *sql.Tx, chunk []MeshTelemetry
 			t.NoiseFloorDBm, t.LastSNRdB, t.LastRSSIdBm, t.TxQueueLen,
 			t.UptimeS, t.AirtimeMs, t.RxAirtimeMs, t.PacketsSent, t.PacketsRecv,
 			t.SentFlood, t.SentDirect, t.RecvFlood, t.RecvDirect,
-			t.DirectDups, t.FloodDups, t.FullEvts, t.RecvErrors, t.Via)
+			t.DirectDups, t.FloodDups, t.FullEvts, t.RecvErrors, t.Via, t.How)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO mesh_telemetry (`+telemetryColumns+`) VALUES `+
 		values.String()+` ON CONFLICT (pubkey, reported_at) DO NOTHING`, args...); err != nil {
@@ -273,7 +302,7 @@ func (s *Store) MeshTelemetry(ctx context.Context, pubkey string, from, to time.
 			&noise, &snr, &rssi, &queue,
 			&t.UptimeS, &t.AirtimeMs, &t.RxAirtimeMs, &t.PacketsSent, &t.PacketsRecv,
 			&t.SentFlood, &t.SentDirect, &t.RecvFlood, &t.RecvDirect,
-			&t.DirectDups, &t.FloodDups, &t.FullEvts, &t.RecvErrors, &t.Via,
+			&t.DirectDups, &t.FloodDups, &t.FullEvts, &t.RecvErrors, &t.Via, &t.How,
 		); err != nil {
 			return nil, false, fmt.Errorf("store: scanning mesh telemetry: %w", err)
 		}
@@ -339,7 +368,8 @@ func (s *Store) MeshReadPathChanges(ctx context.Context, pubkey string, limit in
 }
 
 // MeshTelemetryCoverage reports what we actually HOLD for a node: the oldest and
-// newest sample, and how many.
+// newest sample, and how many. Reads only: a pushed row (How) is not a sample
+// of the node's status.
 //
 // This is not a nicety. A chart that draws an empty range as a flat line, or as
 // nothing at all, is asserting the node was quiet — when the truth may be that
@@ -348,7 +378,7 @@ func (s *Store) MeshReadPathChanges(ctx context.Context, pubkey string, limit in
 func (s *Store) MeshTelemetryCoverage(ctx context.Context, pubkey string) (first, last time.Time, n int, err error) {
 	var lo, hi sql.NullInt64
 	row := s.db.QueryRowContext(ctx,
-		`SELECT MIN(reported_at), MAX(reported_at), COUNT(*) FROM mesh_telemetry WHERE pubkey = $1`, pubkey)
+		`SELECT MIN(reported_at), MAX(reported_at), COUNT(*) FROM mesh_telemetry WHERE pubkey = $1 AND how = ''`, pubkey)
 	if err := row.Scan(&lo, &hi, &n); err != nil {
 		return time.Time{}, time.Time{}, 0, fmt.Errorf("store: mesh telemetry coverage: %w", err)
 	}

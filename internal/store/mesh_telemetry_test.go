@@ -198,3 +198,58 @@ func TestMeshTelemetryFollowsAPromotedKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "nothing is left under the retired provisional key")
 }
+
+// A reading the node sent by itself is archived although the uptime and
+// counters beside it never moved (it has none), once; and it does not stand
+// between two reads for the cached-reading check.
+func TestMeshTelemetryKeepsPushedReadings(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	read := sample("aa11", t0)
+	read.LastSuccessAt = t0
+	pushed := func(reported, sent time.Time, volts float64) MeshTelemetrySample {
+		return MeshTelemetrySample{PubKey: "aa11", ReportedAt: reported, ReceivedAt: reported, Reporter: "alanpi",
+			LastSuccessAt: sent, BatteryVolts: f64(volts), TemperatureC: f64(30), How: TelemetryPush}
+	}
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{read}))
+	// One per tick, as the scheduler offers them.
+	p1 := pushed(t0.Add(10*time.Minute), t0.Add(7*time.Minute), 4.02)
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{p1}))
+	again := pushed(t0.Add(15*time.Minute), t0.Add(7*time.Minute), 4.02) // the next report repeats it
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{again}))
+	p2 := pushed(t0.Add(20*time.Minute), t0.Add(18*time.Minute), 3.9)
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{p2}))
+	// The first read re-sent as new after the pushes: still caught.
+	resent := read
+	resent.ReportedAt, resent.ReceivedAt, resent.LastSuccessAt = t0.Add(30*time.Minute), t0.Add(30*time.Minute), t0.Add(30*time.Minute)
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{resent}))
+	next := sample("aa11", t0.Add(time.Hour))
+	next.LastSuccessAt = next.ReportedAt
+	require.NoError(t, s.InsertMeshTelemetry(ctx, []MeshTelemetrySample{next}))
+
+	got, _, err := s.MeshTelemetry(ctx, "aa11", t0.Add(-time.Hour), t0.Add(2*time.Hour))
+	require.NoError(t, err)
+	var kinds []string
+	for _, g := range got {
+		kinds = append(kinds, g.How+"@"+g.ReportedAt.Sub(t0).String())
+	}
+	assert.Equal(t, []string{"@0s", "push@10m0s", "push@20m0s", "@1h0m0s"}, kinds)
+	assert.InDelta(t, 4.02, *got[1].BatteryVolts, 1e-9)
+	assert.Nil(t, got[1].NoiseFloorDBm)
+	assert.Zero(t, got[1].UptimeS)
+	assert.Equal(t, t0.Add(7*time.Minute).Unix(), got[1].LastSuccessAt.Unix())
+
+	// The same, offered in one batch.
+	s2 := newTestStore(t)
+	require.NoError(t, s2.InsertMeshTelemetry(ctx, []MeshTelemetrySample{read, p1, again, p2, resent, next}))
+	got2, _, err := s2.MeshTelemetry(ctx, "aa11", t0.Add(-time.Hour), t0.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got2, 4)
+
+	// Coverage counts reads.
+	_, last, n, err := s.MeshTelemetryCoverage(ctx, "aa11")
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, t0.Add(time.Hour).Unix(), last.Unix())
+}

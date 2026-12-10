@@ -1133,6 +1133,24 @@ func meshTelemetrySamples(events []*gridv1.Event, now time.Time) []store.MeshTel
 		if admin == nil || d.GetPublicKey() == "" || admin.GetReportedAt() == nil {
 			continue
 		}
+		switch admin.GetHow() {
+		case pushingest.HowAlive:
+			// The node answered and nothing was read: there is no sample.
+			continue
+		case pushingest.HowPush:
+			// The node sent its battery and temperature; everything else on
+			// the reading is the last read's, which the archive already has.
+			out = append(out, store.MeshTelemetrySample{
+				PubKey: d.GetPublicKey(), ReportedAt: admin.GetReportedAt().AsTime(), ReceivedAt: now,
+				Reporter: admin.GetReporterId(), Via: admin.GetVia(), How: store.TelemetryPush,
+				LastSuccessAt: tsTime(admin.GetLastSuccessAt()), LastAttemptAt: tsTime(admin.GetLastAttemptAt()),
+				BatteryVolts:     wrapperFloat(admin.GetBatteryVolts()),
+				BatteryPct:       wrapperFloat(admin.GetBatteryPercent()),
+				BatteryPctSource: admin.GetBatteryPercentSource(),
+				TemperatureC:     wrapperFloat(admin.GetTemperatureC()),
+			})
+			continue
+		}
 		out = append(out, store.MeshTelemetrySample{
 			PubKey:     d.GetPublicKey(),
 			ReportedAt: admin.GetReportedAt().AsTime(),

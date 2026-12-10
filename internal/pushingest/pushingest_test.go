@@ -482,3 +482,22 @@ func TestReadViaIsNormalizedAndBadEntriesWarn(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"de0715314cfa9b5e": "cc00aa11cc22dd33|cc00aa11cc22dd33", "aa00aa11cc22dd33": "|"}, got)
 }
+
+// how says what a success was when it was not a read. Anything else is taken
+// as a read, with a warning.
+func TestMeshReportHow(t *testing.T) {
+	r := testRegistry(t)
+	w := post(r, testToken, MeshStream, `{"schema_version":1,"generated_at":"2026-09-15T00:23:32+00:00","repeaters":[
+	  {"id":"de0715314cfa9b5e","last_attempt":1789431672,"last_success":1789431672,"battery_voltage":3.9,"how":"push"},
+	  {"id":"aa00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5,"how":"Alive"},
+	  {"id":"bb00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5},
+	  {"id":"cc00aa11cc22dd33","last_attempt":1789431672,"last_success":1789431672,"nb_sent":5,"how":"guess"}
+	]}`)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `how \"guess\"`)
+	got := map[string]string{}
+	for _, nr := range r.MeshReports().Reports {
+		got[nr.NodeID] = nr.Telemetry.GetHow()
+	}
+	assert.Equal(t, map[string]string{"de0715314cfa9b5e": "push", "aa00aa11cc22dd33": "alive", "bb00aa11cc22dd33": "", "cc00aa11cc22dd33": ""}, got)
+}

@@ -916,6 +916,17 @@ readings until its next cycle (a node missing from a report loses its
 telemetry on the Grid). The relay records every check
 (`meshbridge admin repeaters` shows each gateway's last 24h). Outcomes go back to the registry
 (`RecordRepeaterPoll`) so hosts and admins see the last read and problem.
+With `meshRelay.telemetry.repeaterPush` (off; `push.go`) a repeater shared
+with a read-only or admin password on firmware 1.19 is asked to send its
+voltage and temperature changes by itself, and is then polled less: a
+renewal every 55 minutes with no login, the status with every second one,
+and every 30 minutes only a check that the subscribing gateway is still
+there (`Relay.GatewayUsable`, nothing sent). Anything else is polled as
+before. The report says what each success was (`how`: a read, `push`,
+`alive`); the Grid archives a push as a gauge-only row
+(`internal/store/AGENTS.md`, `how`). The setting also makes the relay keep
+what gateways' radios hear while unleased (`Listen: ["pushes"]`), which is
+how a push arrives.
 The key must stay stable across deploys: a new one makes every stored
 password unreadable. Each check also exports the repeater's last signed advert
 from the gateway's node; the poller forwards new ones on `mesh.packet` (no

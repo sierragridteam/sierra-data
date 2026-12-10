@@ -154,3 +154,42 @@ func TestGetMeshTelemetryRejectsMalformedNode(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), node)
 	}
 }
+
+// Readings a node sent by itself are served beside the reads, never among
+// them: they have no counters, so they must not reach a rate, a reboot or the
+// cadence.
+func TestGetMeshTelemetryPushedReadings(t *testing.T) {
+	s := newTestService(t)
+	g := NewGridServer(s)
+	ctx := context.Background()
+	node := "de0715314cfa9b5e"
+	t0 := base.Add(-time.Hour)
+	push := store.MeshTelemetrySample{PubKey: node, ReportedAt: t0.Add(20 * time.Minute), ReceivedAt: t0.Add(20 * time.Minute),
+		Reporter: "alanpi", LastSuccessAt: t0.Add(17 * time.Minute), BatteryVolts: f64(3.9), TemperatureC: f64(4), How: store.TelemetryPush}
+	for _, t1 := range []store.MeshTelemetrySample{
+		telemetryAt(node, t0, 97, 2615083), push, telemetryAt(node, t0.Add(30*time.Minute), 96, 2616883),
+	} {
+		require.NoError(t, s.Store.InsertMeshTelemetry(ctx, []store.MeshTelemetrySample{t1}))
+	}
+
+	out, err := g.GetMeshTelemetry(ctx, &gridv1.GetMeshTelemetryRequest{Node: node})
+	require.NoError(t, err)
+	require.Len(t, out.GetSamples(), 2)
+	for _, s := range out.GetSamples() {
+		assert.Equal(t, "", s.GetReading().GetHow())
+	}
+	require.Len(t, out.GetPushed(), 1)
+	p := out.GetPushed()[0].GetReading()
+	assert.Equal(t, "push", p.GetHow())
+	assert.InDelta(t, 3.9, p.GetBatteryVolts().GetValue(), 1e-9)
+	assert.Nil(t, p.NoiseFloorDbm)
+	assert.Equal(t, t0.Add(17*time.Minute).Unix(), p.GetLastSuccessAt().AsTime().Unix())
+	assert.Empty(t, out.GetReboots(), "a pushed row's zero uptime is not a reboot")
+	assert.Equal(t, int64(1800), out.GetCadenceSeconds().GetValue())
+	assert.Equal(t, int32(2), out.GetCoverage().GetSamples())
+
+	// A node that sends none has an empty list, not a missing one.
+	other, err := g.GetMeshTelemetry(ctx, &gridv1.GetMeshTelemetryRequest{Node: "aa0715314cfa9b5e"})
+	require.NoError(t, err)
+	assert.NotNil(t, other.Pushed)
+}

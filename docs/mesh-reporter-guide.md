@@ -146,6 +146,7 @@ and could not reach. Everything it could not read is `null`, including
 | `last_success` | unix seconds \| `null` | When you last *succeeded*. `null` means never. |
 | `read_via` | array of hex strings | Optional. If your monitor listens through more than one radio, the ids (public keys or prefixes, like `id`) of your radios that have read this node. The Grid uses it to relate a repeater to the gateways it is read through. Leave it out if you read everything from one place. At most 16. |
 | `via` | hex string | Optional. The one of your radios that took *this* reading (the read at `last_success`). The Grid archives it with the reading, which is how a change of path shows up in a node's history. |
+| `how` | string | Optional. Leave it out when `last_success` was a read of the node's status. `"push"`: the node sent its battery and temperature by itself (MeshCore 1.19 telemetry push) and the other values in the entry are still the last read's. The Grid archives the battery and temperature as a pushed reading and nothing else. `"alive"`: the node answered you and nothing was read; every value is the last read's, and nothing is archived. Either way `last_success` moves, so the node reads as reachable. Any other value is taken as a read, with a warning. |
 
 **Gauges** — current readings. Send `null` for anything the node did not report.
 

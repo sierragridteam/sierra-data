@@ -21,6 +21,30 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (mesh telemetry: readings a repeater sends by itself)
+
+### Added: `how` on a mesh node's admin telemetry, and `pushed` on the telemetry archive
+
+MeshCore 1.19 repeaters can send their battery voltage and temperature when
+they change, instead of being asked. Nothing sends such readings yet (the
+relay's setting is off), so today's responses differ only by the new keys.
+
+- `mesh.telemetry.admin.how` on a mesh event (and `reading.how` on every
+  archived sample): `""` when `lastSuccessAt` was a read of the node's status,
+  as until now; `"push"` when the node sent its battery and temperature by
+  itself; `"alive"` when it answered the monitor without being read. For
+  `push` and `alive` the counters and the other gauges on the event are from
+  the last read, which is older than `lastSuccessAt`.
+- `GET /api/v1/mesh/telemetry` has a new list, `pushed`: the readings the node
+  sent by itself in the window, with `batteryVolts`, `batteryPercent` and
+  `temperatureC` only (other gauges `null`, counters `"0"`, not read). They
+  are **not** in `samples`, and `coverage`, `cadenceSeconds` and `reboots`
+  still describe the reads alone, so a client that computes rates from
+  `samples` needs no change. Draw `pushed` as extra points on a battery or
+  temperature line; never compute a rate from it.
+- `POST /api/v1/ingest/mesh.repeater` accepts an optional `how` per repeater
+  (`"push"`, `"alive"`); see the reporter guide.
+
 ## 2026-11-30 (mesh links are single radio hops; a node's neighbors are related to it)
 
 ### Changed: a mesh link is a hop the path pins down, never a 1-byte guess

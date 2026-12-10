@@ -608,6 +608,19 @@ Two details that look optional and are not:
   the provisional event, and without the rename the samples are orphaned under a
   key nothing refers to any more: silently, once per node, with no way to notice.
 
+- **`how`** (migration 0009): `''` for a read, `'push'` for a reading the
+  node sent by itself (MeshCore 1.19; the relay's push mode,
+  `internal/relaytelemetry/push.go`). A pushed row is the exception to "the
+  columns mirror the message": it holds battery and temperature only, its
+  other gauges are NULL and its counters are 0 because they were not read.
+  So every reader of counters must leave those rows out: the cached-reading
+  check compares a read with the previous READ (`telemetryPrev.haveRead`),
+  `MeshTelemetryCoverage` counts reads, and `gridapi` serves pushed rows in
+  their own list (`pushed`) and computes reboots and cadence from reads
+  alone. A reading the node only answered for (`how: alive` in a report) is
+  never a row. `TestMeshTelemetryBatchMatchesSequentialReference` generates
+  pushed rows too.
+
 - **`via`** (migration 0005) — the gateway node the read was taken through,
   `''` when the monitor states none. It is the only history of a node's read
   path: the event's `telemetry.readVia` is hash-excluded on purpose (a
