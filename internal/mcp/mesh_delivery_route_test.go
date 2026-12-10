@@ -201,19 +201,62 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	if total != net["flood_packets"] {
 		t.Errorf("the origin counts add up to %v, flood_packets is %v", total, net["flood_packets"])
 	}
+	// What the note must say: it is an inference, it can be wrong either
+	// way, it is never the author, and unknown is stated as unknown.
 	note := origin["note"].(string)
-	for _, must := range []string{"An inference", "wrong either way", "never who wrote it", "Unknown is not a kind of traffic",
+	for _, must := range []string{"An inference", "wrong either way", "never who wrote it", "nothing names a packet's author",
+		"Unknown is not a kind of traffic", "in unknown proportion", "Do not turn these counts into a share of local traffic",
 		"not exactly SIERRA's repeaters", "can also be misnamed", "SIERRA's own monitors send"} {
 		if !strings.Contains(note, must) {
 			t.Errorf("the origin note lost %q: %s", must, note)
 		}
 	}
-	for _, never := range []string{"sent by", "understate", "overstate"} {
+	for _, never := range []string{"understate", "overstate"} {
 		if strings.Contains(strings.ToLower(note), never) {
 			t.Errorf("the origin note says %q: %s", never, note)
 		}
 	}
-	if np := res["not_published"].(string); strings.Contains(np, "passed through") || !strings.Contains(np, "not its sender") {
+	// And nothing in the block claims a sender. No field is named for one:
+	// every count is named for where the packet was heard or repeated.
+	var keys []string
+	var walk func(v interface{})
+	walk = func(v interface{}) {
+		if m, ok := v.(map[string]interface{}); ok {
+			for k, child := range m {
+				keys = append(keys, k)
+				walk(child)
+			}
+		}
+	}
+	walk(origin)
+	for _, k := range keys {
+		for _, claim := range []string{"sender", "sent", "author", "from", "origin", "source", "local", "user"} {
+			if strings.Contains(strings.ToLower(k), claim) {
+				t.Errorf("the origin block has a field named %q, which reads as a claim about who sent a packet", k)
+			}
+		}
+	}
+	for _, k := range []string{"heard_first_hand_by_a_receiver", "first_repeated_by_a_node_sierra_monitors", "first_repeated_by_another_node", "first_repeater_unknown"} {
+		if _, has := ch[k]; !has {
+			t.Errorf("the origin counts lost %q: %v", k, ch)
+		}
+	}
+	// The text speaks of an author or a writer only to deny knowing one.
+	lower := strings.ToLower(note)
+	for _, word := range []string{"author", "who wrote", "sender", "sent by", "sent from"} {
+		for rest := lower; ; {
+			i := strings.Index(rest, word)
+			if i < 0 {
+				break
+			}
+			before := rest[max(0, i-30):i]
+			if !strings.Contains(before, "never") && !strings.Contains(before, "nothing names") {
+				t.Errorf("the origin note speaks of %q without denying it: ...%s%s...", word, before, word)
+			}
+			rest = rest[i+len(word):]
+		}
+	}
+	if np := res["not_published"].(string); strings.Contains(np, "passed through") || !strings.Contains(np, "not its sender") || !strings.Contains(np, "an inference") {
 		t.Errorf("not_published = %s", np)
 	}
 	var area map[string]interface{}

@@ -96,48 +96,107 @@ func TestMeshHeardOriginClasses(t *testing.T) {
 }
 
 // Among several receivers' copies: no hops anywhere wins; otherwise the
-// earliest copy whose first repeater can be named, whatever order the rows
-// are in; and a late record that is earlier changes the class while the
-// hour is still recomputed.
+// earliest copy whose first repeater can be named; and a late record that
+// is earlier changes the class while the hour is still recomputed. The
+// class comes from the copies' times, not from the order they were stored
+// or are read in: the same records stored in either order, and with each
+// receiver's records in either order, give the same row.
 func TestMeshHeardOriginEarliestNamedCopy(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, []string{"07ab"}))
 	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	sec := func(n int) time.Time { return h.Add(time.Duration(n) * time.Second) }
-	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
-		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), sec(3700), 0,
-			// p1: A's copy came through another's repeater at :10, B's
-			// through SIERRA's at :15. The earlier one names it.
-			originPkt(0, sec(10), "00000000000000a1", meshKindChannelText, 2, "07ab"),
-			// p2: A's earliest copy cannot be named; B's later one can.
-			originPkt(1, sec(20), "00000000000000a2", meshKindChannelText, 1, "07"),
-			// p3: A heard it through a repeater first, B straight from the
-			// sender later: first-hand wins whenever any copy has no hops.
-			originPkt(2, sec(30), "00000000000000a3", meshKindChannelText, 2, "07ab")),
-		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), sec(3700), 0,
-			originPkt(0, sec(15), "00000000000000a1", meshKindChannelText, 2, "51e2"),
-			originPkt(1, sec(25), "00000000000000a2", meshKindChannelText, 2, "51e2"),
-			originPkt(2, sec(33), "00000000000000a3", meshKindChannelText, 0, "")),
-	})
-	require.NoError(t, err)
-	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
-	require.NoError(t, err)
-	got, _ := originHour(t, s, h)
-	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 1, ViaOther: 1}, got.Channel)
-
-	// A third receiver's record arrives late: it heard p1 at :05 through
-	// SIERRA's repeater, well before either of the others.
 	late := "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33"
-	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
-		heardWin(late, "b", 1, h, h.Add(time.Hour), h.Add(3*time.Hour), 0,
-			originPkt(0, sec(5), "00000000000000a1", meshKindChannelText, 2, "51e2")),
-	})
-	require.NoError(t, err)
-	_, err = s.RollupMeshHeard(ctx, h.Add(150*time.Minute), time.Time{}, h.Add(4*time.Hour))
-	require.NoError(t, err)
-	got, _ = originHour(t, s, h)
-	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 2}, got.Channel)
+	// p1: A's copy came through another's repeater at :10, B's through
+	// SIERRA's at :15. The earlier one names it.
+	// p2: A's earliest copy cannot be named; B's later one can.
+	// p3: A heard it through a repeater first, B straight from the sender
+	// later: first-hand wins whenever any copy has no hops.
+	a := []MeshHeardPacket{
+		originPkt(0, sec(10), "00000000000000a1", meshKindChannelText, 2, "07ab"),
+		originPkt(1, sec(20), "00000000000000a2", meshKindChannelText, 1, "07"),
+		originPkt(2, sec(30), "00000000000000a3", meshKindChannelText, 2, "07ab"),
+	}
+	b := []MeshHeardPacket{
+		originPkt(0, sec(15), "00000000000000a1", meshKindChannelText, 2, "51e2"),
+		originPkt(1, sec(25), "00000000000000a2", meshKindChannelText, 2, "51e2"),
+		originPkt(2, sec(33), "00000000000000a3", meshKindChannelText, 0, ""),
+	}
+	// A third receiver's record, which arrives late: it heard p1 at :05
+	// through SIERRA's repeater, well before either of the others.
+	c := []MeshHeardPacket{originPkt(0, sec(5), "00000000000000a1", meshKindChannelText, 2, "51e2")}
+	reversed := func(p []MeshHeardPacket) []MeshHeardPacket {
+		out := make([]MeshHeardPacket, len(p))
+		for i := range p {
+			out[i] = p[len(p)-1-i]
+			out[i].Idx = i
+		}
+		return out
+	}
+	win := func(rx string, received time.Time, p []MeshHeardPacket) MeshHeardWindow {
+		return heardWin(rx, "b", 1, h, h.Add(time.Hour), received, 0, p...)
+	}
+	for name, order := range map[string][][]MeshHeardWindow{
+		"A stored before B": {{win(heardRxA, sec(3700), a)}, {win(heardRxB, sec(3700), b)}},
+		"B stored before A": {{win(heardRxB, sec(3700), b)}, {win(heardRxA, sec(3700), a)}},
+		"in one insert, each receiver's records backwards": {{win(heardRxB, sec(3700), reversed(b)), win(heardRxA, sec(3700), reversed(a))}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, []string{"07ab"}))
+			for _, batch := range order {
+				_, _, err := s.InsertMeshHeard(ctx, batch)
+				require.NoError(t, err)
+			}
+			_, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
+			require.NoError(t, err)
+			got, _ := originHour(t, s, h)
+			assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 1, ViaOther: 1}, got.Channel)
+
+			_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{win(late, h.Add(3*time.Hour), c)})
+			require.NoError(t, err)
+			_, err = s.RollupMeshHeard(ctx, h.Add(150*time.Minute), time.Time{}, h.Add(4*time.Hour))
+			require.NoError(t, err)
+			got, _ = originHour(t, s, h)
+			assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 2}, got.Channel)
+		})
+	}
+}
+
+// Copies stamped the same millisecond: nothing orders them, so nothing may
+// depend on which is read first. Naming repeaters of different classes
+// they are unknown; naming two repeaters of one class they are that class;
+// beside a copy with no hops they are first-hand; and one that cannot be
+// named leaves the other's class alone. Stored in either order.
+func TestMeshHeardOriginCopiesAtTheSameMillisecond(t *testing.T) {
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	at := func(n int) time.Time { return h.Add(time.Duration(n) * time.Minute) }
+	a := heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+		originPkt(0, at(1), "00000000000000b1", meshKindChannelText, 2, "51e2"), // SIERRA's
+		originPkt(1, at(2), "00000000000000b2", meshKindChannelText, 2, "51e2"), // SIERRA's
+		originPkt(2, at(3), "00000000000000b3", meshKindChannelText, 2, "07ab"), // another's
+		originPkt(3, at(4), "00000000000000b4", meshKindChannelText, 2, "51e2"), // SIERRA's
+		originPkt(4, at(5), "00000000000000b5", meshKindChannelText, 2, "07ab")) // another's
+	b := heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+		originPkt(0, at(1), "00000000000000b1", meshKindChannelText, 2, "07ab"), // another's: disagree
+		originPkt(1, at(2), "00000000000000b2", meshKindChannelText, 2, "51e3"), // a second SIERRA repeater: agree
+		originPkt(2, at(3), "00000000000000b3", meshKindChannelText, 0, ""),     // no hops
+		originPkt(3, at(4), "00000000000000b4", meshKindChannelText, 1, "07"),   // cannot be named
+		originPkt(4, at(5), "00000000000000b5", meshKindChannelText, 2, "07ac")) // a second repeater of another's: agree
+	for name, order := range map[string][]MeshHeardWindow{"A first": {a, b}, "B first": {b, a}} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			s.SetMeshHeardOrigin(originNamer([]string{"51e2", "51e3"}, []string{"07ab", "07ac"}))
+			for _, w := range order {
+				_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{w})
+				require.NoError(t, err)
+			}
+			_, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h.Add(2*time.Hour))
+			require.NoError(t, err)
+			got, _ := originHour(t, s, h)
+			assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 2, ViaOther: 1, Unknown: 1}, got.Channel)
+		})
+	}
 }
 
 // With no namer set the classes are not computed: the hour has its counts
