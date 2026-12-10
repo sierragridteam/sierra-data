@@ -304,6 +304,11 @@ func TestHeardDropsRetiredReceivers(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"accepted":0`)
 	require.Len(t, st.windows, 1)
+	// Counted apart from the messages skipped for a fault.
+	hh := r.HeardHealth()
+	require.Len(t, hh, 1)
+	assert.EqualValues(t, 2, hh[0].NotTaken)
+	assert.Zero(t, hh[0].Skipped)
 }
 
 // A store failure is ours: 503 with Retry-After, so the relay keeps the

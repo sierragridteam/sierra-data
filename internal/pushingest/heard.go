@@ -88,11 +88,15 @@ type StreamHealth struct {
 	Failures     int64
 	// Totals since the writer term began: reports accepted, and the
 	// messages and records in them that were staged (or already held), and
-	// the messages skipped (bad, or from a retired or forgotten radio).
+	// the messages skipped because something was wrong with them. NotTaken
+	// counts apart the messages from radios this server is configured not
+	// to take (retired, or in heardForget): the Grid doing what it was
+	// told, not a fault.
 	Reports  int64
 	Messages int64
 	Records  int64
 	Skipped  int64
+	NotTaken int64
 }
 
 // HeardHealth returns each granted reporter's mesh.heard state. In memory:
@@ -301,7 +305,8 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	rep.heardHealth.Reports++
 	rep.heardHealth.Messages += int64(len(windows))
 	rep.heardHealth.Records += int64(records)
-	rep.heardHealth.Skipped += int64(len(payload.Messages) - accepted)
+	rep.heardHealth.Skipped += int64(len(payload.Messages) - accepted - retired)
+	rep.heardHealth.NotTaken += int64(retired)
 	r.mu.Unlock()
 	return accepted, warnings, nil
 }

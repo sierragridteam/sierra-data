@@ -1565,9 +1565,13 @@ Things that differ from the other streams, on purpose:
   was, and a WARNING while the stream's last attempt failed and nothing has
   been accepted for 15 minutes: the reason, the failures, since when. Two
   more warnings cover what leaves no error: reports arrived since the last
-  tick and EVERY message in them was skipped (the relay is answered 202 and
-  sees success), and the stream accepted reports earlier in this writer
-  term and none for an hour (a relay that is down or was turned off). No
+  tick and EVERY message in them was skipped for a fault (the relay is
+  answered 202 and sees success; messages from retired or `heardForget`
+  radios are counted apart, `NotTaken`, and are not a fault), and the
+  stream accepted reports earlier in this writer term and none for an hour
+  (a relay that is down or was turned off). That last one is said ONCE,
+  when the stream goes quiet, and again only after it has accepted a report
+  and gone quiet anew: a relay stopped on purpose stays stopped. No
   route, no `/sources` row and no alarm carries any of it; the delivery API
   will publish it. Until then a relay whose reports are all refused is
   visible only there and in the relay's own log.

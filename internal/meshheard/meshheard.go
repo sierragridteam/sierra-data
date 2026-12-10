@@ -44,6 +44,13 @@ const (
 	MaxStretch = 7 * 24 * time.Hour
 	// MaxLost is the largest lost count a message may carry.
 	MaxLost = 1_000_000
+	// MaxMessageBytes bounds one message as the relay encodes it (JSON). A
+	// message within the rules above is far smaller (64 records come to
+	// about 20 kB), so a report of ONE message under this that is answered
+	// 413 was not refused for the message: something between the relay and
+	// the Grid has a body limit below a single message, and dropping the
+	// message would drop every one after it the same way.
+	MaxMessageBytes = 64 << 10
 	// MinInterval is the stream's own rate limit, whatever the reporter's
 	// minInterval says (the lower of the two applies). The relay posts
 	// every PostInterval, and when it stops it has a few seconds to send

@@ -230,13 +230,36 @@ func TestMeshMaintenanceReportsTheHeardStream(t *testing.T) {
 	last := t0.Add(2 * time.Hour)
 	health[0].LastAcceptedAt, health[0].LastAttemptAt = last, last
 	assert.Empty(t, s.heardStreamLines(last.Add(59*time.Minute)))
-	for _, after := range []time.Duration{time.Hour, 2 * time.Hour} {
-		lines = s.heardStreamLines(last.Add(after))
-		require.Len(t, lines, 1, "every tick while it is quiet")
-		assert.True(t, lines[0].warn)
-		assert.Contains(t, lines[0].msg, "none lately")
-		assert.Equal(t, last.Format(time.RFC3339), field(lines[0], "lastAccepted"))
-	}
+	lines = s.heardStreamLines(last.Add(time.Hour))
+	require.Len(t, lines, 1)
+	assert.True(t, lines[0].warn)
+	assert.Contains(t, lines[0].msg, "none lately")
+	assert.Equal(t, last.Format(time.RFC3339), field(lines[0], "lastAccepted"))
+	// Said once: a relay stopped on purpose stays stopped.
+	assert.Empty(t, s.heardStreamLines(last.Add(2*time.Hour)))
+	assert.Empty(t, s.heardStreamLines(last.Add(30*time.Hour)))
+	// It reports again, then goes quiet again: said again.
+	again := last.Add(31 * time.Hour)
+	health[0].Reports++
+	health[0].Messages++
+	health[0].LastAcceptedAt = again
+	require.Len(t, s.heardStreamLines(again), 1)
+	lines = s.heardStreamLines(again.Add(time.Hour))
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0].msg, "none lately")
+	assert.Empty(t, s.heardStreamLines(again.Add(2*time.Hour)))
+
+	// Every message was from a radio the server is configured not to take
+	// (retired, or in heardForget): the Grid doing what it was told, not a
+	// warning.
+	s.heardSeen = nil
+	health = []pushingest.StreamHealth{{ReporterID: "relay", LastAcceptedAt: t0, Reports: 5, Messages: 40}}
+	require.Len(t, s.heardStreamLines(t0), 1)
+	health[0].Reports, health[0].NotTaken, health[0].LastAcceptedAt = 365, 3000, t0.Add(time.Hour)
+	lines = s.heardStreamLines(t0.Add(time.Hour))
+	require.Len(t, lines, 1)
+	assert.False(t, lines[0].warn)
+	assert.EqualValues(t, 3000, field(lines[0], "notTakenMessages"))
 
 	// A term that has accepted nothing counts from the first failure.
 	health = []pushingest.StreamHealth{{ReporterID: "relay", LastError: "unsupported schema_version 2", LastErrorAt: failing, FailingSince: failing, Failures: 1}}

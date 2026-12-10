@@ -979,8 +979,12 @@ signal; never a payload. The rules:
   report over a count or size limit (too many messages or records, a body
   too large), and its own limit can be below the forwarder's report size
   (`grid.ingest.maxItems` under 180), which as a 400 would hold the queue
-  for good. A single message answered 413 is dropped, which the shared
-  limits rule out.
+  for good. A report of ONE message answered 413 is kept when the message
+  is within the shared size rules (its records, and
+  `meshheard.MaxMessageBytes` encoded): then the 413 is not about the
+  message (a proxy, a body limit below one message) and the next would be
+  answered the same. Only a lone message over those rules is dropped, which
+  the check at the door rules out.
   Anything else (429, 5xx, 401/403/404, no answer) keeps the report too.
 - It posts every 10 s; the Grid limits this stream to one report per 5 s
   whatever the reporter's `minInterval` (`meshheard.MinInterval`).

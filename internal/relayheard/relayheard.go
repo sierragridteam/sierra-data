@@ -37,9 +37,11 @@
 //     forwarder backs off and logs. Only a 413 makes the report smaller:
 //     the Grid answers it for a report over one of its count or size
 //     limits (which may be set below meshheard's, grid.ingest.maxItems),
-//     and the report is halved and sent again. A single message answered
-//     413 is dropped (meshheard's limits make that impossible while they
-//     hold).
+//     and the report is halved and sent again. A report of one message
+//     answered 413 is kept too when the message is within the shared size
+//     rules (ordinary): the refusal is then not about it. Only a lone
+//     message over them is dropped, which the check at the door rules
+//     out.
 //   - While the gateway list cannot be read nothing is posted: nobody can
 //     say who is excluded. A report is only posted on a list whose read
 //     began in the same step. The queue fills and Heard refuses.
@@ -598,6 +600,15 @@ func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) step
 		switch {
 		case outcome == keep || outcome == limited:
 			return stepResult{limited: outcome == limited, retryAfter: retryAfter}
+		case outcome == tooLarge && len(batch) == 1 && ordinary(batch[0]):
+			// One message, within every shared limit, and still "too
+			// large": that is not this message's doing (a proxy, a body
+			// limit set below one message). The next would be answered
+			// the same, so dropping it would empty the queue one message
+			// at a time. Kept, like any refusal no message causes.
+			logging.Errorw(ctx, "Relay heard packets: a report of one ordinary message was answered 413; kept, nothing is sent until that is fixed",
+				"queued", f.Queued())
+			return stepResult{}
 		case outcome == tooLarge && len(batch) > 1:
 			// 413 is the one answer that is about the report's size. Send
 			// half. It does not move the Grid's rate limit, so this needs
@@ -607,8 +618,8 @@ func (f *Forwarder) step(ctx context.Context, refreshTimeout time.Duration) step
 			f.mu.Unlock()
 			continue
 		}
-		// Taken, or a single message the Grid finds too large (which the
-		// shared limits rule out): these leave the queue. Only this
+		// Taken, or a single message that is itself over the size bound
+		// (which the shared limits rule out): these leave the queue. Only this
 		// goroutine removes, Heard only appends, and apply (which may drop
 		// an excluded radio's) ran before batch().
 		f.mu.Lock()
@@ -657,6 +668,18 @@ func (f *Forwarder) logCounts(ctx context.Context, sending int) {
 		logging.Warnw(ctx, "Relay heard packets: messages the Grid cannot take were dropped",
 			"atTheDoor", unusable, "tooLargeForTheGrid", rejected)
 	}
+}
+
+// ordinary reports whether a queued message is within the size rules both
+// ends share: its records, and its size as post sends it. Heard checks the
+// first at the door, so a message that is not ordinary is a defect here;
+// it is the only kind a 413 may drop.
+func ordinary(m message) bool {
+	if len(m.Packets) > meshheard.MaxPacketsPerMessage {
+		return false
+	}
+	b, err := json.Marshal(m)
+	return err == nil && len(b) <= meshheard.MaxMessageBytes
 }
 
 type outcome int

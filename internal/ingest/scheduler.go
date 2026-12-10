@@ -126,9 +126,12 @@ type Scheduler struct {
 	// one's watermark. Only the mesh maintenance goroutine touches it.
 	heardRolledAt time.Time
 	// heardSeen is each reporter's mesh.heard totals at the last tick.
-	heardSeen    map[string]pushingest.StreamHealth
-	roadSampling RoadSampling
-	weatherSamp  WeatherSampling
+	heardSeen map[string]pushingest.StreamHealth
+	// heardQuietSaid marks the reporters whose stream going quiet has been
+	// logged, until one accepts a report again.
+	heardQuietSaid map[string]bool
+	roadSampling   RoadSampling
+	weatherSamp    WeatherSampling
 
 	// Lifecycle (Start/Stop). stopCh asks the loops to exit between ticks;
 	// cancel aborts a tick in progress; wg counts every goroutine Start ran.
@@ -655,8 +658,10 @@ type heardStreamLine struct {
 // mesh.heard stream. A warning while its last attempt failed and nothing
 // has been accepted for heardSilentAfter (the reason, how many failures,
 // since when); a warning when reports arrived since the last tick and every
-// message in them was skipped; a warning when it accepted reports earlier
-// in this term and none for heardQuietAfter; otherwise a line with what was
+// message in them was skipped for a fault (messages from radios the server
+// is configured not to take are counted apart and are not a fault); a
+// warning, once, when it accepted reports earlier in this term and none for
+// heardQuietAfter; otherwise a line with what was
 // accepted since the last tick, when anything was. A stream nobody has
 // posted to in this term says nothing: that includes a relay answered 401,
 // which is refused before it is a reporter and leaves no trace here.
@@ -671,6 +676,9 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 	for _, h := range s.meshMaint.HeardHealth() {
 		prev := s.heardSeen[h.ReporterID]
 		s.heardSeen[h.ReporterID] = h
+		if h.Reports > prev.Reports {
+			delete(s.heardQuietSaid, h.ReporterID)
+		}
 		// Quiet since the last acceptance, or since the failures began
 		// when this term has accepted nothing.
 		quietSince := h.LastAcceptedAt
@@ -691,7 +699,8 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 		reports := h.Reports - prev.Reports
 		messages, skipped := h.Messages-prev.Messages, h.Skipped-prev.Skipped
 		fields := []any{"reporter", h.ReporterID, "reports", reports, "messages", messages,
-			"records", h.Records - prev.Records, "skippedMessages", skipped}
+			"records", h.Records - prev.Records, "skippedMessages", skipped,
+			"notTakenMessages", h.NotTaken - prev.NotTaken}
 		switch {
 		case reports > 0 && messages == 0 && skipped > 0:
 			// Reports arrive and are answered 202, and nothing in them is
@@ -700,7 +709,15 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 				msg: "Mesh heard packets: reports arrived since the last tick but EVERY message was skipped", fields: fields})
 		case reports > 0:
 			out = append(out, heardStreamLine{msg: "Mesh heard packets: accepted since the last tick", fields: fields})
-		case h.Reports > 0 && now.Sub(h.LastAcceptedAt) >= heardQuietAfter:
+		case h.Reports > 0 && now.Sub(h.LastAcceptedAt) >= heardQuietAfter && !s.heardQuietSaid[h.ReporterID]:
+			// Said once, when it goes quiet: a relay stopped on purpose
+			// stays stopped, and a warning every tick for the rest of the
+			// term would be noise. It is said again only after the stream
+			// has accepted a report and gone quiet anew.
+			if s.heardQuietSaid == nil {
+				s.heardQuietSaid = map[string]bool{}
+			}
+			s.heardQuietSaid[h.ReporterID] = true
 			// Gone quiet without an error: a relay that stopped posting
 			// (down, the setting turned off, or refused before it is
 			// identified, as a 401 is) leaves no failure to report.

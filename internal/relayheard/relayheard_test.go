@@ -391,9 +391,11 @@ func TestAnUnreachableGridLosesNothing(t *testing.T) {
 	assert.Equal(t, 1, f.Queued())
 }
 
-// Only a 413 is about the report's size: it is halved until the message
-// the Grid finds too large is alone, that one is dropped and every other is
-// delivered, in order.
+// Only a 413 is about the report's size: it is halved, and what fits is
+// delivered in order. When the halving ends on one ordinary message that is
+// still answered 413, the message is not what is wrong: it stays, with
+// everything behind it. (A message that is itself over the size rules is
+// dropped alone: TestAMessageOverTheRecordLimitIsDroppedAlone.)
 func TestOnlyATooLargeReportIsHalved(t *testing.T) {
 	g := &grid{refuse: `"boot":"poison"`, refuseAs: http.StatusRequestEntityTooLarge}
 	f := forwarder(t, g, gateways(), func(c *Config) { c.MaxMessages = 16 })
@@ -404,10 +406,14 @@ func TestOnlyATooLargeReportIsHalved(t *testing.T) {
 		}
 		require.NoError(t, f.Heard(h))
 	}
-	for i := 0; f.Queued() > 0; i++ {
-		require.Less(t, i, 40, "the queue drains")
+	for i := 0; f.Queued() > 30; i++ {
+		require.Less(t, i, 40, "what is ahead of it drains")
 		require.True(t, f.step(context.Background(), time.Second).ok)
 	}
+	for i := 0; i < 3; i++ {
+		assert.False(t, f.step(context.Background(), time.Second).ok)
+	}
+	assert.Equal(t, 30, f.Queued(), "the message answered 413 alone is kept, and those behind it")
 	var got []uint64
 	g.mu.Lock()
 	bodies := append([]string(nil), g.bodies...)
@@ -422,17 +428,7 @@ func TestOnlyATooLargeReportIsHalved(t *testing.T) {
 			got = append(got, m.Seq)
 		}
 	}
-	var want []uint64
-	for seq := uint64(1); seq <= 40; seq++ {
-		if seq != 11 {
-			want = append(want, seq)
-		}
-	}
-	assert.Equal(t, want, got)
-	// Reports grow back once the bad one is out.
-	var last report
-	require.NoError(t, json.Unmarshal([]byte(bodies[len(bodies)-1]), &last))
-	assert.Greater(t, len(last.Messages), 1)
+	assert.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, got)
 }
 
 // A 400 or 422 is never a message's fault (the Grid skips a bad message
@@ -834,4 +830,46 @@ func TestRunPostsOnItsInterval(t *testing.T) {
 	go f.Run(ctx)
 	require.NoError(t, f.Heard(heard("arnold", radioA, 1, 1)))
 	require.Eventually(t, func() bool { return f.Queued() == 0 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// Every report answered 413, down to a single ordinary message (a proxy's
+// body limit, not the Grid's count): nothing is wrong with the messages, so
+// none is dropped, running or stopping.
+func TestA413ForEverythingDropsNothing(t *testing.T) {
+	var posts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}))
+	defer srv.Close()
+	f := New(Config{GridURL: srv.URL, IngestToken: "tok", Interval: time.Hour, QueueSize: 2000}, gateways())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.Run(ctx); close(done) }()
+	require.Eventually(t, func() bool { return f.Heard(heard("arnold", radioA, 1, 1)) == nil }, 5*time.Second, time.Millisecond)
+	for seq := uint64(2); seq <= 2000; seq++ {
+		require.NoError(t, f.Heard(heard("arnold", radioA, seq, 1)))
+	}
+	cancel()
+	<-done
+	assert.Equal(t, 2000, f.Queued(), "messages nothing is wrong with were dropped")
+	assert.Less(t, posts.Load(), int64(40), "halved down to one message, then it stops")
+}
+
+// The size bound that decides it is far above any message the rules allow.
+func TestAnOrdinaryMessageIsFarUnderTheByteBound(t *testing.T) {
+	h := heard("arnold", radioA, 1, meshheard.MaxPacketsPerMessage)
+	for i := range h.Packets {
+		h.Packets[i].Path = strings.Repeat("ab", 64)
+	}
+	f := forwarder(t, &grid{}, gateways())
+	require.True(t, f.step(context.Background(), time.Second).ok)
+	require.NoError(t, f.Heard(h))
+	f.mu.Lock()
+	m := f.queue[0]
+	f.mu.Unlock()
+	b, err := json.Marshal(m)
+	require.NoError(t, err)
+	assert.Less(t, len(b), meshheard.MaxMessageBytes/2)
+	assert.True(t, ordinary(m))
 }
