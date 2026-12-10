@@ -40,7 +40,14 @@ func relayConfigFrom(c config.MeshRelayConfig) (meshrelay.Config, error) {
 		}
 		secretKey = b
 	}
+	var listen []string
+	if c.Telemetry.RepeaterPush && c.Telemetry.Repeaters && c.Telemetry.Enabled() {
+		// Only what a subscribed repeater sends. Heard packets aren't asked
+		// for until something here takes them.
+		listen = append(listen, meshrelay.ListenPushes)
+	}
 	return meshrelay.Config{
+		Listen:        listen,
 		SecretKey:     secretKey,
 		LeaseDuration: c.LeaseDuration, LeaseIdleTimeout: c.LeaseIdleTimeout, LeaseWarning: c.LeaseWarning,
 		MaxLeaseTotal: c.MaxLeaseTotal, HelloTimeout: c.HelloTimeout, PingInterval: c.PingInterval,

@@ -55,3 +55,24 @@ func TestCheckTelemetry(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "excludeGateways")
 }
+
+// The relay asks bridges for idle pushes only when the poller will take
+// them: push on, shared repeaters on, and a Grid to report to.
+func TestRelayListensOnlyForRepeaterPush(t *testing.T) {
+	on := config.MeshRelayTelemetryConfig{RepeaterPush: true, Repeaters: true, GridURL: "https://grid.example", IngestToken: "t"}
+	cfg, err := relayConfigFrom(config.MeshRelayConfig{Telemetry: on})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pushes"}, cfg.Listen)
+
+	for name, change := range map[string]func(*config.MeshRelayTelemetryConfig){
+		"push off":      func(c *config.MeshRelayTelemetryConfig) { c.RepeaterPush = false },
+		"repeaters off": func(c *config.MeshRelayTelemetryConfig) { c.Repeaters = false },
+		"no token":      func(c *config.MeshRelayTelemetryConfig) { c.IngestToken = "" },
+	} {
+		c := on
+		change(&c)
+		cfg, err := relayConfigFrom(config.MeshRelayConfig{Telemetry: c})
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Listen, name)
+	}
+}

@@ -71,6 +71,9 @@ type repeaterJob struct {
 	via map[string]time.Time
 	// lastVia is the gateway radio that took the last successful read.
 	lastVia string
+	// push is its telemetry subscription (push.go); nil when never tried.
+	push       *pushState
+	pushLogged bool
 }
 
 // readViaWindow is how long a gateway that read a repeater stays reported as
@@ -84,6 +87,8 @@ type savedReading struct {
 	ReadVia map[string]time.Time `json:"read_via,omitempty"`
 	// Via is the radio that took this reading ("" when it has no pinned key).
 	Via string `json:"via,omitempty"`
+	// Push is the repeater's telemetry subscription.
+	Push *pushState `json:"push,omitempty"`
 }
 
 // noteVia records that the radio read the repeater now, and drops radios that
@@ -128,6 +133,12 @@ type repeaterCycle struct {
 	lastErr    error
 	via        string
 	skipped    []string // "gateway: why" for gateways that couldn't try
+	// needLogin: a request without a login went unanswered (the repeater
+	// may have restarted); the cycle's later attempts log in.
+	needLogin bool
+	// doubted: a refused login was set aside once, because a push can pose
+	// as a login reply while a subscription is held.
+	doubted bool
 }
 
 // RepeaterTick runs whatever repeater work is due at the poller's clock:
@@ -186,7 +197,10 @@ func (p *Poller) tickRepeater(ctx context.Context, c meshrelay.RepeaterCredentia
 		}
 		p.jobs[c.Pubkey] = j
 		saved := savedFrom(c)
-		j.via, j.lastVia = saved.ReadVia, saved.Via
+		j.via, j.lastVia, j.push = saved.ReadVia, saved.Via, saved.Push
+		if j.push != nil {
+			p.setTag(c.Pubkey, j.push.Tag)
+		}
 		p.restore(c, saved, j.viaList())
 	}
 	// A refused password waits for the share to be updated.
@@ -233,12 +247,16 @@ func (p *Poller) step(ctx context.Context, j *repeaterJob, c meshrelay.RepeaterC
 		return
 	}
 	gw := cy.gateways[cy.gi]
-	res, err := p.reps.CheckRepeater(ctx, meshrelay.CheckRequest{Gateway: gw, Client: ClientName,
+	req := meshrelay.CheckRequest{Gateway: gw, Client: ClientName,
 		Priority: meshrelay.PriorityBackground, Pubkey: c.Pubkey, Password: c.Password,
-		OnlyIfKnown: !cy.fallback, FloodFirst: cy.unanswered[gw]})
+		OnlyIfKnown: !cy.fallback, FloodFirst: cy.unanswered[gw]}
+	p.plan(j, c, gw, &req)
+	held := j.push.held(gw, now)
+	res, err := p.reps.CheckRepeater(ctx, req)
 	switch {
 	case err == nil:
 		cy.via, cy.lastErr = gw, nil
+		p.subscribed(ctx, j, c, gw, &res)
 		p.endCycle(ctx, j, c, &res)
 		return
 	case errors.Is(err, meshrelay.ErrNotKnown) || skipErr(err):
@@ -255,6 +273,18 @@ func (p *Poller) step(ctx context.Context, j *repeaterJob, c meshrelay.RepeaterC
 		return
 	}
 	cy.sent, cy.lastErr, cy.via = true, err, gw
+	if req.SkipLogin && errors.Is(err, meshops.ErrNoMeshReply) {
+		// The repeater may have restarted and forgotten the node: ask again
+		// with a login, at once. If that reads it, nothing was missed.
+		cy.needLogin, cy.unanswered[gw] = true, true
+		return
+	}
+	if held && !cy.doubted && errors.Is(err, meshops.ErrLoginFailed) {
+		// While a subscription is held, a push that arrives during the login
+		// is handed over as its reply. Don't stop polling on one refusal.
+		cy.doubted, cy.nextAt = true, now.Add(p.cfg.RepeaterRetries[0])
+		return
+	}
 	if errors.Is(err, meshops.ErrLoginFailed) {
 		// A refused password won't work through another gateway either.
 		p.endCycle(ctx, j, c, nil)
@@ -279,9 +309,27 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 	j.cycle = nil
 	now := p.cfg.Now()
 	st := &j.state
-	next := cy.start.Add(p.cfg.RepeaterInterval)
-	if !next.After(now) {
-		next = now.Add(p.cfg.RepeaterInterval)
+	if res == nil && cy.sent && j.push.held(cy.via, now) {
+		// Unread through the gateway that holds the subscription: it may be
+		// gone with the repeater's memory. Poll until a check renews it.
+		j.push.Gateway, j.push.Until = "", time.Time{}
+	}
+	next := p.nextCycle(j, cy.via, cy.start, now)
+	// What the report keeps: the new reading, or for a renewal alone (alive,
+	// nothing read) the one it has.
+	var sample *Sample
+	how := ""
+	if res != nil {
+		sample = sampleFromCheck(*res)
+		if res.Status == nil {
+			p.mu.Lock()
+			if ns := p.repeaters[c.Pubkey]; ns != nil && ns.sample != nil {
+				kept := *ns.sample
+				sample = &kept
+			}
+			p.mu.Unlock()
+			how = howAlive
+		}
 	}
 	outcome := outcomeSkipped // no gateway could try: says nothing about the repeater
 	switch {
@@ -290,7 +338,7 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		st.Primary, st.FailedCycles, st.HibernatingSince = cy.via, 0, nil
 		j.lastVia = p.pinned[cy.via]
 		j.noteVia(j.lastVia, cy.start)
-		if b, err := json.Marshal(savedReading{Sample: *sampleFromCheck(*res), ReadVia: j.via, Via: j.lastVia}); err == nil {
+		if b, err := json.Marshal(savedReading{Sample: *sample, ReadVia: j.via, Via: j.lastVia, Push: j.push}); err == nil {
 			st.Reading = b
 		}
 	case errors.Is(cy.lastErr, meshops.ErrLoginFailed):
@@ -344,7 +392,7 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 	ns.name = c.Name
 	switch outcome {
 	case outcomeOK:
-		ns.lastAttempt, ns.lastSuccess, ns.sample = cy.start, cy.start, sampleFromCheck(*res)
+		ns.lastAttempt, ns.lastSuccess, ns.sample, ns.how = cy.start, cy.start, sample, how
 		ns.readVia, ns.lastVia = j.viaList(), j.lastVia
 		if res.Name != "" {
 			ns.name = res.Name

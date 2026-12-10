@@ -104,6 +104,20 @@ type Config struct {
 	HibernateInterval time.Duration
 	// RepeaterTick is how often repeater work is checked (5s).
 	RepeaterTick time.Duration
+	// Push asks repeaters that allow it (a read-only or admin password,
+	// firmware 1.19) to report voltage and temperature changes by
+	// themselves, and polls those less (push.go). The relay must hand the
+	// poller its gateways' idle pushes (Poller.Push).
+	Push bool
+	// PushStatusEvery is how often a subscribed repeater's status is still
+	// read (2h): a push carries no airtime, packet counts or noise floor.
+	PushStatusEvery time.Duration
+	// PushMargin is how long before a subscription runs out it is renewed
+	// (5m).
+	PushMargin time.Duration
+	// PushRetryAfter is how long a repeater that couldn't be subscribed to
+	// is left before it is asked again (24h).
+	PushRetryAfter time.Duration
 	// ReporterID is this poller's id on the Grid, so its own reports aren't
 	// taken as another monitor's ("relay").
 	ReporterID string
@@ -126,6 +140,8 @@ type Poller struct {
 	// pinned is each gateway's pinned radio, as of the last RepeaterTick.
 	pinned map[string]string
 	alive  func(ctx context.Context, pubkey string, window time.Duration) (bool, error)
+	// tags is the repeater each subscription tag stands for (mu).
+	tags map[[4]byte]string
 }
 
 type nodeState struct {
@@ -150,6 +166,10 @@ type nodeState struct {
 	readVia []string
 	// lastVia is the one that took the reading in sample.
 	lastVia string
+	// how is how the last success came about: "" a read, howPush, howAlive.
+	how string
+	// pushes is when it pushed, within the last hour or so.
+	pushes []time.Time
 }
 
 // New returns a Poller. reps, when not nil, adds the relay's shared
@@ -182,6 +202,15 @@ func New(cfg Config, relay Relay, gws Gateways, reps Repeaters) *Poller {
 	if cfg.RepeaterTick <= 0 {
 		cfg.RepeaterTick = 5 * time.Second
 	}
+	if cfg.PushStatusEvery <= 0 {
+		cfg.PushStatusEvery = 2 * time.Hour
+	}
+	if cfg.PushMargin <= 0 {
+		cfg.PushMargin = 5 * time.Minute
+	}
+	if cfg.PushRetryAfter <= 0 {
+		cfg.PushRetryAfter = 24 * time.Hour
+	}
 	if cfg.ReporterID == "" {
 		cfg.ReporterID = "relay"
 	}
@@ -193,7 +222,7 @@ func New(cfg Config, relay Relay, gws Gateways, reps Repeaters) *Poller {
 	}
 	cfg.GridURL = strings.TrimRight(cfg.GridURL, "/")
 	p := &Poller{cfg: cfg, relay: relay, gws: gws, reps: reps, nodes: map[string]*nodeState{},
-		repeaters: map[string]*nodeState{}, jobs: map[string]*repeaterJob{}}
+		repeaters: map[string]*nodeState{}, jobs: map[string]*repeaterJob{}, tags: map[[4]byte]string{}}
 	p.alive = p.gridAlive
 	return p
 }

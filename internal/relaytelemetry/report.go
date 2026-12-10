@@ -73,6 +73,10 @@ type ReportEntry struct {
 	ReadVia []string `json:"read_via,omitempty"`
 	// Via is the one that took this entry's reading, under the same rule.
 	Via string `json:"via,omitempty"`
+	// How says what last_success was when it wasn't a read: "push" (the
+	// repeater sent its voltage and temperature by itself; the other values
+	// are from the read before) or "alive" (it answered, nothing was read).
+	How string `json:"how,omitempty"`
 }
 
 // Report builds the complete current set. A node never reached carries no
@@ -105,7 +109,7 @@ func (p *Poller) Report() Report {
 			continue // only ever skipped: we have not tried it yet
 		}
 		e := ReportEntry{ID: st.pubkey, Name: st.name, LastAttempt: unix(st.lastAttempt),
-			LastSuccess: unix(st.lastSuccess), Online: st.outcome == outcomeOK}
+			LastSuccess: unix(st.lastSuccess), Online: st.outcome == outcomeOK, How: st.how}
 		for _, gw := range st.readVia {
 			if p.nodes[gw] != nil && !p.nodes[gw].lastAttempt.IsZero() {
 				e.ReadVia = append(e.ReadVia, gw)

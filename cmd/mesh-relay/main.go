@@ -268,8 +268,12 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 	p := relaytelemetry.New(relaytelemetry.Config{ExcludeGateways: a.telemetry.ExcludeGateways,
 		GatewayStaleAfter: a.telemetry.GatewayStaleAfter, Interval: a.telemetry.Interval,
 		RepeaterInterval: a.telemetry.RepeaterInterval, HibernateAfter: a.telemetry.RepeaterHibernateAfter,
+		Push:        a.telemetry.RepeaterPush && reps != nil,
 		GridURL:     a.telemetry.GridURL,
 		IngestToken: a.telemetry.IngestToken}, relay, st, reps)
+	if a.telemetry.RepeaterPush && reps != nil {
+		relay.SetListener(pushListener{p})
+	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
@@ -286,6 +290,17 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 		}()
 		p.Run(ctx, telemetryFirstPoll)
 	}()
+}
+
+// pushListener hands the poller what a gateway's node sends on its own.
+type pushListener struct{ p *relaytelemetry.Poller }
+
+func (l pushListener) Push(p meshrelay.Push) { l.p.Push(p) }
+
+// Heard is never called: the relay isn't configured to ask for heard
+// packets. Refusing keeps a bridge's records with the bridge if it ever is.
+func (pushListener) Heard(meshrelay.Heard) error {
+	return errors.New("heard packets are not taken yet")
 }
 
 // Quiesce releases relay.db: stop admitting, close every session (leases end

@@ -167,6 +167,11 @@ type MeshRelayTelemetryConfig struct {
 	// RepeaterHibernateAfter is how many cycles a repeater can go unread,
 	// with nothing else reporting it alive, before it's polled daily.
 	RepeaterHibernateAfter int `koanf:"repeaterHibernateAfter"`
+	// RepeaterPush asks shared repeaters that allow it (a read-only or
+	// admin password, firmware 1.19) to report voltage and temperature
+	// changes by themselves, and polls those less. It makes the relay ask
+	// bridges for what their node sends while nobody is using the gateway.
+	RepeaterPush bool `koanf:"repeaterPush"`
 }
 
 // Enabled reports whether the poller has everything it needs to run.

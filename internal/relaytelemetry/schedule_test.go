@@ -28,6 +28,11 @@ type fakeReps struct {
 	calls   []call
 	state   *meshrelay.RepeaterPollState
 	records []string // "gateway:error text" per RecordRepeaterPoll
+	// Push mode: every request as made, how a subscribe request is answered
+	// ("" grants an hour), and the battery the repeater reads.
+	reqs       []meshrelay.CheckRequest
+	subOutcome string
+	mv         int
 }
 
 type call struct {
@@ -56,6 +61,7 @@ func (f *fakeReps) RecordRepeaterPoll(_, gateway string, err error) {
 func (f *fakeReps) SetRepeaterPollState(_ string, st meshrelay.RepeaterPollState) { f.state = &st }
 
 func (f *fakeReps) CheckRepeater(_ context.Context, req meshrelay.CheckRequest) (meshrelay.RepeaterCheck, error) {
+	f.reqs = append(f.reqs, req)
 	f.calls = append(f.calls, call{gw: req.Gateway, at: f.now.Sub(t0), floodFirst: req.FloodFirst, addContact: !req.OnlyIfKnown})
 	q := f.script[req.Gateway]
 	if len(q) == 0 {
@@ -69,7 +75,23 @@ func (f *fakeReps) CheckRepeater(_ context.Context, req meshrelay.CheckRequest) 
 		return meshrelay.RepeaterCheck{}, err
 	}
 	mv := 4000
-	return meshrelay.RepeaterCheck{Gateway: req.Gateway, Access: "guest", Status: &meshops.Status{BatteryMilliVolts: &mv}}, nil
+	if f.mv != 0 {
+		mv = f.mv
+	}
+	res := meshrelay.RepeaterCheck{Gateway: req.Gateway, Access: f.cred.Access}
+	if !req.SkipStatus {
+		res.Status = &meshops.Status{BatteryMilliVolts: &mv}
+	}
+	if !req.SkipLogin && res.Access == "" {
+		res.Access = "guest"
+	}
+	if req.Subscribe != nil {
+		res.Subscription = &meshrelay.SubscriptionResult{Outcome: f.subOutcome}
+		if f.subOutcome == "" {
+			res.Subscription.Outcome, res.Subscription.ForS, res.Subscription.Scope = meshrelay.SubscribeGranted, 3600, "COA"
+		}
+	}
+	return res, nil
 }
 
 type fakeGateways []string

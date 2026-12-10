@@ -1034,4 +1034,11 @@ meshRelay:
     repeaters: true
     repeaterInterval: "30m"
     repeaterHibernateAfter: 6
+    # Ask repeaters shared with a read-only or admin password (firmware
+    # 1.19) to report voltage and temperature changes by themselves, and
+    # poll those less: a renewal an hour and a status read every two,
+    # instead of a login and two reads every repeaterInterval. Everything
+    # else is polled as before (internal/relaytelemetry/push.go). Off until
+    # it has been tried against a 1.19 repeater.
+    repeaterPush: false
     gridUrl: "https://data.sierragridteam.org"
