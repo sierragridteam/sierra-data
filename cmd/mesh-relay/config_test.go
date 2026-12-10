@@ -269,4 +269,8 @@ func TestShippedConfigKeepsRadioChecksOff(t *testing.T) {
 	cc, err := checksConfigFrom(on)
 	require.NoError(t, err)
 	assert.True(t, cc.KeepChannel)
+	on.Checks.Retry = []string{"cabin"}
+	cc, err = checksConfigFrom(on)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cabin"}, cc.Retry)
 }

@@ -58,6 +58,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -112,6 +113,10 @@ type Config struct {
 	// (resident) instead of taking it off after every send (transient).
 	// See the package comment for what each costs a host.
 	KeepChannel bool
+	// Retry names gateways whose radio is given another go after its host
+	// deleted a kept channel (the saved "declined" mark is removed, once,
+	// when the process starts).
+	Retry []string
 	// PerDay is the checks each radio sends a day. 0: DefaultPerDay.
 	PerDay int
 	// QuietStart and QuietEnd, minutes after midnight in Location, bound a
@@ -137,6 +142,7 @@ type Scheduler struct {
 	cfg      Config
 	relay    Sender
 	gateways Store
+	retried  bool // clearRetries has run
 	// excludedRadio is the radios excluded as of the last gateway list.
 	excludedRadio map[string]bool
 	// rem holds the durable state (removals owed, slots, last sends) and
@@ -271,6 +277,7 @@ func (s *Scheduler) Step(ctx context.Context) {
 	// the exclusions say (an excluded gateway's kept channel is one).
 	_, s.excludedRadio = relaytelemetry.Excluded(s.cfg.ExcludeGateways, recs)
 	s.rem.Step(ctx, recs)
+	s.clearRetries(ctx, recs)
 	radios := s.radios(recs, now)
 	period := s.Period()
 	offsets := Offsets(keys(radios), period)
@@ -304,6 +311,8 @@ func (s *Scheduler) Step(ctx context.Context) {
 		case now.Sub(s.rem.st.Last[radio]) < period/2:
 			logging.Warnw(ctx, "Relay radio checks: this radio was asked to send less than half a period ago; skipped",
 				"radio", short(radio), "last", s.rem.st.Last[radio].UTC().Format(time.RFC3339))
+		case !s.rem.st.Declined[radio].IsZero():
+			// Said when it was found, and at each start (clearRetries).
 		case s.rem.blocks(radio):
 			logging.Infow(ctx, "Relay radio checks: the check channel is still to be taken off this radio; it sends nothing until then",
 				"radio", short(radio))
@@ -354,7 +363,7 @@ func (s *Scheduler) radios(recs []*meshrelay.GatewayRecord, now time.Time) map[s
 	return out
 }
 
-func keys(m map[string][]string) []string {
+func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -433,6 +442,38 @@ func (s *Scheduler) quiet(at time.Time) bool {
 	return m >= s.cfg.QuietStart || m < s.cfg.QuietEnd
 }
 
+// errDeclined stops a channel write to a radio whose host deleted the
+// channel that was left on it.
+var errDeclined = errors.New("relaychecks: the host deleted the check channel; not written again")
+
+// trust is for how long after the channel was seen in place a removal still
+// clears it: until the next send would have seen it again, and a little.
+func (s *Scheduler) trust() time.Duration { return s.Period() + 2*sendGrace }
+
+// clearRetries removes, once a process, the declined mark of the radios
+// whose gateway the operator named in checks.retry, and says which radios
+// stay declined.
+func (s *Scheduler) clearRetries(ctx context.Context, recs []*meshrelay.GatewayRecord) {
+	if s.retried || !s.rem.loaded {
+		return
+	}
+	s.retried = true
+	for _, g := range recs {
+		if _, ok := s.rem.st.Declined[g.PinnedPubkey]; ok && slices.Contains(s.cfg.Retry, g.Name) {
+			delete(s.rem.st.Declined, g.PinnedPubkey)
+			s.rem.dirty = true
+			logging.Infow(ctx, "Relay radio checks: the declined mark of a radio is removed (checks.retry); the check channel may be "+
+				"written to it again. Take the gateway out of checks.retry now, or the next restart tries once more",
+				"radio", short(g.PinnedPubkey), "gateway", g.Name)
+		}
+	}
+	for _, radio := range keys(s.rem.st.Declined) {
+		logging.Warnw(ctx, "Relay radio checks: this radio's host deleted the check channel that was left on it; it sends no checks "+
+			"(meshRelay.telemetry.checks.retry lifts this)", "radio", short(radio), "since", s.rem.st.Declined[radio].UTC().Format(time.RFC3339))
+	}
+	s.rem.flush(ctx)
+}
+
 // send has one radio send one check, through the first of its gateways
 // that is there. Whatever happens, this send is not tried again.
 func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
@@ -446,11 +487,23 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			// it, the removal that will be owed is on disk. If it can't be
 			// saved, nothing is written.
 			WillAdd: func(slot int) error {
+				// A channel we left on purpose, confirmed, and no longer on
+				// the radio: its host deleted it. That is a no. Nothing is
+				// written, now or later.
+				if i := s.rem.find(radio, s.cfg.Channel); i >= 0 && s.rem.st.Owed[i].Kept && s.rem.st.Owed[i].Confirmed {
+					s.rem.drop(radio, s.cfg.Channel)
+					s.rem.st.Declined[radio] = now
+					return errDeclined
+				}
 				if err := s.rem.record(Owed{Radio: radio, Gateway: gw, Channel: s.cfg.Channel, Slot: slot, Since: now}); err != nil {
 					return err
 				}
 				recorded = true
 				return nil
+			},
+			// The node answered the write: saved before the send.
+			DidAdd: func(slot int) error {
+				return s.rem.confirm(radio, s.cfg.Channel, slot, now, s.trust())
 			}}
 		if slot, ok := s.rem.st.Slots[radio]; ok {
 			req.SlotHint = &slot
@@ -474,6 +527,9 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			// write was answered, whether it was kept on purpose.
 			o := Owed{Radio: node, Gateway: gw, Channel: s.cfg.Channel, Slot: res.Slot, Since: now,
 				Confirmed: res.ChannelAdded, Kept: res.ChannelKept}
+			if o.Confirmed {
+				o.Verified, o.TrustUntil = now, now.Add(s.trust())
+			}
 			if i >= 0 {
 				s.rem.st.Owed[i] = o
 			} else {
@@ -492,6 +548,19 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			// The node answered the clear, or refused the write: the slot
 			// does not hold our channel.
 			s.rem.drop(radio, s.cfg.Channel)
+		case i >= 0 && err == nil && res.SlotKnown && !res.ChannelAdded && s.rem.st.Owed[i].Kept && s.rem.st.Owed[i].Confirmed:
+			// A kept channel and a send that found the channel on the node.
+			if res.Slot == s.rem.st.Owed[i].Slot {
+				// Seen in place: good for another period.
+				s.rem.st.Owed[i].Verified, s.rem.st.Owed[i].TrustUntil = now, now.Add(s.trust())
+				s.rem.dirty = true
+			} else {
+				// Not in our slot (it is looked at first) and in another:
+				// that one is the host's own. Nothing of ours is there.
+				logging.Infow(ctx, "Relay radio checks: the channel we left is gone from its slot and the host has the channel in another; nothing owed",
+					"radio", short(radio), "gateway", gw, "ourSlot", s.rem.st.Owed[i].Slot, "theirSlot", res.Slot)
+				s.rem.drop(radio, s.cfg.Channel)
+			}
 		}
 		if node != radio {
 			logging.Warnw(ctx, "Relay radio checks: the gateway's node is not the radio it pins; nothing reported", "radio", short(radio), "gateway", gw)
@@ -513,6 +582,11 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		var unavailable *meshrelay.UnavailableError
 		switch {
 		case err == nil:
+		case errors.Is(err, errDeclined):
+			logging.Warnw(ctx, "Relay radio checks: the check channel we left on this radio (keepChannel) is no longer on it: its host "+
+				"deleted it. Taken as a no: the radio sends no checks and no channel is written to it again. To try again, name its "+
+				"gateway in meshRelay.telemetry.checks.retry and restart", "radio", short(radio), "gateway", gw, "channel", s.cfg.Channel)
+			return
 		case res.MaybeSent:
 			// The command went to the node and no answer came. Not
 			// reported (see the package comment); said, with what to look

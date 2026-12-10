@@ -1068,7 +1068,8 @@ the send). Enabled without `heard` is a startup error. The rules:
   channel writes per check, and the firmware answers every
   `CMD_SET_CHANNEL` by deleting and rewriting the node's whole channel file
   (`saveChannels`), so a reset mid-write can lose the host's channels.
-  `true` (resident) leaves it: one rewrite ever, but the firmware then
+  `true` (resident) leaves it: one rewrite for the write and one the day
+  it is removed, but the firmware then
   decrypts every other gateway's check into the host's 16-entry offline
   queue ((N-1) x perDay a day, evicting the host's own unread channel
   messages when full) and pushes `MSG_WAITING` to their app. Which is the
@@ -1094,14 +1095,32 @@ the send). Enabled without `heard` is a startup error. The rules:
     sends, never a removal**: with checks off `cmd/mesh-relay` builds no
     scheduler (`buildChecks`) and runs only the `Remover`, which returns
     once nothing is owed and the disk says so.
+  - **Confirmed is saved when the node answers the write, before the
+    send** (`ChannelCheckRequest.DidAdd`, `Remover.confirm`): a process
+    that dies mid-send comes back knowing the channel is ours. If that
+    save fails the channel is taken off and nothing is sent.
   - **A write the node never answered is only read, never cleared.** If the
     slot then holds the channel, nothing tells our write from one the host
     made since: it is left, the debt is dropped, and a warning says to tell
     the host. Only the node's "no such slot" answer counts as "not there".
-  - A pass of removals is time-boxed (`removeBudget` 15 s, each removal 15
-    s, least recently tried first) so the sends after it keep inside
-    `sendGrace`. A debt for a radio no gateway has had for 30 days is
-    dropped with an error log.
+  - **A confirmed debt is cleared on trust for one period only**
+    (`TrustUntil`: the write, or a keepChannel send that found the channel
+    in its slot, plus a period). Past it the removal only reads, as for an
+    unconfirmed write. The window that stays open: a host who deletes ours
+    and adds the same hashtag channel in the same slot within a period has
+    theirs cleared; nothing on the node tells them apart.
+  - **A host who deletes a kept channel has said no** (`Declined` in the
+    saved state): found when a keepChannel send would have to write the
+    channel while a confirmed kept debt exists. Nothing is written, the
+    debt is dropped, the radio sends no checks, until its gateway is named
+    in `checks.retry` (the mark is removed once at start). In transient
+    mode a channel that vanished is just a paid debt.
+  - A pass of removals has ONE budget for all of them (`removeBudget` 20
+    s; a removal gets what is left, at most 15 s; least recently tried
+    first) so the sends after it keep inside `sendGrace`. Any debt whose
+    channel was not seen in place for 30 days is dropped with an error
+    log, tried or not (a kept channel on a radio that stopped sending is
+    never tried).
 - **Radios on one place take turns by send and by day** (`turn`): the
   send's number within its UTC day plus the day number, so quiet hours over
   fixed hours cannot silence one radio for good.

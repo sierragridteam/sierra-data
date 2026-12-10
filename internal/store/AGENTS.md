@@ -826,7 +826,9 @@ day per radio.
   receivers known at one tick are not all of them, and a bridge that hands
   its record over a tick late then never got an outcome. The unsettled
   list is a day of checks (perDay x radios), so the tick stays cheap. A
-  record that arrives more than a day late is not counted for the check.
+  record that arrives more than a day late is not counted for the check:
+  it still goes into the hourly heard figures (the rollup takes late
+  records while the raw rows exist), so the two can differ for that hour.
 - **`echoed`: the sender's own radio recorded a repeat of its packet.**
   Never a result and never published as reach (it says nothing of a path),
   but kept: it is evidence that the hash the relay worked out is the hash
@@ -840,7 +842,9 @@ day per radio.
   packet differently reads as every receiver missing every check, exactly
   like a radio nobody can hear. Evidence is a check of the sender that was
   heard by another radio or echoed, read **as of the asked window's end**,
-  not the server's clock: NEVER (none ever: no share, the MCP says the
+  not the server's clock (so a window that ended before the sender was
+  first recorded stays without a share however it is asked later; left so
+  on purpose): NEVER (none ever: no share, the MCP says the
   misses are not evidence), STALE (some, none sent in the 30 days before:
   the share IS given, because a link that worked and stopped is the outage
   case and must read as missed), CURRENT. There is no minimum number of

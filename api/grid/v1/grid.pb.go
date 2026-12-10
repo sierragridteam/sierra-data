@@ -918,7 +918,10 @@ func (MeshDeliveryBucketSize) EnumDescriptor() ([]byte, []int) {
 }
 
 // MeshSenderEvidence says whether any radio has recorded a radio check this
-// sender sent, as of the window's end (`to`). A check is looked for by a
+// sender sent, as of the window's end (`to`), not of the time of the
+// request: a window that ended before the sender was first recorded reads
+// `EVIDENCE_NEVER`, with no share, however much later it is asked for.
+// A check is looked for by a
 // packet hash the relay works out from what the radio's firmware should
 // transmit. If a firmware builds the packet differently, every receiver
 // reads as having missed every check, exactly as if nobody could hear the
@@ -6139,7 +6142,10 @@ type MeshDelivery struct {
 	// pairs with EITHER radio in scope (`senderInScope`, `receiverInScope`
 	// say which). Not bucketed: one figure per pair for the whole window.
 	// Empty while checks are off, which they are until hosts agree to their
-	// radios transmitting.
+	// radios transmitting. A receiver's record of a check counts when it
+	// reaches the Grid within 24 hours of the check being sent; one that
+	// arrives later still counts in the hourly `shareHeard` figures but not
+	// for the check, which stays `missed` or `unknown` for that receiver.
 	Reach []*MeshDeliveryReach `protobuf:"bytes,12,rep,name=reach,proto3" json:"reach,omitempty"`
 	// `shareDelivered` is given only when at least this many of a pair's
 	// checks have a known outcome, heard or missed (3).

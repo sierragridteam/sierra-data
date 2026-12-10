@@ -20,20 +20,21 @@ const StateKey = "sierra_checks"
 const (
 	// removeRetry is how often an owed removal is tried again.
 	removeRetry = time.Minute
-	// removeTimeout bounds one removal, and removeBudget the removals of
-	// one pass: no new one is started once a pass has spent it, so a pass
-	// takes at most the two together, well inside the grace a send has
-	// (sendGrace). The rest are tried on the next pass, least recently
-	// tried first.
+	// removeBudget bounds ALL the removals of one pass together, and
+	// removeTimeout one of them: a removal gets what is left of the budget
+	// and none is started once it is spent, so a pass stays well inside the
+	// grace a send has (sendGrace). The rest are tried on the next pass,
+	// least recently tried first.
+	removeBudget  = 20 * time.Second
 	removeTimeout = 15 * time.Second
-	removeBudget  = 15 * time.Second
 	// removeWarnEvery is how often an owed removal that cannot be made is
 	// said again.
 	removeWarnEvery = time.Hour
-	// unpinnedGiveUp is how long a removal is kept for a radio that no
-	// gateway has: after it the debt is dropped, loudly. Nothing can reach
-	// that radio, and a list that only grows would be tried for ever.
-	unpinnedGiveUp = 30 * 24 * time.Hour
+	// giveUpAfter is how long a debt is kept without its channel having
+	// been seen in place (written, or found there by a send): after it the
+	// debt is dropped, loudly, whether or not a removal could be tried. It
+	// covers a radio no gateway has any more and one that stopped sending.
+	giveUpAfter = 30 * 24 * time.Hour
 )
 
 // Store is the part of the relay's store the checks need (satisfied by
@@ -66,8 +67,14 @@ type Owed struct {
 	// Kept: left on purpose (meshRelay.telemetry.checks.keepChannel). Not
 	// removed while that setting is on and the gateway is not excluded.
 	Kept bool `json:"kept,omitempty"`
-	// UnpinnedSince: since when no gateway has had this radio.
-	UnpinnedSince *time.Time `json:"unpinned_since,omitempty"`
+	// Verified is when the channel was last known to be in the slot: the
+	// node's answer to the write, or a later send that found it there.
+	// TrustUntil is until when a clear is still made on the strength of
+	// that (one period and a little after it). Past it the slot is only
+	// read: a host may have deleted our channel and put the same hashtag
+	// channel back in the same slot, and theirs reads exactly like ours.
+	Verified   time.Time `json:"verified,omitempty"`
+	TrustUntil time.Time `json:"trust_until,omitempty"`
 }
 
 type savedState struct {
@@ -77,6 +84,11 @@ type savedState struct {
 	Slots map[string]int `json:"slots,omitempty"`
 	// Last is, per radio, when it was last asked to send (and may have).
 	Last map[string]time.Time `json:"last,omitempty"`
+	// Declined is the radios whose host deleted a channel that was left on
+	// purpose (keepChannel), and when that was found. A host who deletes it
+	// has said no: the radio sends no checks and no channel is written to
+	// it until an operator names its gateway in checks.retry.
+	Declined map[string]time.Time `json:"declined,omitempty"`
 }
 
 // Remover holds the checks' durable state and pays the removals owed. The
@@ -136,6 +148,9 @@ func (r *Remover) load() error {
 	}
 	if r.st.Last == nil {
 		r.st.Last = map[string]time.Time{}
+	}
+	if r.st.Declined == nil {
+		r.st.Declined = map[string]time.Time{}
 	}
 	r.loaded = true
 	return nil
@@ -208,6 +223,31 @@ func (r *Remover) record(o Owed) error {
 	return nil
 }
 
+// confirm records that the node answered the channel write: the channel in
+// the slot is ours, for one period. It is saved before the message is sent.
+// A process that died later in the send would otherwise come back unsure
+// whose channel it is, and leave ours on the radio. If the save fails the
+// caller takes the channel off again and sends nothing; memory keeps what
+// is true meanwhile.
+func (r *Remover) confirm(radio, channel string, slot int, now time.Time, trust time.Duration) error {
+	i := r.find(radio, channel)
+	if i < 0 {
+		return errors.New("relaychecks: no debt recorded for a channel that was written")
+	}
+	o := &r.st.Owed[i]
+	o.Slot, o.Confirmed, o.Verified, o.TrustUntil = slot, true, now, now.Add(trust)
+	r.dirty = true
+	b, err := json.Marshal(r.st)
+	if err == nil {
+		err = r.store.SetSetting(StateKey, b)
+	}
+	if err != nil {
+		return err
+	}
+	r.dirty = false
+	return nil
+}
+
 // drop forgets a debt: only after a confirmed clear, or a read or refusal
 // that shows the channel is not in the slot.
 func (r *Remover) drop(radio, channel string) {
@@ -231,6 +271,25 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 		return
 	}
 	began := r.now()
+	// Age first, for every debt, tried or not, kept or not: a kept channel
+	// on a radio that stopped sending is never tried and would stay for
+	// ever otherwise.
+	for _, o := range r.Owed() {
+		seen := o.Verified
+		if seen.IsZero() {
+			seen = o.Since
+		}
+		if began.Sub(seen) >= giveUpAfter {
+			logging.Errorw(ctx, "Relay radio checks: GIVING UP on a check channel put on a radio: it has not been seen in place for 30 days "+
+				"(the radio stopped sending checks, or no gateway has it). If the radio is still in use, the channel may still be in "+
+				"the slot named; tell its host",
+				"radio", short(o.Radio), "gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
+				"lastSeenInPlace", seen.UTC().Format(time.RFC3339), "confirmed", o.Confirmed, "kept", o.Kept)
+			r.drop(o.Radio, o.Channel)
+		}
+	}
+	pass, stop := context.WithTimeout(ctx, removeBudget)
+	defer stop()
 	due := r.Owed()
 	sort.SliceStable(due, func(i, j int) bool { return r.tried[due[i].Radio].Before(r.tried[due[j].Radio]) })
 	for _, o := range due {
@@ -238,7 +297,8 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 			continue
 		}
 		now := r.now()
-		if now.Sub(began) >= removeBudget {
+		left := removeBudget - now.Sub(began)
+		if left <= 0 || pass.Err() != nil {
 			return // the rest on the next pass
 		}
 		if !r.tried[o.Radio].IsZero() && now.Sub(r.tried[o.Radio]) < removeRetry {
@@ -259,29 +319,19 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 				gws = append([]string{g.Name}, gws...)
 			}
 		}
-		i := r.find(o.Radio, o.Channel)
-		if len(gws) == 0 {
-			switch {
-			case o.UnpinnedSince == nil:
-				at := now
-				r.st.Owed[i].UnpinnedSince, r.dirty = &at, true
-			case now.Sub(*o.UnpinnedSince) >= unpinnedGiveUp:
-				logging.Errorw(ctx, "Relay radio checks: GIVING UP a removal: no gateway has had this radio for 30 days. "+
-					"If the radio is still in use, the check channel may still be in the slot named; tell its host",
-					"radio", short(o.Radio), "gateway", o.Gateway, "slot", o.Slot, "channel", o.Channel,
-					"owedSince", o.Since.UTC().Format(time.RFC3339), "confirmed", o.Confirmed)
-				r.drop(o.Radio, o.Channel)
-				continue
-			}
-		} else if o.UnpinnedSince != nil {
-			r.st.Owed[i].UnpinnedSince, r.dirty = nil, true
-		}
+		// A clear is made only while the channel was seen in place within
+		// the last period; after that the slot is read, never cleared.
+		trusted := o.Confirmed && now.Before(o.TrustUntil)
 		why := "no gateway has this radio"
 		done := false
 		for _, gw := range gws {
-			rctx, cancel := context.WithTimeout(ctx, removeTimeout)
+			left = removeBudget - r.now().Sub(began)
+			if left <= 0 {
+				break
+			}
+			rctx, cancel := context.WithTimeout(pass, min(removeTimeout, left))
 			res, err := r.relay.RemoveChannel(rctx, meshrelay.ChannelRemoveRequest{Gateway: gw, Client: ClientName,
-				Priority: meshrelay.PriorityBackground, Channel: o.Channel, Slot: o.Slot, Pubkey: o.Radio, Confirmed: o.Confirmed})
+				Priority: meshrelay.PriorityBackground, Channel: o.Channel, Slot: o.Slot, Pubkey: o.Radio, Confirmed: trusted})
 			cancel()
 			if err != nil {
 				why = err.Error()
@@ -292,12 +342,14 @@ func (r *Remover) Step(ctx context.Context, recs []*meshrelay.GatewayRecord) {
 				logging.Infow(ctx, "Relay radio checks: took the check channel off a radio",
 					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "owedSince", o.Since.UTC().Format(time.RFC3339), "wasKept", o.Kept)
 			case res.Present:
-				// Our write was never answered, and the channel is there:
-				// ours or the host's, nothing tells. It is left.
-				logging.Warnw(ctx, "Relay radio checks: a radio has the check channel in the slot a write of ours was never answered for; "+
-					"it may be ours or its host's own, so it is LEFT there and no longer tracked. Tell the host: with it the node "+
-					"takes in every other gateway's checks as channel messages",
-					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "channel", o.Channel, "writtenAt", o.Since.UTC().Format(time.RFC3339))
+				// The channel is there and it cannot be said to be ours:
+				// the write was never answered, or it has not been seen
+				// in place for more than a period. It is left.
+				logging.Warnw(ctx, "Relay radio checks: a radio has the check channel in the slot we wrote, and it cannot be told from its "+
+					"host's own (our write was never answered, or we have not seen it in place for more than a period); it is LEFT "+
+					"there and no longer tracked. Tell the host: with it the node takes in every other gateway's checks as channel messages",
+					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot, "channel", o.Channel, "writtenAt", o.Since.UTC().Format(time.RFC3339),
+					"writeAnswered", o.Confirmed, "lastSeenInPlace", o.Verified.UTC().Format(time.RFC3339))
 			default:
 				logging.Infow(ctx, "Relay radio checks: the check channel is not on the radio (the slot does not hold it); nothing owed",
 					"radio", short(o.Radio), "gateway", gw, "slot", o.Slot)

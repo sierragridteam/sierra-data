@@ -206,6 +206,10 @@ type MeshRelayChecksConfig struct {
 	// other gateway's checks as channel messages. Either way it is removed
 	// when checks stop for that radio. prefab.yaml has both costs.
 	KeepChannel bool `koanf:"keepChannel"`
+	// Retry names gateways whose radio is tried again after its host
+	// deleted a kept channel: the relay's saved "declined" mark for it is
+	// removed once when the relay starts.
+	Retry []string `koanf:"retry"`
 	// PerDay is how many checks each radio sends a day (4 when 0; at most 24).
 	PerDay int `koanf:"perDay"`
 	// QuietStart and QuietEnd ("HH:MM", in TimeZone) bound a daily stretch

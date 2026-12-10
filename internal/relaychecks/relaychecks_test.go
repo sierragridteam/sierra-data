@@ -87,11 +87,13 @@ type fakeRelay struct {
 	afterWillAdd func()
 	calls        []sent
 
-	unanswered map[string]bool // gateways whose node takes the channel write and never answers it
-	removeErrs map[string]error
-	onNode     map[string]bool // gateways whose node has the channel in slot 2
-	removes    []meshrelay.ChannelRemoveRequest
-	onRemove   func()
+	unanswered  map[string]bool // gateways whose node takes the channel write and never answers it
+	removeErrs  map[string]error
+	onNode      map[string]bool // gateways whose node has the channel in slot 2
+	removes     []meshrelay.ChannelRemoveRequest
+	onRemove    func()
+	afterDidAdd func()
+	writes      int
 }
 
 func (f *fakeRelay) SendChannelCheck(_ context.Context, req meshrelay.ChannelCheckRequest) (meshrelay.ChannelCheck, error) {
@@ -105,7 +107,9 @@ func (f *fakeRelay) SendChannelCheck(_ context.Context, req meshrelay.ChannelChe
 		return res, err
 	}
 	res.Pubkey = f.pins[req.Gateway]
-	if f.added[req.Gateway] {
+	// added: the node's host does not have the channel. It is written
+	// unless we left it there before (onNode).
+	if f.added[req.Gateway] && !f.onNode[req.Gateway] {
 		if f.onWillAdd != nil {
 			f.onWillAdd()
 		}
@@ -124,6 +128,22 @@ func (f *fakeRelay) SendChannelCheck(_ context.Context, req meshrelay.ChannelChe
 			return meshrelay.ChannelCheck{Gateway: req.Gateway, Pubkey: res.Pubkey, ChannelHash: "a7", Slot: 2, SlotKnown: true,
 				ChannelLeft: true}, context.DeadlineExceeded
 		}
+		// The node answers the write.
+		f.writes++
+		f.onNode[req.Gateway] = true
+		res.Slot, res.SlotKnown = 2, true
+		if req.DidAdd != nil {
+			if err := req.DidAdd(2); err != nil {
+				res.ChannelAdded = true
+				res.ChannelLeft = f.left[req.Gateway] // the clear fails too
+				f.onNode[req.Gateway] = res.ChannelLeft
+				return res, err
+			}
+		}
+		if f.afterDidAdd != nil {
+			f.afterDidAdd()
+		}
+		f.onNode[req.Gateway] = false
 		res.ChannelAdded = true
 		res.ChannelKept = req.KeepChannel
 		res.ChannelLeft = f.left[req.Gateway] || req.KeepChannel
@@ -141,6 +161,9 @@ func (f *fakeRelay) SendChannelCheck(_ context.Context, req meshrelay.ChannelChe
 	res.Hash, res.SentAt = hash, at
 	return res, nil
 }
+
+// setChannelWrites is how many times the channel was written to a node.
+func (f *fakeRelay) setChannelWrites() int { return f.writes }
 
 func (f *fakeRelay) RemoveChannel(_ context.Context, req meshrelay.ChannelRemoveRequest) (meshrelay.ChannelRemoval, error) {
 	f.removes = append(f.removes, req)
@@ -519,7 +542,11 @@ func TestSchedulerOwedRemoval(t *testing.T) {
 	assert.Equal(t, meshrelay.ChannelRemoveRequest{Gateway: "g1", Client: ClientName, Priority: meshrelay.PriorityBackground,
 		Channel: DefaultChannel, Slot: 2, Pubkey: radio, Confirmed: true}, rm)
 	// While it is owed the radio sends nothing.
-	w.run(13 * time.Hour)
+	// (Up to five hours after the write: within the period a clear is
+	// still made on trust.)
+	if d := w.s.Owed()[0].Verified.Add(5 * time.Hour).Sub(w.now); d > 0 {
+		w.run(d)
+	}
 	assert.Len(t, w.relay.calls, n+1, "no send while a removal is owed")
 	assert.Greater(t, len(w.relay.removes), 60)
 
@@ -545,7 +572,7 @@ func TestOwedRemovalSurvivesExclusionAndTheSettingOff(t *testing.T) {
 	owed := func() (*fakeGateways, *fakeRelay) {
 		now := day
 		gws := &fakeGateways{recs: []*meshrelay.GatewayRecord{{Name: "g1", PinnedPubkey: radio, LastSeen: now}}}
-		st, _ := json.Marshal(savedState{Owed: []Owed{{Radio: radio, Gateway: "g1", Channel: "#sierra-test", Slot: 5, Since: now, Confirmed: true}}})
+		st, _ := json.Marshal(savedState{Owed: []Owed{{Radio: radio, Gateway: "g1", Channel: "#sierra-test", Slot: 5, Since: now, Confirmed: true, Verified: now, TrustUntil: now.Add(6 * time.Hour)}}})
 		gws.settings = map[string][]byte{StateKey: st}
 		fr := newFakeRelay(func() time.Time { return now }, map[string]string{"g1": radio})
 		fr.onNode = map[string]bool{"g1": true}
@@ -911,36 +938,35 @@ func TestUnansweredWriteIsReadNeverCleared(t *testing.T) {
 	assert.Empty(t, w.gws.saved(t).Owed)
 }
 
-// A radio no gateway has: the debt waits 30 days, then is dropped, loudly.
-func TestOwedRemovalForARadioNobodyHasIsGivenUpAfter30Days(t *testing.T) {
+// A debt whose channel has not been seen in place for 30 days is dropped,
+// loudly: a radio no gateway has, and equally a kept channel on a radio
+// that stopped sending, for which no removal is ever tried.
+func TestOwedRemovalIsGivenUpAfter30DaysUnseen(t *testing.T) {
 	ctx := logging.EnsureLogger(context.Background())
-	radio := key("a1")
+	gone, quiet := key("a1"), key("b2")
 	now := day
-	st, _ := json.Marshal(savedState{Owed: []Owed{{Radio: radio, Gateway: "g1", Channel: "#sierra-test", Slot: 5, Since: now, Confirmed: true}}})
-	gws := &fakeGateways{settings: map[string][]byte{StateKey: st}}
-	fr := newFakeRelay(func() time.Time { return now }, nil)
+	st, _ := json.Marshal(savedState{Owed: []Owed{
+		{Radio: gone, Gateway: "g1", Channel: "#sierra-test", Slot: 5, Since: now, Confirmed: true, Verified: now, TrustUntil: now.Add(6 * time.Hour)},
+		{Radio: quiet, Gateway: "g2", Channel: "#sierra-test", Slot: 3, Since: now.Add(-48 * time.Hour), Confirmed: true, Kept: true,
+			Verified: now.Add(time.Hour), TrustUntil: now.Add(7 * time.Hour)},
+	}})
+	recs := []*meshrelay.GatewayRecord{{Name: "g2", PinnedPubkey: quiet}} // pinned, and never heard from again
+	gws := &fakeGateways{recs: recs, settings: map[string][]byte{StateKey: st}}
+	fr := newFakeRelay(func() time.Time { return now }, map[string]string{"g2": quiet})
 	r := NewRemover(fr, gws, func() time.Time { return now })
-	r.Step(ctx, nil)
-	require.Len(t, gws.saved(t).Owed, 1)
-	require.NotNil(t, gws.saved(t).Owed[0].UnpinnedSince, "the count starts when it is first seen unpinned, and is saved")
-	now = now.Add(29 * 24 * time.Hour)
-	r.Step(ctx, nil)
-	require.Len(t, r.Owed(), 1)
-	// Paired again for a moment (and busy): the count starts over.
-	fr.removeErrs["g1"] = meshrelay.ErrBusy
+	r.keeps = func(o Owed) bool { return o.Kept } // keepChannel is on: the kept one is never tried
+	now = now.Add(30*24*time.Hour - time.Minute)
+	r.Step(ctx, recs)
+	require.Len(t, r.Owed(), 2)
+	now = now.Add(time.Minute)
+	r.Step(ctx, recs)
+	require.Len(t, r.Owed(), 1, "the one no gateway has, 30 days after it was written")
+	assert.Equal(t, quiet, r.Owed()[0].Radio)
 	now = now.Add(time.Hour)
-	r.Step(ctx, []*meshrelay.GatewayRecord{{Name: "g1", PinnedPubkey: radio}})
-	require.Nil(t, r.Owed()[0].UnpinnedSince)
-	now = now.Add(time.Hour)
-	r.Step(ctx, nil)
-	now = now.Add(29 * 24 * time.Hour)
-	r.Step(ctx, nil)
-	require.Len(t, r.Owed(), 1, "29 days since it was last pinned")
-	now = now.Add(25 * time.Hour)
-	r.Step(ctx, nil)
-	assert.Empty(t, r.Owed())
+	r.Step(ctx, recs)
+	assert.Empty(t, r.Owed(), "the kept one, 30 days after a send last found it in place")
 	assert.Empty(t, gws.saved(t).Owed)
-	assert.Empty(t, fr.calls)
+	assert.Empty(t, fr.removes, "nothing was tried for either")
 }
 
 // One pass of removals is time-boxed, so the sends that follow it in the
@@ -968,8 +994,8 @@ func TestRemovalsAreTimeBoxed(t *testing.T) {
 	began := now
 	r.Step(ctx, recs)
 	assert.Len(t, fr.removes, 2, "a third would start past the budget")
-	assert.LessOrEqual(t, now.Sub(began), removeBudget+removeTimeout)
-	assert.Less(t, removeBudget+removeTimeout, sendGrace)
+	assert.LessOrEqual(t, now.Sub(began), removeBudget, "the budget is for the pass, not for each removal")
+	assert.Less(t, removeBudget, sendGrace)
 	// The next passes take the ones not yet tried, not the same two again.
 	r.Step(ctx, recs)
 	r.Step(ctx, recs)
@@ -1000,4 +1026,165 @@ func TestTurnsMoveOnByDaySoQuietHoursStarveNobody(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{"gx": 4, "gy": 4}, n, "each radio has the open hours on alternate days")
+}
+
+// The reviewed crash: the process dies after the node answered the channel
+// write and before SendChannelCheck returned. What is on disk at that
+// moment already says the channel is confirmed ours, so the restarted
+// relay clears it instead of leaving it as "maybe the host's".
+func TestCrashAfterTheWriteIsAnsweredStillRemovesOurChannel(t *testing.T) {
+	ctx := logging.EnsureLogger(context.Background())
+	radio := key("a1")
+	period := 6 * time.Hour
+	now := day.Add(Offset(radio, period) - time.Minute)
+	clock := func() time.Time { return now }
+	st := &fakeGateways{recs: []*meshrelay.GatewayRecord{{Name: "g1", PinnedPubkey: radio, LastSeen: now}}}
+	fr := newFakeRelay(clock, map[string]string{"g1": radio})
+	fr.added["g1"], fr.left["g1"] = true, true // the clear never happens: the process is gone
+	var disk []byte
+	fr.afterDidAdd = func() { disk = append([]byte(nil), st.settings[StateKey]...) }
+	s := New(Config{PerDay: 4, Now: clock, GridURL: "http://127.0.0.1:1"}, fr, st)
+	s.Step(ctx)
+	now = now.Add(time.Minute + 5*time.Second)
+	s.Step(ctx)
+	require.NotNil(t, disk)
+	var at savedState
+	require.NoError(t, json.Unmarshal(disk, &at))
+	require.Len(t, at.Owed, 1)
+	assert.True(t, at.Owed[0].Confirmed, "saved as soon as the node answered, before the send")
+
+	fr2 := newFakeRelay(clock, map[string]string{"g1": radio})
+	fr2.onNode = map[string]bool{"g1": true}
+	s2 := New(Config{PerDay: 4, Now: clock, GridURL: "http://127.0.0.1:1"}, fr2, &fakeGateways{recs: st.recs, settings: map[string][]byte{StateKey: disk}})
+	now = now.Add(2 * time.Minute)
+	s2.Step(ctx)
+	require.Len(t, fr2.removes, 1)
+	assert.True(t, fr2.removes[0].Confirmed)
+	assert.False(t, fr2.onNode["g1"], "our channel is off the radio")
+	assert.Empty(t, s2.Owed())
+}
+
+// The confirmation cannot be saved: the channel is taken off again and
+// nothing is sent or reported.
+func TestNoSendWhenTheConfirmationCannotBeSaved(t *testing.T) {
+	ctx := logging.EnsureLogger(context.Background())
+	radio := key("a1")
+	now := day.Add(Offset(radio, 6*time.Hour) - time.Minute)
+	clock := func() time.Time { return now }
+	inner := &fakeGateways{recs: []*meshrelay.GatewayRecord{{Name: "g1", PinnedPubkey: radio, LastSeen: now}}}
+	st := &failNth{fakeGateways: inner, n: 2} // 1: the debt; 2: the confirmation
+	fr := newFakeRelay(clock, map[string]string{"g1": radio})
+	fr.added["g1"] = true
+	s := New(Config{PerDay: 4, Now: clock, GridURL: "http://127.0.0.1:1"}, fr, st)
+	s.Step(ctx)
+	now = now.Add(time.Minute + 5*time.Second)
+	s.Step(ctx)
+	require.Len(t, fr.calls, 1)
+	assert.False(t, fr.onNode["g1"])
+	assert.Empty(t, s.Owed())
+	s.mu.Lock()
+	assert.Empty(t, s.pending, "nothing was sent, so nothing is reported")
+	s.mu.Unlock()
+}
+
+// keepChannel, and the host deletes the channel the relay left: that is a
+// no. It is not written again, the radio sends no checks, and the mark
+// survives a restart until the operator names the gateway in checks.retry.
+func TestKeptChannelDeletedByItsHostIsNeverWrittenAgain(t *testing.T) {
+	radio := key("a1")
+	w := newWorld(t, Config{KeepChannel: true}, map[string]string{"g1": radio})
+	w.relay.added["g1"] = true
+	writes := 0
+	w.relay.onWillAdd = func() { writes++ }
+	w.run(13 * time.Hour)
+	require.Equal(t, 1, writes)
+	sends := len(w.grid.checks())
+	require.GreaterOrEqual(t, sends, 2, "it sends on the channel it left")
+	owed := w.gws.saved(t).Owed
+	require.Len(t, owed, 1)
+	assert.Equal(t, w.relay.calls[len(w.relay.calls)-1].at, owed[0].Verified, "each send that finds it in place renews the trust")
+
+	delete(w.relay.onNode, "g1") // the host removes it in their app
+	w.run(24 * time.Hour)
+	assert.Equal(t, 1, w.relay.setChannelWrites(), "never written again")
+	assert.Len(t, w.grid.checks(), sends, "and it sends no more checks")
+	saved := w.gws.saved(t)
+	assert.Empty(t, saved.Owed, "nothing of ours is on the radio")
+	assert.Contains(t, saved.Declined, radio)
+	calls := len(w.relay.calls)
+	w.run(24 * time.Hour)
+	assert.Len(t, w.relay.calls, calls, "a declined radio is not even asked")
+
+	// A restart keeps the mark; checks.retry lifts it, once.
+	for name, tc := range map[string]struct {
+		retry []string
+		sends bool
+	}{"restart": {nil, false}, "checks.retry": {[]string{"g1"}, true}} {
+		t.Run(name, func(t *testing.T) {
+			now := w.now
+			clock := func() time.Time { return now }
+			gws := &fakeGateways{recs: w.gws.recs, settings: map[string][]byte{StateKey: w.gws.settings[StateKey]}}
+			fr := newFakeRelay(clock, map[string]string{"g1": radio})
+			fr.added["g1"] = true
+			s := New(Config{KeepChannel: true, PerDay: 4, Retry: tc.retry, Now: clock, GridURL: "http://127.0.0.1:1"}, fr, gws)
+			for i := 0; i < 8*60; i++ {
+				now = now.Add(time.Minute)
+				for _, g := range gws.recs {
+					g.LastSeen = now
+				}
+				s.Step(logging.EnsureLogger(context.Background()))
+			}
+			assert.Equal(t, tc.sends, len(fr.calls) > 0)
+			assert.Equal(t, tc.sends, fr.onNode["g1"])
+			_, still := gws.saved(t).Declined[radio]
+			assert.Equal(t, !tc.sends, still)
+		})
+	}
+}
+
+// Transient mode: a channel that vanished between the write and the clear
+// is a paid debt, nothing more. The radio goes on sending.
+func TestTransientChannelThatVanishedIsJustPaid(t *testing.T) {
+	radio := key("a1")
+	w := newWorld(t, Config{}, map[string]string{"g1": radio})
+	w.relay.added["g1"], w.relay.left["g1"] = true, true
+	w.run(7 * time.Hour)
+	delete(w.relay.onNode, "g1")
+	w.relay.left["g1"] = false
+	w.run(12 * time.Hour)
+	saved := w.gws.saved(t)
+	assert.Empty(t, saved.Owed)
+	assert.Empty(t, saved.Declined)
+	assert.GreaterOrEqual(t, len(w.grid.checks()), 2)
+}
+
+// A confirmed debt is cleared on trust only while the channel was seen in
+// place within a period. After that the host may have deleted ours and put
+// the same channel back in the same slot: the slot is read, a channel found
+// there is left, the debt dropped.
+func TestConfirmedDebtIsNotClearedOnTrustAfterAPeriod(t *testing.T) {
+	ctx := logging.EnsureLogger(context.Background())
+	radio := key("a1")
+	for name, late := range map[string]bool{"within a period": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			now := day
+			st, _ := json.Marshal(savedState{Owed: []Owed{{Radio: radio, Gateway: "g1", Channel: "#sierra-test", Slot: 2, Since: now,
+				Confirmed: true, Verified: now, TrustUntil: now.Add(6*time.Hour + 2*sendGrace)}}})
+			recs := []*meshrelay.GatewayRecord{{Name: "g1", PinnedPubkey: radio}}
+			gws := &fakeGateways{recs: recs, settings: map[string][]byte{StateKey: st}}
+			fr := newFakeRelay(func() time.Time { return now }, map[string]string{"g1": radio})
+			fr.onNode = map[string]bool{"g1": true}
+			r := NewRemover(fr, gws, func() time.Time { return now })
+			now = now.Add(5 * time.Hour)
+			if late {
+				now = now.Add(2 * time.Hour)
+			}
+			r.Step(ctx, recs)
+			require.Len(t, fr.removes, 1)
+			assert.Equal(t, !late, fr.removes[0].Confirmed)
+			assert.Equal(t, late, fr.onNode["g1"], "left where it is once it can no longer be told from the host's")
+			assert.Empty(t, r.Owed())
+			assert.Empty(t, gws.saved(t).Owed)
+		})
+	}
 }
