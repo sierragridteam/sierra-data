@@ -875,35 +875,68 @@ three kinds (channel text, flooded direct text, other). It is the
 `MeshPackets` and `MeshPacketByHash` are the only reads that return raw
 `mesh_heard` rows to a public route (`GET /api/v1/mesh/packets`).
 
-- **Broadcast kinds only, in the SQL.** Both filter on
-  `meshBroadcastKinds` (advert 4, channel text 5, channel data 6):
-  an allowlist, so a payload type nobody has classed is private. A kind a
+- **Broadcast kinds only, in the SQL.** Every read filters on
+  `meshBroadcastKinds` (advert 4, channel text 5, channel data 6): an
+  allowlist, so a payload type nobody has classed is private. A kind a
   caller passes that is not on it is dropped, not honoured. Do not add a
   read of single raw rows that lacks the filter, and do not widen the list
   without the user: see the privacy note in the root `AGENTS.md`.
-- **Only the receivers the caller names** (`receiver = ANY`): the API
-  passes the listed radios, so a retired or forgotten radio's rows are not
-  read at all, not read and dropped.
-- **A packet** is the copies of one hash within `heardCopyWindow` of the
-  first (inclusive), as the origin split groups them. The list reads from
-  a window before `from` to a window after `to` so a packet is whole and
-  one that started before `from` is not listed from its later copies.
-- **The list walks backwards in chunks** (`meshPacketChunk` rows, a
-  millisecond never split between two reads) and regroups each time the
-  rows read have doubled, stopping when `limit + 1` packets can no longer
-  change. Measured at 9 receivers x 3,000 copies an hour, 7 days held
-  (4.5M rows), last 24 h asked: 7 ms for a page of 100 or 500; 7 ms for
-  one kind with `mesh_heard_kind_heard_at` (0015), which was 190 ms for a
-  kind that is 1 row in 20 and 1.1 s for a kind with no rows that day
-  before the index; detail by hash 0.1 ms (`mesh_heard_hash`). **The slow
-  case that is left**: a `keep` that rejects nearly everything (a place
-  whose radios recorded nothing that day while others did) reads the
-  whole window, 1.5 s for 648k rows. The API answers a place with no
-  listed radio without reading; a (receiver, heard_at) index would fix the
-  rest and was not added for a case not yet seen.
-- `MeshHeardListening` is the radio checks' rule for a miss, for one
-  stretch: covered whole by joined windows, none of which lost a record.
-  Absent or false is unknown.
+- **Only the receivers the caller names**: the API passes the listed
+  radios, so a retired or forgotten radio's rows are not read at all.
+- **One definition of a packet: `groupPackets`.** The copies of a hash
+  from the first to `MeshPacketLate` after it (10 minutes, which IS
+  `meshCheckLate`: one constant). Not the 60 s of the hourly figures:
+  this answers "did this radio get it", which reach answers with ten
+  minutes, and with 60 s a copy at +61 s made a second packet and put the
+  late radio in `notHeard` of the first (reproduced in review, as was a
+  check listed twice). A radio check is one packet by reach's own bounds
+  (2 s before the send to 10 min after), less its sender's records: a
+  radio is not a receiver of its own check. The list and the detail both
+  load EVERY record of a hash and call this, so they cannot cut a hash
+  differently and an `at` from the list always opens.
+- **Every filter is an index walk; nothing reads a window to pick from
+  it.** The first version filtered in Go after reading: a place whose
+  listed radio was silent for 7 days read 4.5M rows (4.6 s, 5.2 GB
+  allocated), and `kind=RADIO_CHECK` read every channel text (1.5 s,
+  1.8 GB). Now a list is a merge of streams, newest first: one per kind
+  (`mesh_heard_kind_heard_at`), or with a place one per radio and kind
+  (`mesh_heard_receiver_kind_heard_at`), or the checks by send time. Each
+  new hash a stream yields is loaded whole by `mesh_heard_hash`. A packet
+  is settled once every stream is read past it (`slack`: a check's packet
+  starts after its send, so the check stream settles ten minutes behind
+  its cursor).
+- **Bounded.** A request reads at most `MeshPacketScanLimit` records
+  (60,000: rows walked plus the packets' records), checked once the walk
+  has passed the first ten minutes so every page moves on; it then returns
+  what is settled with `ScanLimited` and a cursor at the walk's position.
+  The page cursor is `(first heard ms, hash)`: a tie in the millisecond
+  is ordered by hash, and following it gives every packet once
+  (`TestMeshPacketsPagingIsLossless`, with chunks, pages and the scan
+  limit cut small). The API adds a 5 s deadline.
+- Measured, 9 receivers x 3,000 copies an hour, 7 days held (4.5M rows),
+  the whole 7 days asked, local Docker PostgreSQL, time and bytes
+  allocated per request: no filter 3.6 ms / 1.9 MB for 100 and 13 ms /
+  6.9 MB for 500; a place whose one radio is silent 0.6 ms / under
+  0.1 MB (24 h and 7 d alike); a place with one active radio 14 ms /
+  10 MB; `RADIO_CHECK` with 252 checks none heard 0.6 ms / 0.1 MB;
+  channel text 2.4 ms / 1.3 MB; a kind with no rows 0.3 ms. The most one
+  request can do is the scan limit: 87 ms / 67 MB allocated in all
+  (asked through the store for 100,000 packets; the API's limit is 500).
+  Detail by hash 0.5 ms.
+- `MeshPacketListening` is the test `ComputeMeshCheckResults` applies
+  before it calls a check missed, on the same constant
+  (`meshCheckListen`), from the packet's first copy instead of a send
+  time: covered whole by joined stretches, none that lost a record
+  overlapping. Absent or false is unknown.
+- **0015 ships with 0009 to 0014, in one deploy.** Its three indexes are
+  plain `CREATE INDEX` in the migration's transaction, which blocks a
+  table's writers while it builds. That is acceptable only because the
+  tables are empty then: `mesh_heard` (0010) and `mesh_checks` (0011) are
+  new, no release has run without 0015, and `heard`/`checks` are off. If
+  0010 ever ran alone with `heard` on, build the indexes by hand with
+  `CREATE INDEX CONCURRENTLY` first; the file's `IF NOT EXISTS` then
+  finds them. The runner applies each file in a transaction, so it cannot
+  run CONCURRENTLY itself.
 
 ### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
 

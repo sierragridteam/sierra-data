@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dpup/prefab/logging"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -33,35 +37,46 @@ import (
 //     may not be named.
 //   - The sender is never given or guessed. The one exception is a radio
 //     check, whose sender is SIERRA's own gateway radio and already
-//     published as `reach`.
+//     published as `reach`; as in reach, that radio is not a receiver of
+//     its own check (the store leaves its echo out of the packet).
+//   - What a packet is, is the store's (store.groupPackets): the list and
+//     the detail cannot disagree. A copy up to ten minutes after the first
+//     is the packet arriving late, as reach has it for a check.
 //   - A radio with no copy is "not heard" only when its record covers the
-//     minute and lost nothing; otherwise it is unknown.
+//     minute from the first copy and lost nothing; otherwise it is unknown.
 //   - A hop is named by the rule relay credit and the origin split use
-//     (meshcore.RelayResolver: 2+ bytes, exactly one known repeater), from
-//     one read of the stored nodes.
+//     (meshcore.RelayResolver: 2+ bytes, exactly one repeater), over the
+//     nodes the Grid PUBLISHES only: a node that is retired, forgotten or
+//     unreadable is not in the catalog at all, so a prefix only it carries
+//     answers exactly like a prefix nobody carries.
+//   - A request reads a bounded number of records (the store's scan limit)
+//     and runs under packetTimeout.
 
 const (
 	defaultPacketWindow = 24 * time.Hour
 	defaultPacketLimit  = 100
 	maxPacketLimit      = 500
-	// packetListen is how long after the first copy a radio must have
-	// been listening to be said not to have heard the packet: the window
-	// in which copies count as the same packet.
-	packetListen = 60 * time.Second
+	// packetRetention is how far back the raw record goes when the config
+	// does not say (grid.meshcore.heardRetention's default).
+	packetRetention = 7 * 24 * time.Hour
 	// packetCatalogTTL is how long the stored mesh nodes are reused for
 	// naming hops.
 	packetCatalogTTL = time.Minute
-	// Radio checks' matching window, as store.ComputeMeshCheckResults has
-	// it: a copy from 2 s before the send to 10 min after.
-	packetCheckEarly = 2 * time.Second
-	packetCheckLate  = 10 * time.Minute
+	// packetTimeout bounds either route's reads.
+	packetTimeout = 5 * time.Second
+	// packetLateAfter is how long after the first copy a radio's copy is
+	// called late: the hourly figures' copy window.
+	packetLateAfter = 60 * time.Second
+	// packetUnknownWithin: a radio with no hour on record for longer than
+	// this is not listed as unknown for a packet.
+	packetUnknownWithin = 7 * 24 * time.Hour
 )
 
 // packetCatalog is the stored mesh nodes as of one read: what a hop's
 // prefix is matched against, and the names to give.
 type packetCatalog struct {
 	resolver *meshcore.RelayResolver
-	nodes    map[string]*gridv1.MeshPacketNode // by key; absent for an event that could not be read
+	nodes    map[string]*gridv1.MeshPacketNode // by key
 }
 
 type packetCatalogCache struct {
@@ -70,10 +85,14 @@ type packetCatalogCache struct {
 	c  *packetCatalog
 }
 
-// meshPacketCatalog reads every stored meshcore node, ACTIVE or EXPIRED (a
-// twin that has gone quiet still makes a prefix ambiguous), reused for a
-// minute. An event that cannot be read is a candidate with no name: it can
-// make a prefix ambiguous or leave a hop unnamed, never name anybody.
+// meshPacketCatalog reads the stored meshcore nodes that may be named,
+// ACTIVE or EXPIRED (a twin that has gone quiet still makes a prefix
+// ambiguous), reused for a minute. A node that is retired, forgotten or
+// whose event cannot be read is left out altogether: counted as a
+// candidate it would show, by a count that does not match the public
+// catalog, that a hidden node carries the prefix. The price is that such a
+// node no longer makes a prefix ambiguous, so the one published node that
+// shares it is named: an inference that was already allowed to be wrong.
 func (s *Service) meshPacketCatalog(ctx context.Context, now time.Time) (*packetCatalog, error) {
 	if c := s.catalog; c != nil {
 		c.mu.Lock()
@@ -83,7 +102,7 @@ func (s *Service) meshPacketCatalog(ctx context.Context, now time.Time) (*packet
 			return got, nil
 		}
 	}
-	events, unreadable, err := s.Store.EventsBySourceReadable(ctx, "meshcore", gridv1.EventStatus_ACTIVE, gridv1.EventStatus_EXPIRED)
+	events, _, err := s.Store.EventsBySourceReadable(ctx, "meshcore", gridv1.EventStatus_ACTIVE, gridv1.EventStatus_EXPIRED)
 	if err != nil {
 		return nil, err
 	}
@@ -93,21 +112,13 @@ func (s *Service) meshPacketCatalog(ctx context.Context, now time.Time) (*packet
 		forgotten, _ = s.Cfg.Grid.Meshcore.HeardForgetKeys()
 	}
 	cat := &packetCatalog{nodes: map[string]*gridv1.MeshPacketNode{}}
-	known := make([]meshcore.KnownNode, 0, len(events)+len(unreadable))
-	for _, id := range unreadable {
-		if key := packetEventKey(id); key != "" {
-			known = append(known, meshcore.KnownNode{PubKey: key})
-		}
-	}
+	known := make([]meshcore.KnownNode, 0, len(events))
 	for _, ev := range events {
 		key := packetEventKey(ev.GetId())
-		if key == "" {
+		if key == "" || retired[key] || forgotten[key] {
 			continue
 		}
 		known = append(known, meshcore.KnownNode{PubKey: key, Role: ev.GetMesh().GetNodeType()})
-		if retired[key] || forgotten[key] {
-			continue // still a candidate for its prefix, never named
-		}
 		ids := ev.GetPlaceIds()
 		if ids == nil {
 			ids = []string{}
@@ -137,7 +148,7 @@ func (c *packetCatalog) hop(prefix string) *gridv1.MeshPacketHop {
 	prefix = strings.ToLower(prefix)
 	h := &gridv1.MeshPacketHop{Prefix: prefix, Candidates: int32(c.resolver.Carriers(prefix))}
 	if key := c.resolver.Hop(prefix); key != "" {
-		h.Node = c.nodes[key] // nil for a node that may not be named
+		h.Node = c.nodes[key]
 	}
 	return h
 }
@@ -157,32 +168,6 @@ func packetNode(key string, n deliveryNode) *gridv1.MeshPacketNode {
 	return &gridv1.MeshPacketNode{Id: meshcore.EventIDPrefix + key, Name: n.name, PlaceIds: ids}
 }
 
-// packetChecks indexes the radio checks whose packet could have been first
-// heard in [from, to), by hash.
-func (s *Service) packetChecks(ctx context.Context, from, to time.Time) (map[string][]store.MeshCheck, error) {
-	checks, err := s.Store.MeshChecksBetween(ctx, from.Add(-packetCheckLate), to.Add(packetCheckEarly+time.Millisecond))
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]store.MeshCheck{}
-	for _, c := range checks {
-		out[c.Hash] = append(out[c.Hash], c)
-	}
-	return out, nil
-}
-
-// checkOf is the radio check a packet is, or nil: same hash, first heard
-// from 2 s before the send to 10 min after.
-func checkOf(p store.MeshPacket, checks map[string][]store.MeshCheck) *store.MeshCheck {
-	first := p.FirstHeardAt()
-	for i, c := range checks[p.Hash] {
-		if !first.Before(c.SentAt.Add(-packetCheckEarly)) && !first.After(c.SentAt.Add(packetCheckLate)) {
-			return &checks[p.Hash][i]
-		}
-	}
-	return nil
-}
-
 // packetKinds maps the published kind to the payload types to read.
 func packetKinds(k gridv1.MeshPacketKind) ([]int, error) {
 	switch k {
@@ -199,7 +184,8 @@ func packetKinds(k gridv1.MeshPacketKind) ([]int, error) {
 }
 
 // packetHeader builds the published packet. radios are the listed ones.
-func packetHeader(p store.MeshPacket, check *store.MeshCheck, radios map[string]deliveryNode) *gridv1.MeshPacket {
+func packetHeader(p store.MeshPacket, radios map[string]deliveryNode) *gridv1.MeshPacket {
+	check := p.Check
 	out := &gridv1.MeshPacket{Hash: p.Hash, FirstHeardAt: timestamppb.New(p.FirstHeardAt()), Route: gridv1.MeshPacketRoute_NOT_FLOODED}
 	switch p.Kind() {
 	case 4:
@@ -277,15 +263,34 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 			return nil, internalErr(ctx, err)
 		}
 	}
+	q := store.MeshPacketQuery{Kinds: kinds, Limit: limit,
+		ChecksOnly: req.GetKind() == gridv1.MeshPacketKind_RADIO_CHECK, NoChecks: req.GetKind() == gridv1.MeshPacketKind_CHANNEL_TEXT}
+	if b := req.GetBefore(); b != "" {
+		if q.BeforeMs, q.BeforeHash, err = parsePacketCursor(b); err != nil {
+			return nil, invalidErr(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, packetTimeout)
+	defer cancel()
 	floor, err := s.Store.MeshHeardFloor(ctx)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
 	if to.After(now) {
 		to = now
 	}
-	if from.Before(floor) {
-		from = floor
+	// Nothing older than the raw record: the prune's floor, or before
+	// anything was pruned the retention itself, so no request walks back
+	// to the year 1.
+	oldest := now.Add(-packetRetention)
+	if s.Cfg != nil && s.Cfg.Grid.Meshcore.HeardRetention > 0 {
+		oldest = now.Add(-s.Cfg.Grid.Meshcore.HeardRetention)
+	}
+	if floor.After(oldest) {
+		oldest = floor
+	}
+	if from.Before(oldest) {
+		from = oldest
 	}
 	if to.Before(from) {
 		to = from
@@ -298,61 +303,52 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 	}
 	radios, err := s.packetRadios(ctx, now)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
-	keys := make([]string, 0, len(radios))
-	for k := range radios {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if place != nil {
-		// A place none of whose radios is listed has no packets: say so
-		// without walking the window to find that out.
-		any := false
-		for _, n := range radios {
-			any = any || inScope(n)
-		}
-		if !any {
-			return out, nil
+	for k, n := range radios {
+		q.Receivers = append(q.Receivers, k)
+		if place != nil && inScope(n) {
+			q.Scope = append(q.Scope, k)
 		}
 	}
-	checks, err := s.packetChecks(ctx, from, to)
+	sort.Strings(q.Receivers)
+	sort.Strings(q.Scope)
+	if place != nil && q.Scope == nil {
+		return out, nil // no listed radio in the place: nothing to read
+	}
+	q.From, q.To = from, to
+	page, err := s.Store.MeshPackets(ctx, q)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
-	var keep func(store.MeshPacket) bool
-	if place != nil || req.GetKind() == gridv1.MeshPacketKind_CHANNEL_TEXT || req.GetKind() == gridv1.MeshPacketKind_RADIO_CHECK {
-		keep = func(p store.MeshPacket) bool {
-			switch isCheck := checkOf(p, checks) != nil; req.GetKind() {
-			case gridv1.MeshPacketKind_CHANNEL_TEXT:
-				if isCheck {
-					return false
-				}
-			case gridv1.MeshPacketKind_RADIO_CHECK:
-				if !isCheck {
-					return false
-				}
-			}
-			if place == nil {
-				return true
-			}
-			for _, c := range p.Copies {
-				if inScope(radios[c.Receiver]) {
-					return true
-				}
-			}
-			return false
-		}
+	out.Truncated, out.ScanLimited = page.More, page.ScanLimited
+	if page.More {
+		out.NextBefore = fmt.Sprintf("%d-%s", page.NextMs, page.NextHash)
 	}
-	packets, truncated, err := s.Store.MeshPackets(ctx, from, to, kinds, keys, keep, limit)
-	if err != nil {
-		return nil, internalErr(ctx, err)
-	}
-	out.Truncated = truncated
-	for _, p := range packets {
-		out.Packets = append(out.Packets, packetHeader(p, checkOf(p, checks), radios))
+	for _, p := range page.Packets {
+		out.Packets = append(out.Packets, packetHeader(p, radios))
 	}
 	return out, nil
+}
+
+// parsePacketCursor reads a nextBefore: "{unix ms}-{hash, or nothing}".
+func parsePacketCursor(v string) (int64, string, error) {
+	msPart, hash, ok := strings.Cut(v, "-")
+	ms, err := strconv.ParseInt(msPart, 10, 64)
+	if !ok || err != nil || ms <= 0 || strings.Trim(hash, "0123456789abcdef") != "" || (hash != "" && len(hash) != 16) {
+		return 0, "", errors.New("before must be a nextBefore value from this route")
+	}
+	return ms, hash, nil
+}
+
+// packetErr is internalErr, except that the route's own deadline is said
+// to be that: the caller can ask for less.
+func packetErr(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		logging.Infow(logging.EnsureLogger(ctx), "gridapi: a mesh packets read passed its deadline", "error", err)
+		return status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
+	}
+	return internalErr(ctx, err)
 }
 
 // errNoPacket is the one answer for a hash nobody recorded, a hash that is
@@ -371,9 +367,11 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 	if req.GetAt() != nil {
 		at = req.GetAt().AsTime()
 	}
+	ctx, cancel := context.WithTimeout(ctx, packetTimeout)
+	defer cancel()
 	radios, err := s.packetRadios(ctx, now)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
 	keys := make([]string, 0, len(radios))
 	for k := range radios {
@@ -385,23 +383,19 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 		return nil, errNoPacket()
 	}
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
 	first := p.FirstHeardAt()
-	checks, err := s.packetChecks(ctx, first, first.Add(time.Millisecond))
-	if err != nil {
-		return nil, internalErr(ctx, err)
-	}
 	cat, err := s.meshPacketCatalog(ctx, now)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
-	listening, err := s.Store.MeshHeardListening(ctx, first, first.Add(packetListen))
+	listening, err := s.Store.MeshPacketListening(ctx, first)
 	if err != nil {
-		return nil, internalErr(ctx, err)
+		return nil, packetErr(ctx, err)
 	}
 
-	out := &gridv1.MeshPacketDetail{Packet: packetHeader(p, checkOf(p, checks), radios),
+	out := &gridv1.MeshPacketDetail{Packet: packetHeader(p, radios),
 		Copies: []*gridv1.MeshPacketCopy{}, NotHeard: []*gridv1.MeshPacketNode{}, Unknown: []*gridv1.MeshPacketNode{},
 		Links: []*gridv1.MeshPacketLink{}}
 	type link struct {
@@ -430,11 +424,11 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 			&gridv1.MeshPacketHop{Node: packetNode(c.Receiver, radios[c.Receiver]), Candidates: 1})
 		for i := 0; i+1 < len(chain); i++ {
 			k := [2]string{hopKey(chain[i]), hopKey(chain[i+1])}
-			if k[0] == k[1] {
-				continue
-			}
 			if links[k] == nil {
-				links[k] = &link{l: &gridv1.MeshPacketLink{From: chain[i], To: chain[i+1], ToReceiver: i+2 == len(chain)}, a: k[0], b: k[1]}
+				// Two hops in a row with one prefix are two repeaters
+				// that share it: the link stays, marked.
+				links[k] = &link{l: &gridv1.MeshPacketLink{From: chain[i], To: chain[i+1], ToReceiver: i+2 == len(chain),
+					SamePrefix: k[0] == k[1]}, a: k[0], b: k[1]}
 			}
 			links[k].l.Copies++
 		}
@@ -443,7 +437,7 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 			continue
 		}
 		cp := &gridv1.MeshPacketCopy{Radio: packetNode(c.Receiver, radios[c.Receiver]), HeardAt: timestamppb.New(c.HeardAt),
-			Path: path, Snr: c.SNR, Rssi: int32(c.RSSI), TimesHeard: 1}
+			Path: path, Snr: c.SNR, Rssi: int32(c.RSSI), TimesHeard: 1, Late: c.HeardAt.Sub(first) > packetLateAfter}
 		if cp.Path == nil {
 			cp.Path = []*gridv1.MeshPacketHop{}
 		}
@@ -454,16 +448,17 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 		out.Copies = append(out.Copies, cp)
 	}
 	sender := ""
-	if c := checkOf(p, checks); c != nil {
-		sender = c.Sender // not a receiver of its own check, as in reach
+	if p.Check != nil {
+		sender = p.Check.Sender // not a receiver of its own check, as in reach
 	}
 	for _, k := range keys {
 		if byRadio[k] != nil || k == sender {
 			continue
 		}
-		if listening[k] {
+		switch {
+		case listening[k]:
 			out.NotHeard = append(out.NotHeard, packetNode(k, radios[k]))
-		} else {
+		case !radios[k].last.Before(now.Add(-packetUnknownWithin)):
 			out.Unknown = append(out.Unknown, packetNode(k, radios[k]))
 		}
 	}

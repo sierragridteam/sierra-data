@@ -856,7 +856,7 @@
     "/api/v1/mesh/packets": {
       "get": {
         "summary": "ListMeshPackets lists single packets SIERRA's gateway radios recorded,\nnewest first: a diagnostic for seeing how far one broadcast went. Follow\na `hash` to `GET /api/v1/mesh/packets/{hash}` for each radio's copy.",
-        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Never its content, and never who sent it: the Grid\ndoes not hold either. A channel packet's text is encrypted to the\nchannel and is not stored.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded within\n60 seconds of the first; the same hash heard again later is another\nentry.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
+        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Never its content, and never who sent it: the Grid\ndoes not hold either. A channel packet's text is encrypted to the\nchannel and is not stored.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded from\nthe first up to 10 minutes after it (the bound `reach` uses for a radio\ncheck being heard); the same hash heard again after that is another\nentry. A radio check is one entry: the copies from 2 seconds before its\nsend to 10 minutes after, without the sending radio's own.\n\nPaging: when `truncated`, pass `nextBefore` back as `before` with the\nsame other parameters. One request reads a bounded number of records,\nso a page can hold fewer than `limit` entries, or none, and still be\n`truncated` (`scanLimited` says so): keep following `nextBefore`.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
         "operationId": "GridService_ListMeshPackets",
         "responses": {
           "200": {
@@ -866,11 +866,15 @@
             }
           },
           "400": {
-            "description": "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; or `radiusKm` outside 0 to 50.",
+            "description": "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; or `radiusKm` outside 0 to 50.",
             "schema": {}
           },
           "404": {
             "description": "NOT_FOUND: unknown `place`.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.",
             "schema": {}
           },
           "default": {
@@ -938,6 +942,13 @@
             "type": "integer",
             "format": "int32",
             "x-example": 100
+          },
+          {
+            "name": "before",
+            "description": "Continue a list: the `nextBefore` of the page before, with the same\nother parameters. Only entries after that point in the list's order\n(newest first, then by hash) are returned, so entries first heard in\nthe same millisecond are neither repeated nor skipped.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -948,7 +959,7 @@
     "/api/v1/mesh/packets/{hash}": {
       "get": {
         "summary": "GetMeshPacket returns one broadcast packet and what each gateway radio\nrecorded of it: which radios received it, over how many hops and along\nwhich path, which were listening and did not, and for which nothing can\nbe said.",
-        "description": "`copies` is one entry per radio that received it. `notHeard` are radios\nwhose record covers the minute from the first copy and has no copy:\nthey were listening and did not receive it. `unknown` are radios that\nwere not listening then, or whose record of that minute is incomplete:\n**never read `unknown` as missed**.\n\nA `path` lists the repeaters a copy came through, first repeater first,\neach as the key prefix the packet carries (1 to 3 bytes). A prefix is\nnamed as a node only when exactly one known repeater carries it and it\nis at least 2 bytes; otherwise `candidates` says how many known nodes\nshare it. A name is an inference: a repeater the Grid has never\ncatalogued can share a prefix with one it knows. `links` are the hops\nthose paths show, for drawing which nodes passed the packet to which.\n\n**The sender is not known and is never guessed.** A path starts at the\nfirst repeater, not at the radio that sent the packet, and a copy with\nno hops was heard straight from a sender the record does not name.\n\nThe answer for a hash that is not on record, and for one that belongs\nto a packet addressed to one node, is the same `404`.",
+        "description": "`copies` is one entry per radio that received it, at any time in the\n10 minutes from the first copy: a copy that arrives minutes later,\nthrough a slow repeater, is the packet arriving `late`, not another\npacket and not a miss. `notHeard` are radios with no copy in those 10\nminutes whose record covers the minute from the first copy whole: they\nwere listening and did not receive it. That is the rule `reach` applies\nto a radio check, with the same bounds. `unknown` are radios that were\nnot listening then, or whose record of that minute is incomplete:\n**never read `unknown` as missed**.\n\nA `path` lists the repeaters a copy came through, first repeater first,\neach as the key prefix the packet carries (1 to 3 bytes). A prefix is\nnamed as a node only when exactly one known repeater carries it and it\nis at least 2 bytes; otherwise `candidates` says how many known nodes\nshare it. A name is an inference: a repeater the Grid does not publish\n(never catalogued, retired, or left out at its operator's request) can\nshare a prefix with one it does. `links` are the hops\nthose paths show, for drawing which nodes passed the packet to which.\n\n**The sender is not known and is never guessed.** A path starts at the\nfirst repeater, not at the radio that sent the packet, and a copy with\nno hops was heard straight from a sender the record does not name.\n\nThe answer for a hash that is not on record, and for one that belongs\nto a packet addressed to one node, is the same `404`.",
         "operationId": "GridService_GetMeshPacket",
         "responses": {
           "200": {
@@ -978,7 +989,7 @@
           },
           {
             "name": "at",
-            "description": "Optional: the `firstHeardAt` of the packet wanted, when the hash was\nheard more than once (any time within the 60 seconds after it works).\nDefault: the newest.",
+            "description": "Optional: the `firstHeardAt` of the packet wanted, when the hash was\nheard more than once (any time within the 10 minutes after it works).\nDefault: the newest.",
             "in": "query",
             "required": false,
             "type": "string",
@@ -3703,7 +3714,7 @@
         "receivers": {
           "type": "integer",
           "format": "int32",
-          "description": "How many listed radios recorded it, within 60 seconds of the first."
+          "description": "How many listed radios recorded it, within 10 minutes of the first. On\na radio check the sending radio is not one of them."
         },
         "maxHops": {
           "type": "integer",
@@ -3782,6 +3793,10 @@
           "type": "integer",
           "format": "int32",
           "description": "How many copies the radio recorded in all (the same packet arriving\nagain through other repeaters). Their paths are in `links`."
+        },
+        "late": {
+          "type": "boolean",
+          "description": "`true` when its first copy came more than 60 seconds after the\npacket's first: it arrived late (a slow or congested repeater), which\nstill counts as received."
         }
       },
       "description": "MeshPacketCopy is one radio's record of a packet: its first copy, when it\nrecorded several.",
@@ -3811,7 +3826,7 @@
             "type": "object",
             "$ref": "#/definitions/v1MeshPacketNode"
           },
-          "description": "Listed radios that were listening through the 60 seconds from\n`firstHeardAt`, with a whole record of it, and have no copy."
+          "description": "Listed radios that have no copy within 10 minutes of `firstHeardAt`\nand were listening through the 60 seconds from it, with a whole record\nof them. On a radio check the sending radio is in neither list."
         },
         "unknown": {
           "type": "array",
@@ -3819,7 +3834,7 @@
             "type": "object",
             "$ref": "#/definitions/v1MeshPacketNode"
           },
-          "description": "Listed radios for which nothing can be said: not listening then, or a\nrecord of that minute that is incomplete. Not missed: unknown."
+          "description": "Listed radios for which nothing can be said: not listening then, or a\nrecord of that minute that is incomplete. Not missed: unknown. Only\nradios with an hour on record in the last 7 days: one silent for\nlonger is left out, not listed as unknown for ever."
         },
         "links": {
           "type": "array",
@@ -3850,7 +3865,7 @@
         "candidates": {
           "type": "integer",
           "format": "int32",
-          "description": "How many known repeaters carry the prefix: 0 when none does, 2 or more\nwhen it is ambiguous. A 1-byte prefix is never named, whatever this\nsays. 1 for a receiving radio."
+          "description": "How many repeaters the Grid publishes carry the prefix: 0 when none\ndoes, 2 or more when it is ambiguous. A 1-byte prefix is never named,\nwhatever this says. 1 for a receiving radio."
         }
       },
       "description": "MeshPacketHop is one repeater on a path, as the packet names it."
@@ -3886,6 +3901,10 @@
           "type": "integer",
           "format": "int32",
           "description": "How many recorded copies show this hop."
+        },
+        "samePrefix": {
+          "type": "boolean",
+          "description": "`true` when both ends are repeaters that carry the same prefix (two\nconsecutive hops of a path): two repeaters that share it, which cannot\nbe told apart, so the link is from the prefix to itself."
         }
       },
       "description": "MeshPacketLink is one hop the packet was recorded making.",
@@ -3900,7 +3919,7 @@
         "from": {
           "type": "string",
           "format": "date-time",
-          "description": "Start of what the answer covers: the requested start, or `keptSince`\nwhen that is later."
+          "description": "Start of what the answer covers: the requested start, or where the\nraw record starts when that is later (`keptSince`; before anything\nhas been removed, the retention before now)."
         },
         "to": {
           "type": "string",
@@ -3918,15 +3937,23 @@
             "type": "object",
             "$ref": "#/definitions/v1MeshPacket"
           },
-          "description": "Newest first, by `firstHeardAt`."
+          "description": "Newest first, by `firstHeardAt`, then by `hash`."
         },
         "truncated": {
           "type": "boolean",
-          "description": "`true` when the window held more packets than `limit`: ask again with\n`to` set to the last entry's `firstHeardAt`."
+          "description": "`true` when the window holds more packets after these: ask again with\n`before` set to `nextBefore`."
         },
         "scope": {
           "$ref": "#/definitions/v1MeshDeliveryScope",
           "description": "How radios were chosen for `place`."
+        },
+        "nextBefore": {
+          "type": "string",
+          "description": "When `truncated`: the `before` of the next page. Empty otherwise.\nOpaque: pass it back as it is."
+        },
+        "scanLimited": {
+          "type": "boolean",
+          "description": "`true` when the page was cut because the request had read as many\nrecords as one request may, not because `limit` was reached: `packets`\ncan then be short or empty. Nothing is lost: follow `nextBefore`."
         }
       },
       "description": "MeshPacketList is a page of packets, newest first.",

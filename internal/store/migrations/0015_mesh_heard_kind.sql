@@ -1,14 +1,35 @@
--- Grid store schema version 15: an index for listing heard packets of one
--- kind.
+-- Grid store schema version 15: indexes for listing single heard packets
+-- (GET /api/v1/mesh/packets, Store.MeshPackets).
 --
--- GET /api/v1/mesh/packets walks mesh_heard backwards in time. With no kind
--- asked for it uses mesh_heard_heard_at (0010): 7 ms a page at 9 receivers
--- and 3,000 copies an hour each. Asked for ONE kind it had to pass over
--- every other row of the window on that index: 190 ms for a kind that is
--- 1 packet in 20, 1.1 s for a kind nobody sent that day (measured on the
--- same data, 4.5M rows held). This index makes that walk the kind's own
--- rows.
+-- The list walks the raw record newest first and must never read a window
+-- to pick from it: a public route whose cost is the size of the table. So
+-- each way of asking is an index walk in time order:
 --
--- Additive: one index, on a table new in version 10, which no release has
--- run without this file, so it is not built over existing rows.
-CREATE INDEX mesh_heard_kind_heard_at ON mesh_heard (kind, heard_at);
+--   mesh_heard_kind_heard_at           a kind, every radio. Only broadcast
+--                                      kinds are listed, so even the plain
+--                                      list is three of these merged.
+--   mesh_heard_receiver_kind_heard_at  a kind as ONE radio recorded it: a
+--                                      place's radios. A radio that
+--                                      recorded nothing costs one empty
+--                                      read. Without it a place whose radio
+--                                      was silent read every row of the
+--                                      window (measured: 7 days, 4.5M rows,
+--                                      4.6 s and 5.2 GB allocated).
+--   mesh_checks_hash                   the radio check a packet is, by the
+--                                      packet's hash.
+--
+-- MUST SHIP WITH 0009 TO 0014, IN ONE DEPLOY. These are plain CREATE
+-- INDEX statements inside the migration's transaction: on a table with
+-- rows that takes a lock that blocks its writers for as long as the build
+-- runs. It is acceptable here only because the tables are empty when this
+-- runs: mesh_heard is new in 0010 and mesh_checks in 0011, no release has
+-- run either without this file, and the streams that fill them
+-- (meshRelay.telemetry.heard and .checks) are off until hosts agree. If
+-- 0010 has ever been deployed alone and `heard` turned on, do NOT run this
+-- as it is: build the three indexes by hand with CREATE INDEX CONCURRENTLY
+-- first (the runner's transaction cannot), then let this file find them.
+--
+-- Additive: three indexes, IF NOT EXISTS for the case above.
+CREATE INDEX IF NOT EXISTS mesh_heard_kind_heard_at ON mesh_heard (kind, heard_at);
+CREATE INDEX IF NOT EXISTS mesh_heard_receiver_kind_heard_at ON mesh_heard (receiver, kind, heard_at);
+CREATE INDEX IF NOT EXISTS mesh_checks_hash ON mesh_checks (hash);

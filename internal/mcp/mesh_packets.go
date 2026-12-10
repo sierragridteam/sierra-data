@@ -102,7 +102,7 @@ func packetHopWords(h map[string]interface{}) string {
 	case len(prefix) < 4:
 		return fmt.Sprintf("prefix %s (1 byte: never named; %d known repeaters carry it)", prefix, c)
 	case c == 0:
-		return fmt.Sprintf("prefix %s (no known repeater carries it)", prefix)
+		return fmt.Sprintf("prefix %s (no repeater the Grid publishes carries it)", prefix)
 	case c == 1:
 		return fmt.Sprintf("prefix %s (not named)", prefix)
 	default:
@@ -147,9 +147,10 @@ func (s *Server) handleMeshPackets(ctx context.Context, args map[string]interfac
 		"note": "The raw record, kept about 7 days: a window that starts before kept_since starts there. The newest packets can still gain receivers as late records arrive."}
 	out := map[string]interface{}{
 		"resolved": true, "as_of": stamp(now), "window": window, "packets": packets, "count": len(packets),
-		"basis": "One entry per broadcast packet: the copies of one hash recorded within 60 seconds of the first. received_by_gateway_radios " +
-			"counts SIERRA's listed gateway radios only; a packet heard by few of them may still have travelled widely. Call again with " +
-			"hash (and at, when a hash repeats) for each radio's copy and path.",
+		"basis": "One entry per broadcast packet: the copies of one hash recorded up to 10 minutes after the first (a copy that comes " +
+			"minutes later is the packet arriving late, not another packet). received_by_gateway_radios counts SIERRA's listed gateway " +
+			"radios only (on a radio check, not the radio that sent it); a packet heard by few of them may still have travelled widely. " +
+			"Call again with hash (and at, when a hash repeats) for each radio's copy and path.",
 		"not_published": packetsNotPublished,
 	}
 	scope, _ := body["scope"].(map[string]interface{})
@@ -162,9 +163,14 @@ func (s *Server) handleMeshPackets(ctx context.Context, args map[string]interfac
 		out["scope"] = "packets recorded by any listed gateway radio"
 	}
 	if t, _ := body["truncated"].(bool); t {
-		out["truncated"] = fmt.Sprintf("More packets than the %d shown: these are the newest. Ask for fewer hours to see a narrower window.", len(packets))
+		out["truncated"] = fmt.Sprintf("The window holds more packets than the %d shown: these are the newest. This tool shows one page; "+
+			"the API route pages on with its nextBefore.", len(packets))
+		if limited, _ := body["scanLimited"].(bool); limited {
+			out["truncated"] = fmt.Sprintf("The request read as many records as one request may and stopped with %d packets: the window holds "+
+				"more, older ones. That is not a quiet mesh. The API route pages on with its nextBefore.", len(packets))
+		}
 	}
-	if len(packets) == 0 {
+	if t, _ := body["truncated"].(bool); len(packets) == 0 && !t {
 		out["note"] = "No broadcast packet is on record for this window and scope. That is what a quiet mesh, a place with no gateway radio and " +
 			"radios that were not reporting all look like here: grid_mesh_delivery says which radios were listening."
 	}
@@ -204,6 +210,9 @@ func (s *Server) meshPacketDetail(ctx context.Context, hash, at string, now time
 		radio, _ := c["radio"].(map[string]interface{})
 		row := map[string]interface{}{"radio": packetNodeName(radio), "radio_id": argStr(radio, "id"), "heard_at": argStr(c, "heardAt"),
 			"snr_db": num(c["snr"]), "rssi_dbm": int(num(c["rssi"])), "times_heard": int(num(c["timesHeard"]))}
+		if late, _ := c["late"].(bool); late {
+			row["late"] = "its first copy came more than 60 seconds after the packet's first: received, late"
+		}
 		through := []interface{}{}
 		for _, h := range asArray(c["path"]) {
 			if hop, ok := h.(map[string]interface{}); ok {
@@ -241,7 +250,11 @@ func (s *Server) meshPacketDetail(ctx context.Context, hash, at string, now time
 		}
 		from, _ := l["from"].(map[string]interface{})
 		to, _ := l["to"].(map[string]interface{})
-		links = append(links, map[string]interface{}{"from": packetHopWords(from), "to": packetHopWords(to), "copies_showing_it": int(num(l["copies"]))})
+		link := map[string]interface{}{"from": packetHopWords(from), "to": packetHopWords(to), "copies_showing_it": int(num(l["copies"]))}
+		if same, _ := l["samePrefix"].(bool); same {
+			link["note"] = "two repeaters in a row carry this prefix; they cannot be told apart, so this is a hop between two different repeaters, not a loop"
+		}
+		links = append(links, link)
 	}
 	notHeard, unknown := names(body["notHeard"]), names(body["unknown"])
 	return map[string]interface{}{
@@ -250,7 +263,10 @@ func (s *Server) meshPacketDetail(ctx context.Context, hash, at string, now time
 		"listening_and_did_not_hear": notHeard,
 		"unknown":                    unknown,
 		"unknown_note": "These radios were not listening in the minute from first_heard_at, or their record of it is incomplete. " +
-			"Nothing is known about whether the packet reached them: do not count them as missed.",
+			"Nothing is known about whether the packet reached them: do not count them as missed. A radio with no record at all " +
+			"in the last 7 days is not listed.",
+		"did_not_hear_note": "No copy within 10 minutes of first_heard_at, with a whole record of the first minute. On a radio check " +
+			"the sending radio is in neither list.",
 		"hops_seen": links,
 		"reading": fmt.Sprintf("%d gateway radio(s) received it, %d were listening and did not, %d unknown. A radio that did not receive one packet "+
 			"has not lost its link: this is one packet at one moment. Names on a path are inferred from key prefixes and can be wrong; "+

@@ -55,7 +55,7 @@ func pktCopy(idx int, at time.Time, hash string, kind, route, hops, size int, pa
 //	a DM       same moment, flooded: A and B.
 //	a trace, a request, an ack, a path: A.
 //	an advert  not flooded, B alone at t+2min.
-//	the text's hash again at t+10min: A alone.
+//	the text's hash again at t+15min: A alone.
 //	a check    B sent it at t+20min, A heard it one hop out.
 //
 // A, B, E listen 11:00 to 12:00 whole; G too but lost a record; D listened
@@ -92,7 +92,7 @@ func pktFixture(t *testing.T) (*Service, *GridServer, time.Time) {
 			pktCopy(4, at, "7200000000000000", 0, 1, 1, 2, "51e2"),
 			pktCopy(5, at, "7300000000000000", 3, 1, 1, 2, "51e2"),
 			pktCopy(6, at, "7400000000000000", 8, 1, 1, 2, "51e2"),
-			pktCopy(7, at.Add(10*time.Minute), pktHashText, 5, 1, 0, 0, ""),
+			pktCopy(7, at.Add(15*time.Minute), pktHashText, 5, 1, 0, 0, ""),
 			pktCopy(8, at.Add(20*time.Minute+time.Second), pktHashCheck, 5, 1, 1, 2, "51e2")),
 		win(dlvB, h, base, 0,
 			pktCopy(0, at.Add(time.Second), pktHashText, 5, 1, 0, 0, ""),
@@ -137,8 +137,8 @@ func TestListMeshPackets(t *testing.T) {
 	assert.Equal(t, "Gateway B", check.GetCheck().GetSender().GetName())
 	assert.Equal(t, int32(1), check.GetMaxHops().GetValue())
 
-	assert.Equal(t, pktHashText, again.GetHash(), "the same hash ten minutes on is another packet")
-	assert.True(t, again.GetFirstHeardAt().AsTime().Equal(at.Add(10*time.Minute)))
+	assert.Equal(t, pktHashText, again.GetHash(), "the same hash more than ten minutes on is another packet")
+	assert.True(t, again.GetFirstHeardAt().AsTime().Equal(at.Add(15*time.Minute)))
 	assert.Equal(t, int32(1), again.GetReceivers())
 	assert.Nil(t, again.GetCheck())
 
@@ -179,11 +179,14 @@ func TestListMeshPackets(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, two.GetPackets(), 2)
 	assert.True(t, two.GetTruncated())
+	assert.False(t, two.GetScanLimited())
 	assert.Equal(t, pktHashCheck, two.Packets[0].GetHash())
-	rest, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{To: two.Packets[1].GetFirstHeardAt()})
+	rest, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{Before: two.GetNextBefore()})
 	require.NoError(t, err)
 	require.Len(t, rest.GetPackets(), 2)
 	assert.Equal(t, pktHashAdv, rest.Packets[0].GetHash())
+	assert.False(t, rest.GetTruncated())
+	assert.Empty(t, rest.GetNextBefore())
 
 	// A place keeps the packets one of its radios recorded: B shares no
 	// position, so the advert only B heard is in no place; the count of
@@ -202,7 +205,7 @@ func TestListMeshPackets(t *testing.T) {
 	assert.Equal(t, pktHashAdv, late.Packets[0].GetHash())
 
 	for _, bad := range []*gridv1.ListMeshPacketsRequest{
-		{From: timestamppb.New(base), To: timestamppb.New(base.Add(-time.Hour))}, {Kind: 9}, {Limit: -1}, {RadiusKm: 80},
+		{From: timestamppb.New(base), To: timestamppb.New(base.Add(-time.Hour))}, {Kind: 9}, {Limit: -1}, {RadiusKm: 80}, {Before: "yesterday"}, {Before: "12-zz"}, {Before: "-a100000000000000"},
 	} {
 		_, err := g.ListMeshPackets(rpcBG(), bad)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "%v", bad)
@@ -270,7 +273,7 @@ func TestGetMeshPacket(t *testing.T) {
 	// The newest of a reused hash by default; `at` anywhere in the minute.
 	newest, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashText})
 	require.NoError(t, err)
-	assert.True(t, newest.GetPacket().GetFirstHeardAt().AsTime().Equal(at.Add(10*time.Minute)))
+	assert.True(t, newest.GetPacket().GetFirstHeardAt().AsTime().Equal(at.Add(15*time.Minute)))
 	require.Len(t, newest.GetCopies(), 1)
 	assert.Equal(t, []string{dlvB, pktE}, pktIDs(newest.GetNotHeard()), "B was listening and has no copy of this one")
 	within, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: strings.ToUpper(pktHashText), At: timestamppb.New(at.Add(30 * time.Second))})
@@ -304,7 +307,8 @@ func TestGetMeshPacketNeverReturnsADirectPacket(t *testing.T) {
 		{Hash: pktHashDM},
 		{Hash: pktHashDM, At: timestamppb.New(at)},
 		{Hash: "7100000000000000"}, {Hash: "7200000000000000"}, {Hash: "7300000000000000"}, {Hash: "7400000000000000"},
-		{Hash: pktHashText, At: timestamppb.New(at.Add(5 * time.Minute))},
+		{Hash: pktHashText, At: timestamppb.New(at.Add(12 * time.Minute))},
+		{Hash: pktHashText, At: timestamppb.New(at.Add(-time.Second))},
 		{Hash: "not-a-hash"},
 	} {
 		_, err := g.GetMeshPacket(rpcBG(), req)
@@ -391,4 +395,168 @@ func TestMeshPacketsOverHTTP(t *testing.T) {
 	assert.Len(t, detail.NotHeard, 1)
 	assert.Equal(t, 404, getJSON(t, url+"/api/v1/mesh/packets/"+pktHashDM, nil))
 	assert.Equal(t, 400, getJSON(t, url+"/api/v1/mesh/packets?kind=direct", nil))
+}
+
+// Reproduced in review: a copy 61 s after the first, or 91 s after a check
+// (which reach counts as heard), made a second packet and named the late
+// radio as not having heard the first. A copy within ten minutes is the
+// packet arriving late: in copies, in receivers and maxHops, never in
+// notHeard; and a check is one packet.
+func TestMeshPacketLateCopiesAreThePacket(t *testing.T) {
+	s, g, at := pktFixture(t)
+	ctx := context.Background()
+	sent := at.Add(20 * time.Minute)
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		{Receiver: pktE, Boot: "z", Seq: 1, From: at, To: at.Add(5 * time.Minute), ReceivedAt: base,
+			Packets: []store.MeshHeardPacket{pktCopy(0, at.Add(61*time.Second), pktHashText, 5, 1, 4, 2, "51e251e251e251e2")}},
+		{Receiver: pktE, Boot: "z", Seq: 2, From: sent, To: sent.Add(5 * time.Minute), ReceivedAt: base,
+			Packets: []store.MeshHeardPacket{pktCopy(0, sent.Add(91*time.Second), pktHashCheck, 5, 1, 3, 2, "51e251e251e2")}},
+	})
+	require.NoError(t, err)
+
+	d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashText, At: timestamppb.New(at)})
+	require.NoError(t, err)
+	assert.Equal(t, int32(3), d.GetPacket().GetReceivers())
+	assert.Equal(t, int32(4), d.GetPacket().GetMaxHops().GetValue())
+	require.Len(t, d.GetCopies(), 3)
+	late := d.Copies[2]
+	assert.Equal(t, "meshcore:"+pktE, late.GetRadio().GetId())
+	assert.True(t, late.GetLate())
+	assert.True(t, late.GetHeardAt().AsTime().Equal(at.Add(61*time.Second)), "with the time it really came")
+	assert.False(t, d.Copies[0].GetLate())
+	assert.False(t, d.Copies[1].GetLate())
+	assert.Empty(t, d.GetNotHeard())
+	// The late copy's own time opens the same packet, not another.
+	same, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashText, At: late.GetHeardAt()})
+	require.NoError(t, err)
+	assert.True(t, same.GetPacket().GetFirstHeardAt().AsTime().Equal(at))
+	// Four hops in a row with one prefix: the link from the prefix to
+	// itself is kept, and marked.
+	var self *gridv1.MeshPacketLink
+	for _, l := range d.GetLinks() {
+		if l.GetSamePrefix() {
+			self = l
+		}
+	}
+	require.NotNil(t, self)
+	assert.Equal(t, "51e2", self.GetFrom().GetPrefix())
+	assert.Equal(t, "51e2", self.GetTo().GetPrefix())
+	assert.False(t, self.GetToReceiver())
+	assert.Equal(t, int32(3), self.GetCopies(), "the three times that copy shows it")
+
+	checks, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{Kind: gridv1.MeshPacketKind_RADIO_CHECK})
+	require.NoError(t, err)
+	require.Len(t, checks.GetPackets(), 1, "a check is one packet")
+	assert.Equal(t, int32(2), checks.Packets[0].GetReceivers())
+	assert.Equal(t, int32(3), checks.Packets[0].GetMaxHops().GetValue())
+	chk, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashCheck})
+	require.NoError(t, err)
+	assert.True(t, chk.GetPacket().GetFirstHeardAt().AsTime().Equal(sent.Add(time.Second)))
+	assert.Empty(t, chk.GetNotHeard(), "E heard it 91 s on, as reach says")
+	// And reach does say so: the two answers come from the same bounds.
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base.Add(time.Minute))
+	require.NoError(t, err)
+	res, err := s.Store.MeshCheckResultsBetween(ctx, sent.Add(-time.Minute), sent.Add(time.Minute))
+	require.NoError(t, err)
+	reach := map[string]store.MeshCheckOutcome{}
+	for _, r := range res {
+		reach[r.Receiver] = r.Outcome
+	}
+	assert.Equal(t, store.MeshCheckHeard, reach[pktE])
+	assert.Equal(t, store.MeshCheckHeard, reach[dlvA])
+}
+
+// A check's sender is not a receiver of its own check, as in reach: its
+// record of an echo is in no copy, count, link or first-heard time.
+func TestMeshPacketCheckSenderEchoIsLeftOut(t *testing.T) {
+	s, g, at := pktFixture(t)
+	sent := at.Add(20 * time.Minute)
+	_, _, err := s.Store.InsertMeshHeard(context.Background(), []store.MeshHeardWindow{{Receiver: dlvB, Boot: "z", Seq: 1, From: sent, To: sent.Add(time.Minute), ReceivedAt: base,
+		Packets: []store.MeshHeardPacket{pktCopy(0, sent.Add(500*time.Millisecond), pktHashCheck, 5, 1, 1, 2, "8822")}}})
+	require.NoError(t, err)
+	d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashCheck})
+	require.NoError(t, err)
+	assert.Equal(t, "meshcore:"+dlvB, d.GetPacket().GetCheck().GetSender().GetId())
+	assert.Equal(t, int32(1), d.GetPacket().GetReceivers())
+	assert.True(t, d.GetPacket().GetFirstHeardAt().AsTime().Equal(sent.Add(time.Second)), "A's copy, not the echo half a second in")
+	require.Len(t, d.GetCopies(), 1)
+	assert.Equal(t, "meshcore:"+dlvA, d.Copies[0].GetRadio().GetId())
+	require.Len(t, d.GetLinks(), 1)
+	assert.Equal(t, "51e2", d.Links[0].GetFrom().GetPrefix())
+	for _, n := range append(pktIDs(d.GetNotHeard()), pktIDs(d.GetUnknown())...) {
+		assert.NotEqual(t, dlvB, n)
+	}
+	// The echo's own time finds no packet of its own either.
+	list, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{Kind: gridv1.MeshPacketKind_RADIO_CHECK})
+	require.NoError(t, err)
+	require.Len(t, list.GetPackets(), 1)
+	assert.Equal(t, int32(1), list.Packets[0].GetReceivers())
+}
+
+// A prefix whose only known carrier is forgotten or retired answers exactly
+// like a prefix nobody carries (an unreadable event is never in the catalog
+// either: meshPacketCatalog drops that list).
+func TestMeshPacketHiddenCarrierIsAnUnknownPrefix(t *testing.T) {
+	s, g, at := pktFixture(t)
+	ctx := context.Background()
+	hidden := pktRepeater(t, s, "9911", "5", "Hidden")
+	s.Cfg.Grid.Meshcore.HeardForget = append(s.Cfg.Grid.Meshcore.HeardForget, hidden)
+	gone := pktRepeater(t, s, "9922", "5", "Gone")
+	s.Cfg.Grid.Meshcore.Retired = append(s.Cfg.Grid.Meshcore.Retired, config.MeshcoreRetiredNode{Key: gone})
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "z", Seq: 1, From: at, To: at.Add(time.Minute), ReceivedAt: base,
+		Packets: []store.MeshHeardPacket{pktCopy(0, at.Add(30*time.Second), "f600000000000000", 5, 1, 4, 2, "991199227777"+dlvF[:4])}}})
+	require.NoError(t, err)
+	d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: "f600000000000000"})
+	require.NoError(t, err)
+	require.Len(t, d.Copies[0].GetPath(), 4)
+	for _, h := range d.Copies[0].GetPath() {
+		assert.Nil(t, h.GetNode(), h.GetPrefix())
+		assert.Equal(t, int32(0), h.GetCandidates(), "%s: the same as 7777, which nobody carries", h.GetPrefix())
+	}
+}
+
+// Reproduced in review: two packets first heard in the same millisecond,
+// cut by the limit, and the second was never seen. nextBefore carries the
+// hash.
+func TestListMeshPacketsPagesThroughATie(t *testing.T) {
+	s, g, _ := pktFixture(t)
+	t0 := base.Add(-30 * time.Second)
+	_, _, err := s.Store.InsertMeshHeard(context.Background(), []store.MeshHeardWindow{{Receiver: dlvA, Boot: "z", Seq: 1, From: t0.Add(-time.Second), To: t0.Add(time.Second), ReceivedAt: base,
+		Packets: []store.MeshHeardPacket{pktCopy(0, t0, "f700000000000000", 5, 1, 0, 0, ""), pktCopy(1, t0, "f800000000000000", 5, 1, 0, 0, "")}}})
+	require.NoError(t, err)
+	var seen []string
+	req := &gridv1.ListMeshPacketsRequest{Limit: 1}
+	for i := 0; i < 20; i++ {
+		l, err := g.ListMeshPackets(rpcBG(), req)
+		require.NoError(t, err)
+		for _, p := range l.GetPackets() {
+			seen = append(seen, p.GetHash())
+		}
+		if !l.GetTruncated() {
+			break
+		}
+		require.NotEmpty(t, l.GetNextBefore())
+		req = &gridv1.ListMeshPacketsRequest{Limit: 1, Before: l.GetNextBefore()}
+	}
+	assert.Equal(t, []string{"f700000000000000", "f800000000000000", pktHashCheck, pktHashText, pktHashAdv, pktHashText}, seen)
+}
+
+// A radio that has had no hour on record for more than 7 days is not
+// listed as unknown for ever; and with nothing pruned, `from` stops at the
+// retention, not at the year 1.
+func TestMeshPacketUnknownAndFromHaveALimit(t *testing.T) {
+	s, g, at := pktFixture(t)
+	const old = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+	dlvNode(t, s, old, "Gateway Long Gone")
+	long := base.Add(-9 * 24 * time.Hour)
+	dlvRoll(t, s, base.Add(time.Minute), store.MeshHeardWindow{Receiver: old, Boot: "b", Seq: 1, From: long, To: long.Add(time.Hour), ReceivedAt: long})
+	d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: pktHashText, At: timestamppb.New(at)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{pktD, pktG}, pktIDs(d.GetUnknown()))
+	assert.Equal(t, []string{pktE}, pktIDs(d.GetNotHeard()))
+
+	list, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{From: timestamppb.New(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)), Limit: 500})
+	require.NoError(t, err)
+	assert.True(t, list.GetFrom().AsTime().Equal(base.Add(time.Minute).Add(-7*24*time.Hour)))
+	assert.Len(t, list.GetPackets(), 4)
 }

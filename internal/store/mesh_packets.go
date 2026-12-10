@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 )
@@ -15,9 +16,19 @@ import (
 // has left (grid.meshcore.heardRetention) and includes records of the hour
 // in progress as they arrive.
 //
-// A packet is the copies of one hash within heardCopyWindow of the first:
-// the grouping the origin split uses (mesh_heard_origin.go). The same hash
-// heard again later is another packet.
+// A packet is the copies of one hash from the first to MeshPacketLate (ten
+// minutes) after it: groupPackets, the one function both reads group with.
+// Ten minutes and not the sixty seconds the hourly figures use, because
+// this says of each radio whether it got the packet, and the radio checks
+// (mesh_checks.go) already answer that question with ten minutes: a copy
+// that arrives two minutes on, through a slow repeater, is the packet
+// arriving late and must not read as a radio that did not hear it. The
+// same hash heard again after that is another packet.
+//
+// A radio check is one packet whatever its copies' spread: the copies from
+// meshCheckEarly before the send to meshCheckLate after it, which is what
+// reach counts as heard, LESS the sender's own (a radio is not a receiver
+// of its own check; its record of an echo is evidence of the hash only).
 //
 // ONLY BROADCAST KINDS ARE EVER RETURNED (MeshKindIsBroadcast). A packet
 // addressed to one node (a direct text, a request or its response, an ack,
@@ -50,6 +61,16 @@ func MeshKindIsBroadcast(kind int) bool {
 	return false
 }
 
+// MeshPacketLate is how long after its first copy a record of the same hash
+// is still the same packet, and MeshPacketListen how long from the first
+// copy a radio must have gone on listening to be said not to have received
+// it: the radio checks' two bounds (meshCheckLate, meshCheckListen), shared
+// so the two answers to "did this radio get it" cannot drift apart.
+const (
+	MeshPacketLate   = meshCheckLate
+	MeshPacketListen = meshCheckListen
+)
+
 // MeshPacketCopy is one record of a packet at one receiver.
 type MeshPacketCopy struct {
 	Receiver string
@@ -58,16 +79,18 @@ type MeshPacketCopy struct {
 	Route    int
 	Hops     int
 	// HashSize is the bytes per hop of Path (hex, Hops*HashSize bytes).
-	// Both are empty on a copy read for a list.
 	HashSize int
 	Path     string
 	SNR      float64
 	RSSI     int
 }
 
-// MeshPacket is a packet and its records, oldest first.
+// MeshPacket is a packet and its records, oldest first; never empty.
 type MeshPacket struct {
-	Hash   string
+	Hash string
+	// Check is set when the packet is one of SIERRA's radio checks. Its
+	// sender's own records are not among Copies.
+	Check  *MeshCheck
 	Copies []MeshPacketCopy
 }
 
@@ -78,224 +101,477 @@ func (p MeshPacket) FirstHeardAt() time.Time { return p.Copies[0].HeardAt }
 func (p MeshPacket) Kind() int  { return p.Copies[0].Kind }
 func (p MeshPacket) Route() int { return p.Copies[0].Route }
 
-// meshPacketChunk is how many raw rows one read of the list takes (a
-// variable so a test can make a page span several reads).
-var meshPacketChunk = 5000
+// until is the last moment a record of the hash belongs to the packet.
+func (p MeshPacket) until() time.Time {
+	if p.Check != nil {
+		return p.Check.SentAt.Add(meshCheckLate)
+	}
+	return p.FirstHeardAt().Add(MeshPacketLate)
+}
 
-// clusterPackets groups copies (any order) into packets, newest first.
-func clusterPackets(copies map[string][]MeshPacketCopy) []MeshPacket {
+// groupPackets cuts every record held of one hash, with the radio checks
+// that have that hash, into packets, oldest first. It is the only place a
+// packet is defined: the list and the detail both call it on ALL the
+// records of the hash, so a packet the list names is the packet the detail
+// opens.
+func groupPackets(hash string, copies []MeshPacketCopy, checks []MeshCheck) []MeshPacket {
+	sort.SliceStable(copies, func(i, j int) bool { return copies[i].HeardAt.Before(copies[j].HeardAt) })
+	sort.SliceStable(checks, func(i, j int) bool {
+		if !checks[i].SentAt.Equal(checks[j].SentAt) {
+			return checks[i].SentAt.Before(checks[j].SentAt)
+		}
+		return checks[i].ID < checks[j].ID
+	})
+	taken := make([]bool, len(copies))
 	var out []MeshPacket
-	for hash, cs := range copies {
-		sort.SliceStable(cs, func(i, j int) bool { return cs[i].HeardAt.Before(cs[j].HeardAt) })
-		for start := 0; start < len(cs); {
-			end := start + 1
-			for end < len(cs) && cs[end].HeardAt.Sub(cs[start].HeardAt).Milliseconds() <= heardCopyWindow {
-				end++
+	for i := range checks {
+		c := checks[i]
+		lo, hi := c.SentAt.Add(-meshCheckEarly), c.SentAt.Add(meshCheckLate)
+		var cs []MeshPacketCopy
+		for j, cp := range copies {
+			if taken[j] || cp.HeardAt.Before(lo) || cp.HeardAt.After(hi) {
+				continue
 			}
-			out = append(out, MeshPacket{Hash: hash, Copies: cs[start:end]})
-			start = end
+			taken[j] = true
+			if cp.Receiver != c.Sender {
+				cs = append(cs, cp)
+			}
+		}
+		if len(cs) > 0 {
+			out = append(out, MeshPacket{Hash: hash, Check: &c, Copies: cs})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if a, b := out[i].FirstHeardAt(), out[j].FirstHeardAt(); !a.Equal(b) {
-			return a.After(b)
+	var cur []MeshPacketCopy
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, MeshPacket{Hash: hash, Copies: cur})
+			cur = nil
 		}
-		return out[i].Hash < out[j].Hash
-	})
+	}
+	for j, cp := range copies {
+		if taken[j] {
+			continue
+		}
+		if len(cur) > 0 && cp.HeardAt.Sub(cur[0].HeardAt) > MeshPacketLate {
+			flush()
+		}
+		cur = append(cur, cp)
+	}
+	flush()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].FirstHeardAt().Before(out[j].FirstHeardAt()) })
 	return out
 }
 
-// MeshPackets returns the broadcast packets first recorded in [from, to)
-// by any of the given receivers, newest first, at most limit of them; the
-// second result says there were more. kinds narrows the payload types (nil:
-// every broadcast kind; a kind that is not a broadcast is ignored). keep,
-// when set, chooses among the packets (a place's receivers): it is given
-// each packet with every copy the given receivers recorded.
-//
-// It walks the record backwards from to in chunks and stops once limit
-// packets are settled, so a page of a busy day reads a few thousand rows;
-// a filter that matches little reads the whole window. One snapshot.
-//
-// The grouping is made over what was read. A hash recorded again and again
-// less than a window apart for longer than a window (nothing a flood does)
-// could be cut into packets differently by a read that starts elsewhere.
-func (s *Store) MeshPackets(ctx context.Context, from, to time.Time, kinds []int, receivers []string, keep func(MeshPacket) bool, limit int) ([]MeshPacket, bool, error) {
-	var ks []int64
-	for _, k := range meshBroadcastKinds {
-		if len(kinds) == 0 {
-			ks = append(ks, k)
+// loadPackets reads every record the given receivers hold of the hashes,
+// and the hashes' radio checks, and groups them. rows is how many records
+// it read.
+func loadPackets(ctx context.Context, db heardQuerier, hashes, receivers []string) (packets []MeshPacket, rows int, err error) {
+	if len(hashes) == 0 || len(receivers) == 0 {
+		return nil, 0, nil
+	}
+	r, err := db.QueryContext(ctx, `
+		SELECT hash, heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard
+		WHERE hash = ANY($1) AND kind = ANY($2) AND receiver = ANY($3)`, hashes, meshBroadcastKinds, receivers)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: reading heard packets: %w", err)
+	}
+	copies := map[string][]MeshPacketCopy{}
+	for r.Next() {
+		var c MeshPacketCopy
+		var hash string
+		var ms int64
+		if err := r.Scan(&hash, &ms, &c.Kind, &c.Route, &c.Hops, &c.HashSize, &c.Path, &c.SNR, &c.RSSI, &c.Receiver); err != nil {
+			r.Close()
+			return nil, 0, fmt.Errorf("store: scanning a heard packet: %w", err)
 		}
-		for _, want := range kinds {
+		c.HeardAt = time.UnixMilli(ms).UTC()
+		copies[hash] = append(copies[hash], c)
+		rows++
+	}
+	if err := r.Close(); err != nil {
+		return nil, 0, fmt.Errorf("store: reading heard packets: %w", err)
+	}
+	if err := r.Err(); err != nil {
+		return nil, 0, fmt.Errorf("store: reading heard packets: %w", err)
+	}
+	if len(copies) == 0 {
+		return nil, rows, nil
+	}
+	r, err = db.QueryContext(ctx, `SELECT id, sender, sent_at, hash, channel FROM mesh_checks WHERE hash = ANY($1)`, hashes)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store: reading the packets' radio checks: %w", err)
+	}
+	checks := map[string][]MeshCheck{}
+	for r.Next() {
+		var c MeshCheck
+		var ms int64
+		if err := r.Scan(&c.ID, &c.Sender, &ms, &c.Hash, &c.Channel); err != nil {
+			r.Close()
+			return nil, 0, fmt.Errorf("store: scanning a radio check: %w", err)
+		}
+		c.SentAt = time.UnixMilli(ms).UTC()
+		checks[c.Hash] = append(checks[c.Hash], c)
+	}
+	if err := r.Close(); err != nil {
+		return nil, 0, fmt.Errorf("store: reading the packets' radio checks: %w", err)
+	}
+	if err := r.Err(); err != nil {
+		return nil, 0, fmt.Errorf("store: reading the packets' radio checks: %w", err)
+	}
+	for hash, cs := range copies {
+		packets = append(packets, groupPackets(hash, cs, checks[hash])...)
+	}
+	return packets, rows, nil
+}
+
+// The list's bounds. meshPacketChunk is how many rows one read of one
+// stream takes; MeshPacketScanLimit how many records one request may read
+// in all (rows walked to find packets plus the packets' own records), which
+// bounds its time and its memory whatever the filter. Variables so a test
+// can make a page span several reads and reach the limit.
+var (
+	meshPacketChunk     = 500
+	MeshPacketScanLimit = 60000
+)
+
+// MeshPacketQuery selects a page of packets.
+type MeshPacketQuery struct {
+	// From and To bound FirstHeardAt: [From, To).
+	From, To time.Time
+	// Before, when BeforeMs is not 0, continues a list: only packets after
+	// (BeforeMs, BeforeHash) in the list's order (newest first, then hash).
+	BeforeMs   int64
+	BeforeHash string
+	// Kinds narrows the payload types (nil: every broadcast kind; a kind
+	// that is not a broadcast is dropped, not honoured).
+	Kinds []int
+	// ChecksOnly keeps radio checks alone; NoChecks leaves them out.
+	ChecksOnly, NoChecks bool
+	// Receivers are the radios whose records may be read at all.
+	Receivers []string
+	// Scope, when not nil, keeps the packets one of these radios recorded
+	// (a subset of Receivers). Empty: nothing.
+	Scope []string
+	Limit int
+}
+
+// MeshPacketPage is a page of packets, newest first.
+type MeshPacketPage struct {
+	Packets []MeshPacket
+	// More says the window holds packets after these; NextMs and NextHash
+	// are then the Before of the next page.
+	More     bool
+	NextMs   int64
+	NextHash string
+	// ScanLimited says the page was cut by MeshPacketScanLimit, not by
+	// Limit: it can be short, even empty, with More set.
+	ScanLimited bool
+}
+
+// packetStream is one index walk, newest first: a kind's records (of every
+// receiver that may be read, or of one), or the radio checks.
+type packetStream struct {
+	checks   bool
+	kind     int64
+	receiver string // "" : every receiver of the query
+	cursor   int64  // rows at or before it are still to read
+	done     bool
+}
+
+// MeshPackets returns a page of broadcast packets, newest first.
+//
+// Every filter is an index walk, so what is read is what is wanted and not
+// a window to pick from:
+//
+//   - by kind: mesh_heard_kind_heard_at, one stream a kind;
+//   - by place (Scope): mesh_heard_receiver_kind_heard_at, one stream a
+//     radio and kind, so a radio that recorded nothing costs one empty read;
+//   - radio checks: mesh_checks by send time, never the channel text.
+//
+// The streams are merged newest first. Each hash met is loaded whole (every
+// record of it, by mesh_heard_hash) and grouped by groupPackets, so the
+// packets are exactly the detail's. A packet is settled once every stream
+// has been read past it, and the walk stops at Limit+1 settled packets, at
+// the end of the window, or at MeshPacketScanLimit records (once past the
+// first ten minutes, so a page always moves the list on). One snapshot.
+func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketPage, error) {
+	var page MeshPacketPage
+	var kinds []int64
+	for _, k := range meshBroadcastKinds {
+		if len(q.Kinds) == 0 {
+			kinds = append(kinds, k)
+		}
+		for _, want := range q.Kinds {
 			if int64(want) == k {
-				ks = append(ks, k)
+				kinds = append(kinds, k)
 				break
 			}
 		}
 	}
-	if len(ks) == 0 || len(receivers) == 0 || limit <= 0 || !from.Before(to) {
-		return nil, false, nil
+	if len(kinds) == 0 || len(q.Receivers) == 0 || q.Limit <= 0 || !q.From.Before(q.To) || (q.Scope != nil && len(q.Scope) == 0) {
+		return page, nil
 	}
+	fromMs := q.From.UnixMilli()
+	newest := q.To.UnixMilli() - 1 // the newest FirstHeardAt wanted
+	if q.BeforeMs != 0 && q.BeforeMs < newest {
+		newest = q.BeforeMs
+	}
+	if newest < fromMs {
+		return page, nil
+	}
+	late, early := meshCheckLate.Milliseconds(), meshCheckEarly.Milliseconds()
+
+	// slack is how much later than a stream's cursor the first copy of a
+	// packet not met yet can be: none for a walk of the records themselves
+	// (a packet starts at or before each of its records), meshCheckLate
+	// for the checks (a check's packet starts after its send).
+	var streams []*packetStream
+	var slack int64
+	if q.ChecksOnly {
+		streams = []*packetStream{{checks: true, cursor: newest + early}}
+		slack = late
+	} else {
+		// A packet first heard by `newest` has records up to late after it
+		// (a check: early more).
+		top := newest + late + early
+		for _, k := range kinds {
+			if q.Scope == nil {
+				streams = append(streams, &packetStream{kind: k, cursor: top})
+				continue
+			}
+			for _, rx := range q.Scope {
+				streams = append(streams, &packetStream{kind: k, receiver: rx, cursor: top})
+			}
+		}
+	}
+	inScope := map[string]bool{}
+	for _, rx := range q.Scope {
+		inScope[rx] = true
+	}
+	wants := func(p MeshPacket) bool {
+		first := p.FirstHeardAt().UnixMilli()
+		switch {
+		case first < fromMs || first > newest:
+			return false
+		case q.BeforeMs != 0 && first == q.BeforeMs && p.Hash <= q.BeforeHash:
+			return false
+		case q.ChecksOnly && p.Check == nil, q.NoChecks && p.Check != nil:
+			return false
+		}
+		ok := false
+		for _, k := range kinds {
+			ok = ok || int64(p.Kind()) == k
+		}
+		if !ok {
+			return false
+		}
+		if q.Scope == nil {
+			return true
+		}
+		for _, c := range p.Copies {
+			if inScope[c.Receiver] {
+				return true
+			}
+		}
+		return false
+	}
+
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return nil, false, fmt.Errorf("store: reading heard packets: %w", err)
+		return page, fmt.Errorf("store: reading heard packets: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// One kind is an equality, which walks mesh_heard_kind_heard_at (0015)
-	// in time order; several walk mesh_heard_heard_at and pass over the
-	// rest.
-	kindIs, kindArg := "kind = ANY($3)", any(ks)
-	if len(ks) == 1 {
-		kindIs, kindArg = "kind = $3", any(ks[0])
-	}
-	fromMs, toMs := from.UnixMilli(), to.UnixMilli()
-	// A copy up to the window after `to` belongs to a packet first heard
-	// before it; one up to the window before `from` says a packet heard
-	// just after `from` did not start there.
-	stop := fromMs - heardCopyWindow
-	cursor := toMs + heardCopyWindow // rows at or before it are still to read
-	copies := map[string][]MeshPacketCopy{}
-	read, next := 0, 1
-	// settled returns the packets that cannot change by reading further
-	// back: first heard more than a window after the oldest row read.
-	settled := func(readTo int64) []MeshPacket {
-		var out []MeshPacket
-		for _, p := range clusterPackets(copies) {
-			first := p.FirstHeardAt().UnixMilli()
-			if first < fromMs || first >= toMs || first <= readTo+heardCopyWindow {
-				continue
+	read := func(st *packetStream, limit int) (hashes []string, ats []int64, err error) {
+		var rows *sql.Rows
+		switch {
+		case st.checks:
+			rows, err = tx.QueryContext(ctx, `
+				SELECT hash, sent_at FROM mesh_checks WHERE sent_at <= $1 AND sent_at >= $2
+				ORDER BY sent_at DESC LIMIT $3`, st.cursor, fromMs-late, limit)
+		case st.receiver != "":
+			rows, err = tx.QueryContext(ctx, `
+				SELECT hash, heard_at FROM mesh_heard WHERE receiver = $1 AND kind = $2 AND heard_at <= $3 AND heard_at >= $4
+				ORDER BY heard_at DESC LIMIT $5`, st.receiver, st.kind, st.cursor, fromMs, limit)
+		default:
+			rows, err = tx.QueryContext(ctx, `
+				SELECT hash, heard_at FROM mesh_heard WHERE kind = $1 AND heard_at <= $2 AND heard_at >= $3 AND receiver = ANY($4)
+				ORDER BY heard_at DESC LIMIT $5`, st.kind, st.cursor, fromMs, q.Receivers, limit)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("store: walking heard packets: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h string
+			var at int64
+			if err := rows.Scan(&h, &at); err != nil {
+				return nil, nil, fmt.Errorf("store: scanning a heard packet: %w", err)
 			}
-			if keep == nil || keep(p) {
-				out = append(out, p)
+			hashes, ats = append(hashes, h), append(ats, at)
+		}
+		return hashes, ats, rows.Err()
+	}
+
+	seen := map[string]bool{}
+	var found []MeshPacket
+	scanned := 0
+	// settledAfter is the time after which every wanted packet is in found.
+	settledAfter := func() int64 {
+		at := int64(math.MinInt64)
+		for _, st := range streams {
+			if !st.done && st.cursor > at {
+				at = st.cursor
 			}
 		}
-		return out
+		if at == math.MinInt64 {
+			return at
+		}
+		return at + slack
 	}
 	for {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT hash, heard_at, kind, route, hops, receiver FROM mesh_heard
-			WHERE heard_at <= $1 AND heard_at >= $2 AND `+kindIs+` AND receiver = ANY($4)
-			ORDER BY heard_at DESC LIMIT $5`, cursor, stop, kindArg, receivers, meshPacketChunk)
-		if err != nil {
-			return nil, false, fmt.Errorf("store: reading heard packets: %w", err)
-		}
-		type row struct {
-			hash string
-			at   int64
-			c    MeshPacketCopy
-		}
-		var chunk []row
-		for rows.Next() {
-			var r row
-			if err := rows.Scan(&r.hash, &r.at, &r.c.Kind, &r.c.Route, &r.c.Hops, &r.c.Receiver); err != nil {
-				rows.Close()
-				return nil, false, fmt.Errorf("store: scanning a heard packet: %w", err)
+		var st *packetStream
+		for _, c := range streams {
+			if !c.done && (st == nil || c.cursor > st.cursor) {
+				st = c
 			}
-			r.c.HeardAt = time.UnixMilli(r.at).UTC()
-			chunk = append(chunk, r)
 		}
-		if err := rows.Close(); err != nil {
-			return nil, false, fmt.Errorf("store: reading heard packets: %w", err)
+		if st == nil {
+			break
 		}
-		full := len(chunk) == meshPacketChunk
-		readTo := stop - heardCopyWindow - 1 // everything down to stop is read
-		if full {
+		limit := meshPacketChunk
+		hashes, ats, err := read(st, limit)
+		if err != nil {
+			return page, err
+		}
+		for len(hashes) == limit && ats[0] == ats[len(ats)-1] && limit < MeshPacketScanLimit {
+			// A whole chunk at one millisecond: take more, so the
+			// millisecond is never split between two reads.
+			limit *= 4
+			if hashes, ats, err = read(st, limit); err != nil {
+				return page, err
+			}
+		}
+		if len(hashes) < limit {
+			st.done = true
+		} else {
 			// The chunk may end inside a millisecond: leave that one for
 			// the next read, which takes it whole.
-			last := chunk[len(chunk)-1].at
-			n := len(chunk)
-			for n > 0 && chunk[n-1].at == last {
+			last := ats[len(ats)-1]
+			n := len(ats)
+			for n > 0 && ats[n-1] == last {
 				n--
 			}
 			if n == 0 {
-				// A whole chunk stamped the same millisecond: read that
-				// millisecond without a limit rather than loop on it.
-				return nil, false, fmt.Errorf("store: reading heard packets: more than %d records at one millisecond", meshPacketChunk)
+				// More records at one millisecond than a request may
+				// read: take what was read and move on.
+				n, last = len(ats), last-1
 			}
-			chunk = chunk[:n]
-			cursor = last
-			readTo = last + 1
+			hashes, st.cursor = hashes[:n], last
 		}
-		for _, r := range chunk {
-			copies[r.hash] = append(copies[r.hash], r.c)
-		}
-		if !full {
-			out := settled(readTo)
-			if len(out) > limit {
-				return out[:limit], true, nil
+		scanned += len(hashes)
+		var fresh []string
+		for _, h := range hashes {
+			if !seen[h] {
+				seen[h] = true
+				fresh = append(fresh, h)
 			}
-			return out, false, nil
 		}
-		// Grouping everything read so far costs by its size: do it each
-		// time the rows read have doubled, not after every chunk, so a
-		// filter that keeps little does not make the walk quadratic.
-		read += len(chunk)
-		if read < next {
-			continue
+		packets, rows, err := loadPackets(ctx, tx, fresh, q.Receivers)
+		if err != nil {
+			return page, err
 		}
-		next = read * 2
-		if out := settled(readTo); len(out) > limit {
-			return out[:limit], true, nil
+		scanned += rows
+		for _, p := range packets {
+			if wants(p) {
+				found = append(found, p)
+			}
+		}
+		after := settledAfter()
+		settled := 0
+		for _, p := range found {
+			if p.FirstHeardAt().UnixMilli() > after {
+				settled++
+			}
+		}
+		if settled > q.Limit {
+			break
+		}
+		// The limit stops the walk only once it has got somewhere: every
+		// stream read past the newest packet wanted, so the next page
+		// starts further back than this one did. (That much is always
+		// read: ten minutes of each stream, the length of a packet.)
+		if scanned >= MeshPacketScanLimit && after < newest {
+			page.ScanLimited = true
+			break
 		}
 	}
+	after := settledAfter()
+	sort.Slice(found, func(i, j int) bool {
+		if a, b := found[i].FirstHeardAt(), found[j].FirstHeardAt(); !a.Equal(b) {
+			return a.After(b)
+		}
+		return found[i].Hash < found[j].Hash
+	})
+	n := 0
+	for n < len(found) && found[n].FirstHeardAt().UnixMilli() > after {
+		n++
+	}
+	found = found[:n]
+	switch {
+	case len(found) > q.Limit:
+		found = found[:q.Limit]
+		page.More, page.ScanLimited = true, false
+		page.NextMs, page.NextHash = found[len(found)-1].FirstHeardAt().UnixMilli(), found[len(found)-1].Hash
+	case page.ScanLimited:
+		// Everything after `after` is here; the rest is from there on.
+		page.More, page.NextMs, page.NextHash = true, after, ""
+	}
+	page.Packets = found
+	return page, nil
 }
 
 // MeshPacketByHash returns one broadcast packet by its hash with every
-// field of every copy the given receivers recorded: the newest packet of
-// that hash, or with at set the one whose copies span it (from its first
-// copy to heardCopyWindow after). ErrNotFound when there is none, which is
-// also the answer for a hash that exists and is not a broadcast: the two
-// must not be told apart.
+// record the given receivers hold of it: the newest packet of that hash,
+// or with at set the one at covers (from its first copy to the last moment
+// a record still belongs to it, so any copy's time opens it). ErrNotFound
+// when there is none, which is also the answer for a hash that exists and
+// is not a broadcast: the two must not be told apart.
 func (s *Store) MeshPacketByHash(ctx context.Context, hash string, at time.Time, receivers []string) (MeshPacket, error) {
-	if len(receivers) == 0 {
-		return MeshPacket{}, ErrNotFound
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard
-		WHERE hash = $1 AND kind = ANY($2) AND receiver = ANY($3)`, hash, meshBroadcastKinds, receivers)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return MeshPacket{}, fmt.Errorf("store: reading a heard packet: %w", err)
 	}
-	defer rows.Close()
-	copies := map[string][]MeshPacketCopy{}
-	for rows.Next() {
-		var c MeshPacketCopy
-		var ms int64
-		if err := rows.Scan(&ms, &c.Kind, &c.Route, &c.Hops, &c.HashSize, &c.Path, &c.SNR, &c.RSSI, &c.Receiver); err != nil {
-			return MeshPacket{}, fmt.Errorf("store: scanning a heard packet: %w", err)
-		}
-		c.HeardAt = time.UnixMilli(ms).UTC()
-		copies[hash] = append(copies[hash], c)
+	defer func() { _ = tx.Rollback() }()
+	packets, _, err := loadPackets(ctx, tx, []string{hash}, receivers)
+	if err != nil {
+		return MeshPacket{}, err
 	}
-	if err := rows.Err(); err != nil {
-		return MeshPacket{}, fmt.Errorf("store: reading a heard packet: %w", err)
-	}
-	for _, p := range clusterPackets(copies) { // newest first
-		if at.IsZero() {
-			return p, nil
-		}
-		if d := at.Sub(p.FirstHeardAt()).Milliseconds(); d >= 0 && d <= heardCopyWindow {
+	for i := len(packets) - 1; i >= 0; i-- { // newest first
+		p := packets[i]
+		if at.IsZero() || (!at.Before(p.FirstHeardAt()) && !at.After(p.until())) {
 			return p, nil
 		}
 	}
 	return MeshPacket{}, ErrNotFound
 }
 
-// MeshHeardListening says, for each receiver with a stretch of listening
-// that touches [from, to], whether its record of that time is whole: one
-// stretch (or several that join) covers all of it and none that touches it
-// lost a record. A receiver that is absent, or false, was not listening
-// through it or cannot say what it missed: unknown, never "did not hear".
-// It is the radio checks' rule for a miss (ComputeMeshCheckResults).
-func (s *Store) MeshHeardListening(ctx context.Context, from, to time.Time) (map[string]bool, error) {
-	lo, hi := from.UnixMilli(), to.UnixMilli()
+// MeshPacketListening says, for each receiver with a stretch of listening
+// that touches the MeshPacketListen from first, whether its record of that
+// time is whole: its stretches, joined, cover all of it and none that lost
+// a record overlaps it. This is the test ComputeMeshCheckResults applies
+// from a check's send time before it calls a check missed, on the same
+// constant. A receiver that is absent, or false, was not listening through
+// it or cannot say what it missed: unknown, never "did not hear".
+func (s *Store) MeshPacketListening(ctx context.Context, first time.Time) (map[string]bool, error) {
+	lo, hi := first.UnixMilli(), first.Add(MeshPacketListen).UnixMilli()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT receiver, from_at, to_at, lost FROM mesh_heard_windows WHERE to_at >= $1 AND from_at <= $2`, lo, hi)
 	if err != nil {
 		return nil, fmt.Errorf("store: reading heard windows: %w", err)
 	}
 	defer rows.Close()
-	spans, lossy := map[string][][2]int64{}, map[string]bool{}
+	spans, lossy := map[string][][2]int64{}, map[string][][2]int64{}
 	for rows.Next() {
 		var rx string
 		var f, t int64
@@ -303,11 +579,14 @@ func (s *Store) MeshHeardListening(ctx context.Context, from, to time.Time) (map
 		if err := rows.Scan(&rx, &f, &t, &lost); err != nil {
 			return nil, fmt.Errorf("store: scanning a heard window: %w", err)
 		}
+		if _, ok := spans[rx]; !ok {
+			spans[rx] = nil
+		}
 		if t > f {
 			spans[rx] = append(spans[rx], [2]int64{f, t})
 		}
 		if lost > 0 {
-			lossy[rx] = true
+			lossy[rx] = append(lossy[rx], [2]int64{f, t})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -315,7 +594,7 @@ func (s *Store) MeshHeardListening(ctx context.Context, from, to time.Time) (map
 	}
 	out := make(map[string]bool, len(spans))
 	for rx, sp := range spans {
-		out[rx] = !lossy[rx] && spanCovers(mergeSpans(sp), lo, hi)
+		out[rx] = spanCovers(mergeSpans(sp), lo, hi) && !spansOverlap(mergeSpans(lossy[rx]), [][2]int64{{lo, hi}})
 	}
 	return out, nil
 }

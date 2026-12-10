@@ -2498,9 +2498,16 @@ service GridService {
   // This reads the raw record, which is kept about 7 days
   // (`keptSince` says from when), not the hourly figures: `from` is moved
   // up to `keptSince`, and the newest entries can still gain receivers as
-  // late records arrive. A packet is the copies of one hash recorded within
-  // 60 seconds of the first; the same hash heard again later is another
-  // entry.
+  // late records arrive. A packet is the copies of one hash recorded from
+  // the first up to 10 minutes after it (the bound `reach` uses for a radio
+  // check being heard); the same hash heard again after that is another
+  // entry. A radio check is one entry: the copies from 2 seconds before its
+  // send to 10 minutes after, without the sending radio's own.
+  //
+  // Paging: when `truncated`, pass `nextBefore` back as `before` with the
+  // same other parameters. One request reads a bounded number of records,
+  // so a page can hold fewer than `limit` entries, or none, and still be
+  // `truncated` (`scanLimited` says so): keep following `nextBefore`.
   //
   // Only listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh
   // node the Grid holds, not retired, not asked to be left out), and a
@@ -2511,11 +2518,15 @@ service GridService {
       tags: "Mesh"
       responses: {
         key: "400"
-        value: {description: "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; or `radiusKm` outside 0 to 50."}
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; or `radiusKm` outside 0 to 50."}
       }
       responses: {
         key: "404"
         value: {description: "NOT_FOUND: unknown `place`."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window."}
       }
     };
   }
@@ -2525,18 +2536,23 @@ service GridService {
   // which path, which were listening and did not, and for which nothing can
   // be said.
   //
-  // `copies` is one entry per radio that received it. `notHeard` are radios
-  // whose record covers the minute from the first copy and has no copy:
-  // they were listening and did not receive it. `unknown` are radios that
-  // were not listening then, or whose record of that minute is incomplete:
+  // `copies` is one entry per radio that received it, at any time in the
+  // 10 minutes from the first copy: a copy that arrives minutes later,
+  // through a slow repeater, is the packet arriving `late`, not another
+  // packet and not a miss. `notHeard` are radios with no copy in those 10
+  // minutes whose record covers the minute from the first copy whole: they
+  // were listening and did not receive it. That is the rule `reach` applies
+  // to a radio check, with the same bounds. `unknown` are radios that were
+  // not listening then, or whose record of that minute is incomplete:
   // **never read `unknown` as missed**.
   //
   // A `path` lists the repeaters a copy came through, first repeater first,
   // each as the key prefix the packet carries (1 to 3 bytes). A prefix is
   // named as a node only when exactly one known repeater carries it and it
   // is at least 2 bytes; otherwise `candidates` says how many known nodes
-  // share it. A name is an inference: a repeater the Grid has never
-  // catalogued can share a prefix with one it knows. `links` are the hops
+  // share it. A name is an inference: a repeater the Grid does not publish
+  // (never catalogued, retired, or left out at its operator's request) can
+  // share a prefix with one it does. `links` are the hops
   // those paths show, for drawing which nodes passed the packet to which.
   //
   // **The sender is not known and is never guessed.** A path starts at the
@@ -2604,25 +2620,38 @@ message ListMeshPacketsRequest {
   MeshPacketKind kind = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"CHANNEL_TEXT\""}];
   // Most entries to return. Default 100, at most 500 (more is read as 500).
   int32 limit = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "100"}];
+  // Continue a list: the `nextBefore` of the page before, with the same
+  // other parameters. Only entries after that point in the list's order
+  // (newest first, then by hash) are returned, so entries first heard in
+  // the same millisecond are neither repeated nor skipped.
+  string before = 7;
 }
 
 // MeshPacketList is a page of packets, newest first.
 message MeshPacketList {
-  // Start of what the answer covers: the requested start, or `keptSince`
-  // when that is later.
+  // Start of what the answer covers: the requested start, or where the
+  // raw record starts when that is later (`keptSince`; before anything
+  // has been removed, the retention before now).
   google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
   // End of what the answer covers, exclusive; never later than now.
   google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
   // The raw record is held from here on (about 7 days back); older packets
   // are gone, not absent. `null` while nothing has been removed yet.
   google.protobuf.Timestamp kept_since = 3;
-  // Newest first, by `firstHeardAt`.
+  // Newest first, by `firstHeardAt`, then by `hash`.
   repeated MeshPacket packets = 4;
-  // `true` when the window held more packets than `limit`: ask again with
-  // `to` set to the last entry's `firstHeardAt`.
+  // `true` when the window holds more packets after these: ask again with
+  // `before` set to `nextBefore`.
   bool truncated = 5;
   // How radios were chosen for `place`.
   MeshDeliveryScope scope = 6 [(google.api.field_behavior) = REQUIRED];
+  // When `truncated`: the `before` of the next page. Empty otherwise.
+  // Opaque: pass it back as it is.
+  string next_before = 7;
+  // `true` when the page was cut because the request had read as many
+  // records as one request may, not because `limit` was reached: `packets`
+  // can then be short or empty. Nothing is lost: follow `nextBefore`.
+  bool scan_limited = 8;
 }
 
 // MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:
@@ -2640,7 +2669,8 @@ message MeshPacket {
   MeshPacketKind kind = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"CHANNEL_TEXT\""}];
   // How it was sent.
   MeshPacketRoute route = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"FLOOD\""}];
-  // How many listed radios recorded it, within 60 seconds of the first.
+  // How many listed radios recorded it, within 10 minutes of the first. On
+  // a radio check the sending radio is not one of them.
   int32 receivers = 5;
   // The most repeaters any recorded copy had come through. `null` when it
   // was not flooded. 0 means every copy was heard straight from the sender.
@@ -2678,7 +2708,7 @@ message GetMeshPacketRequest {
   // The packet's hash, 16 hex characters.
   string hash = 1;
   // Optional: the `firstHeardAt` of the packet wanted, when the hash was
-  // heard more than once (any time within the 60 seconds after it works).
+  // heard more than once (any time within the 10 minutes after it works).
   // Default: the newest.
   google.protobuf.Timestamp at = 2;
 }
@@ -2689,11 +2719,14 @@ message MeshPacketDetail {
   MeshPacket packet = 1 [(google.api.field_behavior) = REQUIRED];
   // One entry per listed radio that recorded it, earliest first.
   repeated MeshPacketCopy copies = 2;
-  // Listed radios that were listening through the 60 seconds from
-  // `firstHeardAt`, with a whole record of it, and have no copy.
+  // Listed radios that have no copy within 10 minutes of `firstHeardAt`
+  // and were listening through the 60 seconds from it, with a whole record
+  // of them. On a radio check the sending radio is in neither list.
   repeated MeshPacketNode not_heard = 3;
   // Listed radios for which nothing can be said: not listening then, or a
-  // record of that minute that is incomplete. Not missed: unknown.
+  // record of that minute that is incomplete. Not missed: unknown. Only
+  // radios with an hour on record in the last 7 days: one silent for
+  // longer is left out, not listed as unknown for ever.
   repeated MeshPacketNode unknown = 4;
   // The hops the recorded paths show, most seen first: repeater to
   // repeater, and last repeater to receiving radio. Nothing leads from the
@@ -2720,6 +2753,10 @@ message MeshPacketCopy {
   // How many copies the radio recorded in all (the same packet arriving
   // again through other repeaters). Their paths are in `links`.
   int32 times_heard = 7;
+  // `true` when its first copy came more than 60 seconds after the
+  // packet's first: it arrived late (a slow or congested repeater), which
+  // still counts as received.
+  bool late = 8;
 }
 
 // MeshPacketHop is one repeater on a path, as the packet names it.
@@ -2731,9 +2768,9 @@ message MeshPacketHop {
   // repeater carries it (or, at the end of a link, the receiving radio).
   // `null` otherwise. An inference, see `GetMeshPacket`.
   MeshPacketNode node = 2;
-  // How many known repeaters carry the prefix: 0 when none does, 2 or more
-  // when it is ambiguous. A 1-byte prefix is never named, whatever this
-  // says. 1 for a receiving radio.
+  // How many repeaters the Grid publishes carry the prefix: 0 when none
+  // does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
+  // whatever this says. 1 for a receiving radio.
   int32 candidates = 3;
 }
 
@@ -2748,6 +2785,10 @@ message MeshPacketLink {
   bool to_receiver = 3;
   // How many recorded copies show this hop.
   int32 copies = 4;
+  // `true` when both ends are repeaters that carry the same prefix (two
+  // consecutive hops of a path): two repeaters that share it, which cannot
+  // be told apart, so the link is from the prefix to itself.
+  bool same_prefix = 5;
 }
 
 // MeshDeliveryBucketSize is how a window is cut into buckets.

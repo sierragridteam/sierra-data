@@ -419,9 +419,16 @@ type GridServiceClient interface {
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
 	// up to `keptSince`, and the newest entries can still gain receivers as
-	// late records arrive. A packet is the copies of one hash recorded within
-	// 60 seconds of the first; the same hash heard again later is another
-	// entry.
+	// late records arrive. A packet is the copies of one hash recorded from
+	// the first up to 10 minutes after it (the bound `reach` uses for a radio
+	// check being heard); the same hash heard again after that is another
+	// entry. A radio check is one entry: the copies from 2 seconds before its
+	// send to 10 minutes after, without the sending radio's own.
+	//
+	// Paging: when `truncated`, pass `nextBefore` back as `before` with the
+	// same other parameters. One request reads a bounded number of records,
+	// so a page can hold fewer than `limit` entries, or none, and still be
+	// `truncated` (`scanLimited` says so): keep following `nextBefore`.
 	//
 	// Only listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh
 	// node the Grid holds, not retired, not asked to be left out), and a
@@ -432,18 +439,23 @@ type GridServiceClient interface {
 	// which path, which were listening and did not, and for which nothing can
 	// be said.
 	//
-	// `copies` is one entry per radio that received it. `notHeard` are radios
-	// whose record covers the minute from the first copy and has no copy:
-	// they were listening and did not receive it. `unknown` are radios that
-	// were not listening then, or whose record of that minute is incomplete:
+	// `copies` is one entry per radio that received it, at any time in the
+	// 10 minutes from the first copy: a copy that arrives minutes later,
+	// through a slow repeater, is the packet arriving `late`, not another
+	// packet and not a miss. `notHeard` are radios with no copy in those 10
+	// minutes whose record covers the minute from the first copy whole: they
+	// were listening and did not receive it. That is the rule `reach` applies
+	// to a radio check, with the same bounds. `unknown` are radios that were
+	// not listening then, or whose record of that minute is incomplete:
 	// **never read `unknown` as missed**.
 	//
 	// A `path` lists the repeaters a copy came through, first repeater first,
 	// each as the key prefix the packet carries (1 to 3 bytes). A prefix is
 	// named as a node only when exactly one known repeater carries it and it
 	// is at least 2 bytes; otherwise `candidates` says how many known nodes
-	// share it. A name is an inference: a repeater the Grid has never
-	// catalogued can share a prefix with one it knows. `links` are the hops
+	// share it. A name is an inference: a repeater the Grid does not publish
+	// (never catalogued, retired, or left out at its operator's request) can
+	// share a prefix with one it does. `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
 	// **The sender is not known and is never guessed.** A path starts at the
@@ -1059,9 +1071,16 @@ type GridServiceServer interface {
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
 	// up to `keptSince`, and the newest entries can still gain receivers as
-	// late records arrive. A packet is the copies of one hash recorded within
-	// 60 seconds of the first; the same hash heard again later is another
-	// entry.
+	// late records arrive. A packet is the copies of one hash recorded from
+	// the first up to 10 minutes after it (the bound `reach` uses for a radio
+	// check being heard); the same hash heard again after that is another
+	// entry. A radio check is one entry: the copies from 2 seconds before its
+	// send to 10 minutes after, without the sending radio's own.
+	//
+	// Paging: when `truncated`, pass `nextBefore` back as `before` with the
+	// same other parameters. One request reads a bounded number of records,
+	// so a page can hold fewer than `limit` entries, or none, and still be
+	// `truncated` (`scanLimited` says so): keep following `nextBefore`.
 	//
 	// Only listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh
 	// node the Grid holds, not retired, not asked to be left out), and a
@@ -1072,18 +1091,23 @@ type GridServiceServer interface {
 	// which path, which were listening and did not, and for which nothing can
 	// be said.
 	//
-	// `copies` is one entry per radio that received it. `notHeard` are radios
-	// whose record covers the minute from the first copy and has no copy:
-	// they were listening and did not receive it. `unknown` are radios that
-	// were not listening then, or whose record of that minute is incomplete:
+	// `copies` is one entry per radio that received it, at any time in the
+	// 10 minutes from the first copy: a copy that arrives minutes later,
+	// through a slow repeater, is the packet arriving `late`, not another
+	// packet and not a miss. `notHeard` are radios with no copy in those 10
+	// minutes whose record covers the minute from the first copy whole: they
+	// were listening and did not receive it. That is the rule `reach` applies
+	// to a radio check, with the same bounds. `unknown` are radios that were
+	// not listening then, or whose record of that minute is incomplete:
 	// **never read `unknown` as missed**.
 	//
 	// A `path` lists the repeaters a copy came through, first repeater first,
 	// each as the key prefix the packet carries (1 to 3 bytes). A prefix is
 	// named as a node only when exactly one known repeater carries it and it
 	// is at least 2 bytes; otherwise `candidates` says how many known nodes
-	// share it. A name is an inference: a repeater the Grid has never
-	// catalogued can share a prefix with one it knows. `links` are the hops
+	// share it. A name is an inference: a repeater the Grid does not publish
+	// (never catalogued, retired, or left out at its operator's request) can
+	// share a prefix with one it does. `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
 	// **The sender is not known and is never guessed.** A path starts at the

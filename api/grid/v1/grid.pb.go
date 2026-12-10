@@ -6139,7 +6139,12 @@ type ListMeshPacketsRequest struct {
 	// Optional: only this kind, by upper case name or number.
 	Kind MeshPacketKind `protobuf:"varint,5,opt,name=kind,proto3,enum=grid.v1.MeshPacketKind" json:"kind,omitempty"`
 	// Most entries to return. Default 100, at most 500 (more is read as 500).
-	Limit         int32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit int32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Continue a list: the `nextBefore` of the page before, with the same
+	// other parameters. Only entries after that point in the list's order
+	// (newest first, then by hash) are returned, so entries first heard in
+	// the same millisecond are neither repeated nor skipped.
+	Before        string `protobuf:"bytes,7,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6216,24 +6221,39 @@ func (x *ListMeshPacketsRequest) GetLimit() int32 {
 	return 0
 }
 
+func (x *ListMeshPacketsRequest) GetBefore() string {
+	if x != nil {
+		return x.Before
+	}
+	return ""
+}
+
 // MeshPacketList is a page of packets, newest first.
 type MeshPacketList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Start of what the answer covers: the requested start, or `keptSince`
-	// when that is later.
+	// Start of what the answer covers: the requested start, or where the
+	// raw record starts when that is later (`keptSince`; before anything
+	// has been removed, the retention before now).
 	From *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
 	// End of what the answer covers, exclusive; never later than now.
 	To *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
 	// The raw record is held from here on (about 7 days back); older packets
 	// are gone, not absent. `null` while nothing has been removed yet.
 	KeptSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=kept_since,json=keptSince,proto3" json:"kept_since,omitempty"`
-	// Newest first, by `firstHeardAt`.
+	// Newest first, by `firstHeardAt`, then by `hash`.
 	Packets []*MeshPacket `protobuf:"bytes,4,rep,name=packets,proto3" json:"packets,omitempty"`
-	// `true` when the window held more packets than `limit`: ask again with
-	// `to` set to the last entry's `firstHeardAt`.
+	// `true` when the window holds more packets after these: ask again with
+	// `before` set to `nextBefore`.
 	Truncated bool `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// How radios were chosen for `place`.
-	Scope         *MeshDeliveryScope `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
+	Scope *MeshDeliveryScope `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
+	// When `truncated`: the `before` of the next page. Empty otherwise.
+	// Opaque: pass it back as it is.
+	NextBefore string `protobuf:"bytes,7,opt,name=next_before,json=nextBefore,proto3" json:"next_before,omitempty"`
+	// `true` when the page was cut because the request had read as many
+	// records as one request may, not because `limit` was reached: `packets`
+	// can then be short or empty. Nothing is lost: follow `nextBefore`.
+	ScanLimited   bool `protobuf:"varint,8,opt,name=scan_limited,json=scanLimited,proto3" json:"scan_limited,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6310,6 +6330,20 @@ func (x *MeshPacketList) GetScope() *MeshDeliveryScope {
 	return nil
 }
 
+func (x *MeshPacketList) GetNextBefore() string {
+	if x != nil {
+		return x.NextBefore
+	}
+	return ""
+}
+
+func (x *MeshPacketList) GetScanLimited() bool {
+	if x != nil {
+		return x.ScanLimited
+	}
+	return false
+}
+
 // MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:
 // its header, never its content or its sender.
 type MeshPacket struct {
@@ -6326,7 +6360,8 @@ type MeshPacket struct {
 	Kind MeshPacketKind `protobuf:"varint,3,opt,name=kind,proto3,enum=grid.v1.MeshPacketKind" json:"kind,omitempty"`
 	// How it was sent.
 	Route MeshPacketRoute `protobuf:"varint,4,opt,name=route,proto3,enum=grid.v1.MeshPacketRoute" json:"route,omitempty"`
-	// How many listed radios recorded it, within 60 seconds of the first.
+	// How many listed radios recorded it, within 10 minutes of the first. On
+	// a radio check the sending radio is not one of them.
 	Receivers int32 `protobuf:"varint,5,opt,name=receivers,proto3" json:"receivers,omitempty"`
 	// The most repeaters any recorded copy had come through. `null` when it
 	// was not flooded. 0 means every copy was heard straight from the sender.
@@ -6554,7 +6589,7 @@ type GetMeshPacketRequest struct {
 	// The packet's hash, 16 hex characters.
 	Hash string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
 	// Optional: the `firstHeardAt` of the packet wanted, when the hash was
-	// heard more than once (any time within the 60 seconds after it works).
+	// heard more than once (any time within the 10 minutes after it works).
 	// Default: the newest.
 	At            *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6612,11 +6647,14 @@ type MeshPacketDetail struct {
 	Packet *MeshPacket `protobuf:"bytes,1,opt,name=packet,proto3" json:"packet,omitempty"`
 	// One entry per listed radio that recorded it, earliest first.
 	Copies []*MeshPacketCopy `protobuf:"bytes,2,rep,name=copies,proto3" json:"copies,omitempty"`
-	// Listed radios that were listening through the 60 seconds from
-	// `firstHeardAt`, with a whole record of it, and have no copy.
+	// Listed radios that have no copy within 10 minutes of `firstHeardAt`
+	// and were listening through the 60 seconds from it, with a whole record
+	// of them. On a radio check the sending radio is in neither list.
 	NotHeard []*MeshPacketNode `protobuf:"bytes,3,rep,name=not_heard,json=notHeard,proto3" json:"not_heard,omitempty"`
 	// Listed radios for which nothing can be said: not listening then, or a
-	// record of that minute that is incomplete. Not missed: unknown.
+	// record of that minute that is incomplete. Not missed: unknown. Only
+	// radios with an hour on record in the last 7 days: one silent for
+	// longer is left out, not listed as unknown for ever.
 	Unknown []*MeshPacketNode `protobuf:"bytes,4,rep,name=unknown,proto3" json:"unknown,omitempty"`
 	// The hops the recorded paths show, most seen first: repeater to
 	// repeater, and last repeater to receiving radio. Nothing leads from the
@@ -6710,7 +6748,11 @@ type MeshPacketCopy struct {
 	Rssi int32 `protobuf:"varint,6,opt,name=rssi,proto3" json:"rssi,omitempty"`
 	// How many copies the radio recorded in all (the same packet arriving
 	// again through other repeaters). Their paths are in `links`.
-	TimesHeard    int32 `protobuf:"varint,7,opt,name=times_heard,json=timesHeard,proto3" json:"times_heard,omitempty"`
+	TimesHeard int32 `protobuf:"varint,7,opt,name=times_heard,json=timesHeard,proto3" json:"times_heard,omitempty"`
+	// `true` when its first copy came more than 60 seconds after the
+	// packet's first: it arrived late (a slow or congested repeater), which
+	// still counts as received.
+	Late          bool `protobuf:"varint,8,opt,name=late,proto3" json:"late,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6794,6 +6836,13 @@ func (x *MeshPacketCopy) GetTimesHeard() int32 {
 	return 0
 }
 
+func (x *MeshPacketCopy) GetLate() bool {
+	if x != nil {
+		return x.Late
+	}
+	return false
+}
+
 // MeshPacketHop is one repeater on a path, as the packet names it.
 type MeshPacketHop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6804,9 +6853,9 @@ type MeshPacketHop struct {
 	// repeater carries it (or, at the end of a link, the receiving radio).
 	// `null` otherwise. An inference, see `GetMeshPacket`.
 	Node *MeshPacketNode `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	// How many known repeaters carry the prefix: 0 when none does, 2 or more
-	// when it is ambiguous. A 1-byte prefix is never named, whatever this
-	// says. 1 for a receiving radio.
+	// How many repeaters the Grid publishes carry the prefix: 0 when none
+	// does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
+	// whatever this says. 1 for a receiving radio.
 	Candidates    int32 `protobuf:"varint,3,opt,name=candidates,proto3" json:"candidates,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6874,7 +6923,11 @@ type MeshPacketLink struct {
 	// `true` when `to` is the gateway radio that recorded the copy.
 	ToReceiver bool `protobuf:"varint,3,opt,name=to_receiver,json=toReceiver,proto3" json:"to_receiver,omitempty"`
 	// How many recorded copies show this hop.
-	Copies        int32 `protobuf:"varint,4,opt,name=copies,proto3" json:"copies,omitempty"`
+	Copies int32 `protobuf:"varint,4,opt,name=copies,proto3" json:"copies,omitempty"`
+	// `true` when both ends are repeaters that carry the same prefix (two
+	// consecutive hops of a path): two repeaters that share it, which cannot
+	// be told apart, so the link is from the prefix to itself.
+	SamePrefix    bool `protobuf:"varint,5,opt,name=same_prefix,json=samePrefix,proto3" json:"same_prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6935,6 +6988,13 @@ func (x *MeshPacketLink) GetCopies() int32 {
 		return x.Copies
 	}
 	return 0
+}
+
+func (x *MeshPacketLink) GetSamePrefix() bool {
+	if x != nil {
+		return x.SamePrefix
+	}
+	return false
 }
 
 // GetMeshDeliveryRequest selects a window, optionally a place, and the bucket
@@ -14089,14 +14149,15 @@ const file_grid_proto_rawDesc = "" +
 	"\x06places\x18\x01 \x03(\v2\x0e.grid.v1.PlaceR\x06places\"7\n" +
 	"\n" +
 	"SourceList\x12)\n" +
-	"\asources\x18\x01 \x03(\v2\x0f.grid.v1.SourceR\asources\"\xa7\x02\n" +
+	"\asources\x18\x01 \x03(\v2\x0f.grid.v1.SourceR\asources\"\xbf\x02\n" +
 	"\x16ListMeshPacketsRequest\x12.\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12)\n" +
 	"\x05place\x18\x03 \x01(\tB\x13\x92A\x10J\x0e\"ebbetts-pass\"R\x05place\x12$\n" +
 	"\tradius_km\x18\x04 \x01(\x01B\a\x92A\x04J\x0210R\bradiusKm\x12@\n" +
 	"\x04kind\x18\x05 \x01(\x0e2\x17.grid.v1.MeshPacketKindB\x13\x92A\x10J\x0e\"CHANNEL_TEXT\"R\x04kind\x12\x1e\n" +
-	"\x05limit\x18\x06 \x01(\x05B\b\x92A\x05J\x03100R\x05limit\"\xb8\x02\n" +
+	"\x05limit\x18\x06 \x01(\x05B\b\x92A\x05J\x03100R\x05limit\x12\x16\n" +
+	"\x06before\x18\a \x01(\tR\x06before\"\xfc\x02\n" +
 	"\x0eMeshPacketList\x124\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x04from\x120\n" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x02to\x129\n" +
@@ -14104,7 +14165,10 @@ const file_grid_proto_rawDesc = "" +
 	"kept_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tkeptSince\x12-\n" +
 	"\apackets\x18\x04 \x03(\v2\x13.grid.v1.MeshPacketR\apackets\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x126\n" +
-	"\x05scope\x18\x06 \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\"\x87\x03\n" +
+	"\x05scope\x18\x06 \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\x12\x1f\n" +
+	"\vnext_before\x18\a \x01(\tR\n" +
+	"nextBefore\x12!\n" +
+	"\fscan_limited\x18\b \x01(\bR\vscanLimited\"\x87\x03\n" +
 	"\n" +
 	"MeshPacket\x12+\n" +
 	"\x04hash\x18\x01 \x01(\tB\x17\x92A\x14J\x12\"d8a02454762c254b\"R\x04hash\x12F\n" +
@@ -14131,7 +14195,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x06copies\x18\x02 \x03(\v2\x17.grid.v1.MeshPacketCopyR\x06copies\x124\n" +
 	"\tnot_heard\x18\x03 \x03(\v2\x17.grid.v1.MeshPacketNodeR\bnotHeard\x121\n" +
 	"\aunknown\x18\x04 \x03(\v2\x17.grid.v1.MeshPacketNodeR\aunknown\x12-\n" +
-	"\x05links\x18\x05 \x03(\v2\x17.grid.v1.MeshPacketLinkR\x05links\"\xa6\x02\n" +
+	"\x05links\x18\x05 \x03(\v2\x17.grid.v1.MeshPacketLinkR\x05links\"\xba\x02\n" +
 	"\x0eMeshPacketCopy\x123\n" +
 	"\x05radio\x18\x01 \x01(\v2\x17.grid.v1.MeshPacketNodeB\x04\xe2A\x01\x02R\x05radio\x12;\n" +
 	"\bheard_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\aheardAt\x12/\n" +
@@ -14140,19 +14204,22 @@ const file_grid_proto_rawDesc = "" +
 	"\x03snr\x18\x05 \x01(\x01R\x03snr\x12\x12\n" +
 	"\x04rssi\x18\x06 \x01(\x05R\x04rssi\x12\x1f\n" +
 	"\vtimes_heard\x18\a \x01(\x05R\n" +
-	"timesHeard\"\x81\x01\n" +
+	"timesHeard\x12\x12\n" +
+	"\x04late\x18\b \x01(\bR\x04late\"\x81\x01\n" +
 	"\rMeshPacketHop\x12#\n" +
 	"\x06prefix\x18\x01 \x01(\tB\v\x92A\bJ\x06\"51e2\"R\x06prefix\x12+\n" +
 	"\x04node\x18\x02 \x01(\v2\x17.grid.v1.MeshPacketNodeR\x04node\x12\x1e\n" +
 	"\n" +
 	"candidates\x18\x03 \x01(\x05R\n" +
-	"candidates\"\xa9\x01\n" +
+	"candidates\"\xca\x01\n" +
 	"\x0eMeshPacketLink\x120\n" +
 	"\x04from\x18\x01 \x01(\v2\x16.grid.v1.MeshPacketHopB\x04\xe2A\x01\x02R\x04from\x12,\n" +
 	"\x02to\x18\x02 \x01(\v2\x16.grid.v1.MeshPacketHopB\x04\xe2A\x01\x02R\x02to\x12\x1f\n" +
 	"\vto_receiver\x18\x03 \x01(\bR\n" +
 	"toReceiver\x12\x16\n" +
-	"\x06copies\x18\x04 \x01(\x05R\x06copies\"\x8b\x02\n" +
+	"\x06copies\x18\x04 \x01(\x05R\x06copies\x12\x1f\n" +
+	"\vsame_prefix\x18\x05 \x01(\bR\n" +
+	"samePrefix\"\x8b\x02\n" +
 	"\x16GetMeshDeliveryRequest\x12.\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12)\n" +
@@ -14862,7 +14929,7 @@ const file_grid_proto_rawDesc = "" +
 	"\tMESH_NODE\x10\x04\x12\n" +
 	"\n" +
 	"\x06CAMERA\x10\x05\x12\v\n" +
-	"\aSCANNER\x10\x062\x9d1\n" +
+	"\aSCANNER\x10\x062\xaf2\n" +
 	"\vGridService\x12\xa2\x05\n" +
 	"\n" +
 	"ListEvents\x12\x1a.grid.v1.ListEventsRequest\x1a\x12.grid.v1.EventList\"\xe3\x04\x92A\xc9\x04\n" +
@@ -14989,13 +15056,15 @@ const file_grid_proto_rawDesc = "" +
 	"\x03400\x12\x97\x01\n" +
 	"\x94\x01INVALID_ARGUMENT: `from` not before `to`; `bucket` not one of HOUR, DAY, WINDOW; `bucket=HOUR` over more than 7 days; or `radiusKm` outside 0 to 50.J$\n" +
 	"\x03404\x12\x1d\n" +
-	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/delivery\x12\xc5\x02\n" +
-	"\x0fListMeshPackets\x12\x1f.grid.v1.ListMeshPacketsRequest\x1a\x17.grid.v1.MeshPacketList\"\xf7\x01\x92A\xd7\x01\n" +
-	"\x04MeshJ\xa8\x01\n" +
-	"\x03400\x12\xa0\x01\n" +
-	"\x9d\x01INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; or `radiusKm` outside 0 to 50.J$\n" +
+	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/delivery\x12\xd7\x03\n" +
+	"\x0fListMeshPackets\x12\x1f.grid.v1.ListMeshPacketsRequest\x1a\x17.grid.v1.MeshPacketList\"\x89\x03\x92A\xe9\x02\n" +
+	"\x04MeshJ\xcb\x01\n" +
+	"\x03400\x12\xc3\x01\n" +
+	"\xc0\x01INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; or `radiusKm` outside 0 to 50.J$\n" +
 	"\x03404\x12\x1d\n" +
-	"\x1bNOT_FOUND: unknown `place`.\x82\xd3\xe4\x93\x02\x16\x12\x14/api/v1/mesh/packets\x12\x98\x02\n" +
+	"\x1bNOT_FOUND: unknown `place`.Jm\n" +
+	"\x03504\x12f\n" +
+	"dDEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x16\x12\x14/api/v1/mesh/packets\x12\x98\x02\n" +
 	"\rGetMeshPacket\x12\x1d.grid.v1.GetMeshPacketRequest\x1a\x19.grid.v1.MeshPacketDetail\"\xcc\x01\x92A\xa5\x01\n" +
 	"\x04MeshJ\x9c\x01\n" +
 	"\x03404\x12\x94\x01\n" +

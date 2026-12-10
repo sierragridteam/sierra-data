@@ -36,14 +36,20 @@ existing changes.
   and `check` (id, send time and sending radio) on one of SIERRA's radio
   checks. Parameters: `from`, `to` (default the last 24 hours), `place`
   and `radiusKm` as on `/mesh/delivery`, `kind`, `limit` (100, at most
-  500); `truncated` says there were more.
+  500), `before`. When `truncated`, pass `nextBefore` back as `before`
+  (same other parameters): the order is `firstHeardAt` then `hash`, so
+  entries first heard in the same millisecond are neither repeated nor
+  skipped. One request reads a bounded number of records: a page can be
+  short or empty and still `truncated`, with `scanLimited` true; keep
+  following `nextBefore`. A read that takes over 5 seconds is a `504`.
 - `GET /api/v1/mesh/packets/{hash}` (`?at=` picks among reuses of a hash,
   default the newest) adds `copies` (per receiving radio: `heardAt`,
-  `hops`, `path`, `snr`, `rssi`, `timesHeard`), `notHeard` (radios that
-  were listening through the minute and have no copy), `unknown` (radios
-  that were not listening, or whose record of the minute is incomplete)
-  and `links` (the hops the recorded paths show, `{from, to, toReceiver,
-  copies}`).
+  `hops`, `path`, `snr`, `rssi`, `timesHeard`, `late`), `notHeard` (radios
+  with no copy in the 10 minutes from the first that were listening
+  through its first minute), `unknown` (radios that were not listening, or
+  whose record of the minute is incomplete; only radios with an hour on
+  record in the last 7 days) and `links` (the hops the recorded paths
+  show, `{from, to, toReceiver, copies, samePrefix}`).
 - **`unknown` is not missed.** Only `notHeard` says a radio was listening
   and did not receive the packet.
 - **A packet addressed to one node is never listed and never returned**:
@@ -58,11 +64,16 @@ existing changes.
   the packet carries; `node` only when the prefix is at least 2 bytes and
   exactly one known repeater carries it (an inference: an uncatalogued
   repeater can share it), otherwise `null` with `candidates` saying how
-  many known repeaters share it. A 1-byte prefix is never named.
+  many repeaters the Grid publishes share it. A 1-byte prefix is never
+  named. A repeater that is retired or left out at its operator's request
+  is not counted: a prefix only it carries reads as one nobody carries.
 - This is the **raw** record, kept about 7 days: `keptSince` says from
   when, `from` is moved up to it, and the newest entries can still gain
   receivers as late records arrive. A packet is the copies of one hash
-  within 60 seconds of the first; the same hash later is another entry.
+  up to 10 minutes after the first (the bound `reach` uses for a check
+  being heard): a copy that comes minutes later is `late`, not another
+  packet and not a miss. A radio check is one entry, and its sending radio
+  is not one of its receivers.
 - Only listed radios are read (a mesh node the Grid holds, not retired,
   not asked to be left out), as on `/mesh/delivery`.
 

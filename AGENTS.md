@@ -783,7 +783,10 @@ gateway's `EmitUnpopulated` marshaler.
   single BROADCAST packets out of the raw `mesh_heard` rows, so only the
   raw retention, and for one packet each listed radio's copy, its path by
   key prefix, the radios that were listening and have no copy and the
-  ones nothing can be said about; a packet addressed to one node is never
+  ones nothing can be said about; a packet is the copies of a hash up to
+  ten minutes after the first, reach's bound; every filter is an index
+  walk, a request reads at most `store.MeshPacketScanLimit` records and
+  runs under a 5 s deadline, and the list pages by `nextBefore`; a packet addressed to one node is never
   listed or returned and its hash gets the 404 of an unknown one; no
   content, no sender),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
@@ -1005,7 +1008,11 @@ signal; never a payload. The rules:
   a timed list of when two radios exchanged packets is a record of who
   talks to whom, and "this hash exists but is private" would confirm one.
   Adding a kind to the allowlist is a privacy decision for the user, not
-  a code cleanup. A hosts' note: each copy also says that gateway radio
+  a code cleanup. A hop is named from the nodes the Grid publishes only:
+  a repeater that is retired, forgotten or unreadable is not a candidate
+  at all (decided in review, 2026-12-10), so a prefix only it carries reads
+  as a prefix nobody carries (`candidates: 0`); the cost is that it no
+  longer makes a prefix ambiguous for a published node that shares it. A hosts' note: each copy also says that gateway radio
   was on and idle at that second, which the hourly buckets already said
   by the hour.
 - **What the public route says about a host's gateway, which hosts must
