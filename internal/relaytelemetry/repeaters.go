@@ -26,6 +26,9 @@ type Repeaters interface {
 	RecordRepeaterPoll(pubkey, gateway string, err error)
 	SetRepeaterPollState(pubkey string, st meshrelay.RepeaterPollState)
 	CheckRepeater(context.Context, meshrelay.CheckRequest) (meshrelay.RepeaterCheck, error)
+	// GatewayUsable says whether a gateway's node could be used right now,
+	// without taking a lease or sending the bridge anything.
+	GatewayUsable(gateway string) bool
 }
 
 // skipErr is a refusal that says nothing about the repeater: the gateway is

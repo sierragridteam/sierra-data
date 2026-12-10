@@ -269,8 +269,18 @@ func (p *Poller) step(ctx context.Context, j *repeaterJob, c meshrelay.RepeaterC
 		OnlyIfKnown: !cy.fallback, FloodFirst: cy.unanswered[gw]}
 	p.plan(j, c, gw, &req)
 	res, err := p.reps.CheckRepeater(ctx, req)
-	if req.Subscribe != nil && !errors.Is(err, meshrelay.ErrNotKnown) && !skipErr(err) {
-		p.asked(j, gw) // it may have gone out, whatever came back
+	// The subscribe request is the check's last step. It went out if the
+	// check says how it went, or if it was all the check did and that failed
+	// over the mesh; a check that failed at its login or status never sent it.
+	switch {
+	case req.Subscribe == nil:
+	case err == nil && res.Subscription != nil:
+		switch res.Subscription.Outcome {
+		case meshrelay.SubscribeGranted, meshrelay.SubscribeNoReply, meshrelay.SubscribeNotGranted, meshrelay.SubscribeFailed:
+			p.asked(j, gw)
+		}
+	case err != nil && req.SkipLogin && req.SkipStatus && !errors.Is(err, meshrelay.ErrNotKnown) && !skipErr(err):
+		p.asked(j, gw)
 	}
 	switch {
 	case err == nil:
@@ -430,7 +440,9 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		switch {
 		case !alive:
 			ns.sample, ns.how = sample, ""
-			ns.lastSuccess = cy.start
+			if cy.start.After(ns.lastSuccess) { // not back before a push that came during the cycle
+				ns.lastSuccess = cy.start
+			}
 		case !ns.lastSuccess.After(cy.start):
 			ns.lastSuccess, ns.how = cy.start, howAlive
 			if ns.sample == nil {

@@ -30,9 +30,11 @@ type fakeReps struct {
 	records []string // "gateway:error text" per RecordRepeaterPoll
 	// Push mode: every request as made, how a subscribe request is answered
 	// ("" grants an hour), and the battery the repeater reads.
-	reqs       []meshrelay.CheckRequest
-	subOutcome string
-	mv         int
+	reqs        []meshrelay.CheckRequest
+	subOutcome  string
+	mv          int
+	away        map[string]bool // gateways whose node can't be used
+	usableAsked []string
 	// check, if set, answers a request itself when its last result is true.
 	check func(meshrelay.CheckRequest) (meshrelay.RepeaterCheck, error, bool)
 }
@@ -58,6 +60,12 @@ func (f *fakeReps) RepeaterCredentials() ([]meshrelay.RepeaterCredential, error)
 
 func (f *fakeReps) RecordRepeaterPoll(_, gateway string, err error) {
 	f.records = append(f.records, gateway+":"+meshrelay.RepeaterErrorText(err))
+}
+
+// GatewayUsable: a gateway is there unless the test says it went away.
+func (f *fakeReps) GatewayUsable(gw string) bool {
+	f.usableAsked = append(f.usableAsked, gw)
+	return !f.away[gw]
 }
 
 func (f *fakeReps) SetRepeaterPollState(_ string, st meshrelay.RepeaterPollState) { f.state = &st }

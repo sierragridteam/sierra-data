@@ -79,8 +79,6 @@ func (h *schedHarness) pushFrame(volts, celsius float64) meshrelay.Push {
 // nothing.
 func TestPushModeSchedule(t *testing.T) {
 	h := pushSched(t, []string{"a"}, map[string][]error{"a": {nil}})
-	var asked []string
-	h.p.gatewayUp = func(gw string) bool { asked = append(asked, gw); return true }
 	h.run(60 * time.Minute)
 	// A renewal is proof of life, not a reading.
 	e := h.entry()
@@ -97,7 +95,7 @@ func TestPushModeSchedule(t *testing.T) {
 	}
 	assert.Equal(t, []time.Duration{0, 55 * time.Minute, 110 * time.Minute, 165 * time.Minute, 220 * time.Minute}, at,
 		"each renewal five minutes before the subscription runs out")
-	assert.Len(t, asked, 8, "every 30 minutes the relay is asked whether the gateway is there; only 4 of those send anything")
+	assert.Len(t, h.reps.usableAsked, 8, "every 30 minutes the relay is asked whether the gateway is there; only 4 of those send anything")
 	sub := h.reps.reqs[0].Subscribe
 	require.NotNil(t, sub)
 	assert.Equal(t, time.Hour, sub.For)
@@ -295,29 +293,67 @@ func TestNothingAskedIsNotAlive(t *testing.T) {
 // subscribe while the first one's subscription may still be live.
 func TestSubscribingGatewayAway(t *testing.T) {
 	h := pushSched(t, []string{"a", "b"}, map[string][]error{"a": {nil, busy}, "b": {nil}})
-	up := true
-	h.p.gatewayUp = func(string) bool { return up }
 	h.at(0)
-	up = false
+	h.reps.away = map[string]bool{"a": true}
 	h.run(100 * time.Minute)
 	var got []string
 	for i, c := range h.calls() {
 		got = append(got, fmt.Sprintf("%s@%v %s", c.gw, c.at, kind(h.reps.reqs[i])))
 	}
-	assert.Equal(t, []string{"a@0s login+status+subscribe",
-		"a@30m0s login+status+subscribe", "b@30m0s login+status", // a is asked first and is away
-		"a@1h0m0s login+status+subscribe", "b@1h0m0s login+status+subscribe", // a's has run out: b's node may hold it
-		"b@1h30m0s login+status"}[2:3], got[2:3])
-	assert.Equal(t, "b@30m0s login+status", got[2], "no gap: read at the next polling cycle; %v", got)
-	subscribedVia := map[string]time.Duration{}
-	for i, c := range h.calls() {
-		if h.reps.reqs[i].Subscribe != nil && c.gw == "b" {
-			if _, seen := subscribedVia["b"]; !seen {
-				subscribedVia["b"] = c.at
-			}
+	// No gap: at the next polling cycle a is found away. It is still asked
+	// first (it can't try), then b reads, without subscribing while a's
+	// node may hold the subscription. Once a's has run out, b, which read
+	// it last, subscribes.
+	assert.Equal(t, []string{"a@0s login+status+subscribe", "a@30m0s login+status+subscribe", "b@30m0s login+status",
+		"b@1h0m0s login+status+subscribe"}, got)
+}
+
+// The poller's own way of asking is the relay's GatewayUsable; with no
+// repeater registry there is nothing to ask and nothing subscribed.
+func TestGatewayUpAsksTheRelay(t *testing.T) {
+	h := pushSched(t, []string{"a"}, map[string][]error{"a": {nil}})
+	assert.True(t, h.p.gatewayUp("a"))
+	h.reps.away = map[string]bool{"a": true}
+	assert.False(t, h.p.gatewayUp("a"))
+	assert.Equal(t, []string{"a", "a"}, h.reps.usableAsked)
+}
+
+// A password that is really refused costs one login, as before: the
+// subscribe request never went out, so there is nothing to doubt.
+func TestGenuineRefusalCostsOneLogin(t *testing.T) {
+	h := pushSched(t, []string{"a"}, map[string][]error{"a": {refused}})
+	h.run(2 * time.Minute)
+	assert.Len(t, h.calls(), 1)
+	assert.NotNil(t, h.reps.state.RefusedAt)
+}
+
+// Lost answers from a repeater that granted a subscription lately don't
+// lengthen the wait, and a changed share starts the count again.
+func TestBackoffIsForRepeatersThatNeverAnswered(t *testing.T) {
+	h := pushSched(t, []string{"a"}, map[string][]error{"a": {nil}})
+	h.at(0) // granted
+	h.reps.subOutcome = meshrelay.SubscribeNoReply
+	h.p.cfg.PushStatusEvery = time.Minute // every cycle reads the status, so a lost answer doesn't fail it
+	h.run(5 * 24 * time.Hour)
+	var asked []time.Duration
+	for i, r := range h.reps.reqs {
+		if r.Subscribe != nil {
+			asked = append(asked, h.calls()[i].at.Truncate(time.Hour))
 		}
 	}
-	assert.Equal(t, time.Hour, subscribedVia["b"], "b subscribes once a's can no longer be live; %v", got)
+	require.GreaterOrEqual(t, len(asked), 5, "%v", asked)
+	for i := 2; i < len(asked); i++ {
+		assert.LessOrEqual(t, asked[i]-asked[i-1], 25*time.Hour, "asked daily: %v", asked)
+	}
+
+	never := pushSched(t, []string{"a"}, map[string][]error{"a": {nil}})
+	never.reps.subOutcome = meshrelay.SubscribeNoReply
+	never.run(4 * 24 * time.Hour) // asked at 0, 1 and 3 days: the next would be day 7
+	never.reps.cred.UpdatedAt = never.now
+	never.run(4*24*time.Hour + 31*time.Minute) // asked at once, and it is a first miss again
+	var saved savedReading
+	require.NoError(t, jsonUnmarshal(never.reps.state.Reading, &saved))
+	assert.Equal(t, 1, saved.Push.Misses)
 }
 
 // The subscription survives a restart of the relay: the schedule, the tag

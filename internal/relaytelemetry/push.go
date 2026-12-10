@@ -36,7 +36,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"time"
 
 	"github.com/dpup/prefab/logging"
@@ -87,6 +86,8 @@ type pushState struct {
 	Tag string `json:"tag,omitempty"`
 	// StatusAt is the last status read.
 	StatusAt time.Time `json:"status_at,omitzero"`
+	// GrantedAt is when a subscription was last granted.
+	GrantedAt time.Time `json:"granted_at,omitzero"`
 	// NotBefore is when to ask again after the repeater couldn't be
 	// subscribed to; MissedAt when that was, Misses how many times running,
 	// and Why what happened (a SubscriptionResult outcome).
@@ -111,9 +112,14 @@ func (s *pushState) mayBeLive(now time.Time) bool {
 	return s != nil && s.AskedVia != "" && now.Before(s.AskedUntil)
 }
 
-// miss records that the repeater couldn't be subscribed to.
+// miss records that the repeater couldn't be subscribed to. No answer from
+// a repeater that granted one within the last month is a lost packet, not
+// old firmware: the wait doesn't grow.
 func (s *pushState) miss(now time.Time, why string, retry time.Duration) {
 	s.Misses++
+	if why == meshrelay.SubscribeNoReply && !s.GrantedAt.IsZero() && now.Sub(s.GrantedAt) < maxPushBackoff {
+		s.Misses = 1
+	}
 	wait := retry
 	for i := 1; i < s.Misses && wait < maxPushBackoff; i++ {
 		wait *= 2
@@ -145,21 +151,14 @@ func (p *Poller) idle(j *repeaterJob, now time.Time) bool {
 	return ps.Until.Sub(now) > p.cfg.PushMargin && !p.statusDue(ps, now)
 }
 
-// relayGatewayUp asks the relay whether a gateway's node can be used, by
-// taking and returning a background lease: nothing is sent to the node. A
-// node someone else is using is up.
+// relayGatewayUp asks the relay whether a gateway's node can be used. No
+// lease is taken: nothing is sent to the bridge or recorded. A node someone
+// else is using is up.
 func (p *Poller) relayGatewayUp(gw string) bool {
-	if p.relay == nil {
+	if p.reps == nil {
 		return true
 	}
-	lease, err := p.relay.Acquire(meshrelay.LeaseRequest{Gateway: gw, Client: ClientName,
-		Role: meshrelay.RoleAgent, Priority: meshrelay.PriorityBackground})
-	if err == nil {
-		p.relay.Release(lease)
-		return true
-	}
-	var unavailable *meshrelay.UnavailableError
-	return !errors.As(err, &unavailable)
+	return p.reps.GatewayUsable(gw)
 }
 
 // newTag returns a tag no other repeater has: random, and never zero.
@@ -201,6 +200,8 @@ func (p *Poller) plan(j *repeaterJob, c meshrelay.RepeaterCredential, gw string,
 		return // another gateway's node may hold one: read, don't subscribe twice
 	case now.Before(ps.NotBefore) && !c.UpdatedAt.After(ps.MissedAt):
 		return // couldn't be subscribed to lately
+	case c.UpdatedAt.After(ps.MissedAt):
+		ps.Misses = 0 // the share changed: start over
 	}
 	ps.Widen = min(max(ps.Widen, 1), maxPushWiden)
 	switch n := p.pushesLastHour(c.Pubkey, now); {
@@ -247,7 +248,7 @@ func (p *Poller) subscribed(ctx context.Context, j *repeaterJob, c meshrelay.Rep
 	was := ps.Why
 	if sub.Outcome == meshrelay.SubscribeGranted {
 		ps.Gateway, ps.Until, ps.NotBefore, ps.Why, ps.Misses = gw, now.Add(sub.For()), time.Time{}, "", 0
-		ps.AskedVia, ps.AskedUntil = gw, ps.Until
+		ps.AskedVia, ps.AskedUntil, ps.GrantedAt = gw, ps.Until, now
 		p.setTag(c.Pubkey, ps.Tag)
 		if was != "" || !j.pushLogged {
 			j.pushLogged = true
