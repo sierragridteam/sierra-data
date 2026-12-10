@@ -47,10 +47,12 @@ import (
 //
 // Naming a hop is the caller's (MeshHeardOriginNamer): the store holds no
 // resolver, and the scheduler builds one from the stored mesh nodes by the
-// rule relay credit uses. With NO namer set the classes are not computed:
-// the hours' origin rows are removed, not written as unknown, and the next
-// rollup that has a namer computes them while the raw rows exist
-// (heardOriginMissing).
+// rule relay credit uses. With NO namer set the classes are not computed
+// and no row is touched: an hour first counted then has no origin row, and
+// one recounted then keeps a row that no longer adds up to its count. Both
+// read as "not classed", and the next rollup that has a namer recomputes
+// them while the raw rows exist (heardOriginMissing), the hour at the
+// prune floor included: its count is frozen, its classes are redone alone.
 //
 // The classes are as of the last time the hour was computed: they can
 // change while the hour is raw (a late record, a node learned), and are
@@ -158,13 +160,28 @@ func heardCheckHashes(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64
 }
 
 // heardOriginMissing lists, ascending, the hours at or after floorHour
-// that have flood packets counted and no origin row: computed while no
-// namer was set.
+// whose origin row is not what a rollup with a namer would have left:
+//   - flood packets counted, raw rows still held, and no origin row or one
+//     that does not add up to the count (computed with no namer set, or
+//     recounted since without one);
+//   - an origin row and no hourly row at all (a purge that removed the
+//     only receiver's rows and did not get to recompute the hour).
+//
+// The caller recomputes them; an hour of the second kind with no raw rows
+// left loses its origin row.
 func heardOriginMissing(ctx context.Context, tx *sql.Tx, floorHour int64) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT h.hour / 3600 FROM mesh_heard_hourly h
-		WHERE h.hour >= $1 AND h.network_messages > 0
-		  AND NOT EXISTS (SELECT 1 FROM mesh_heard_origin_hourly o WHERE o.hour = h.hour)
+		SELECT h.hour / 3600
+		FROM (SELECT hour, max(network_messages) AS n FROM mesh_heard_hourly WHERE hour >= $1 GROUP BY hour) h
+		LEFT JOIN mesh_heard_origin_hourly o ON o.hour = h.hour
+		WHERE h.n > 0
+		  AND (o.hour IS NULL OR h.n <> o.channel_first_hand + o.channel_via_sierra + o.channel_via_other + o.channel_unknown
+		       + o.direct_first_hand + o.direct_via_sierra + o.direct_via_other + o.direct_unknown
+		       + o.other_first_hand + o.other_via_sierra + o.other_via_other + o.other_unknown)
+		  AND EXISTS (SELECT 1 FROM mesh_heard r WHERE r.heard_at >= h.hour * 1000 AND r.heard_at < (h.hour + 3600) * 1000)
+		UNION
+		SELECT o.hour / 3600 FROM mesh_heard_origin_hourly o
+		WHERE o.hour >= $1 AND NOT EXISTS (SELECT 1 FROM mesh_heard_hourly h WHERE h.hour = o.hour)
 		ORDER BY 1`, floorHour*3600)
 	if err != nil {
 		return nil, fmt.Errorf("store: finding heard hours with no origin: %w", err)
@@ -229,15 +246,19 @@ func originClass(copies []originCopy) MeshHeardOrigin {
 // rollupHeardOrigins recomputes mesh_heard_origin_hourly for the hours
 // firstHour..lastHour (hours since the epoch) from the raw rows: an hour
 // with flood packets gets its row, an hour without loses any it had. With
-// no namer set every hour of the run loses its row.
+// no namer set it does nothing.
 func (s *Store) rollupHeardOrigins(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, checks []string, now time.Time) error {
+	namer := s.heardOrigin.Load()
+	if namer == nil {
+		// Nothing is written and nothing removed: a row from an earlier
+		// run stays until a run with a namer replaces it. If the hour's
+		// count has moved since, the row no longer adds up to it, which
+		// is how both the reader and heardOriginMissing know it is stale.
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM mesh_heard_origin_hourly WHERE hour >= $1 AND hour < $2`,
 		firstHour*3600, (lastHour+1)*3600); err != nil {
 		return fmt.Errorf("store: clearing heard origin hours: %w", err)
-	}
-	namer := s.heardOrigin.Load()
-	if namer == nil {
-		return nil
 	}
 	isCheck := make(map[string]bool, len(checks))
 	for _, h := range checks {

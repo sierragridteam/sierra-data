@@ -805,9 +805,13 @@ three kinds (channel text, flooded direct text, other). It is the
   `network_channel_messages`, `network_direct_messages`
   (`heardCheckHashes`: the hashes of `mesh_checks` sent around the hours,
   one list for both so they agree). A receiver's own counts and the
-  comparison keep them. A check reported after its hour was last computed
-  stays counted; a forgotten sender's checks are deleted, so its check
-  packets in others' records count as traffic again.
+  comparison keep them, so a receiver's `flood_messages` can exceed the
+  hour's `network_messages`. A check reported after its hour was computed
+  stays counted until the hour is next recomputed: a later record for it,
+  or the first tick of a writer term, which redoes every raw hour. So the
+  published count can drop by an hour's checks after a restart, and never
+  once the hour is frozen. A forgotten sender's checks are deleted, so its
+  check packets in others' records count as traffic again.
 - **A kind whose path is not repeaters is counted and never classed**
   (TRACE: SNR samples). The store asks the namer (`PathIsHops`), which is
   `meshcore.PathIsRelayHops`, `RelayHops`' own test.
@@ -816,13 +820,26 @@ three kinds (channel text, flooded direct text, other). It is the
   sets it each maintenance tick from the stored mesh events
   (`internal/ingest/heard_origin.go`). Do not write a resolver here, and
   do not import `internal/clients/meshcore` from the store.
-- **No namer, no row.** With none set the run's origin rows are DELETED and
-  not rewritten: the hours keep their counts and have no classes, which the
-  API publishes as not classed (`origin: null`, or `notClassed`), never as
-  zeros or unknowns. `RollupMeshHeard` adds every hour above the floor that
-  has flood packets and no origin row to what it recomputes
-  (`heardOriginMissing`) once a namer is set, so a tick that could not read
-  the nodes is made good by the next one that can, while the raw rows last.
+- **No namer, nothing written and nothing removed.** With none set
+  `rollupHeardOrigins` returns at once. An hour first counted then has no
+  origin row; an hour recounted then (a late record, a purge) keeps the row
+  it had, which no longer adds up to its `network_messages`. Both read as
+  not classed (`origin: null`, or `notClassed`), never as zeros or
+  unknowns. `heardOriginMissing` finds them once a namer is set: flood
+  packets counted, raw rows held, and no row or one that does not add up;
+  plus an origin row with no hourly row at all (a purge that did not get to
+  recompute). It looks from the hour the prune floor stands at, which still
+  has its raw rows: above the frozen mark the hour is recomputed whole, at
+  the floor only its classes are redone (its counts are frozen). Deleting
+  the row with no namer was tried first and lost the floor hour's classes
+  for good when a forget purge ran on the first tick of a term
+  (`TestMeshHeardOriginPurgeWithoutANamerAtTheFloor`).
+- **The purge and the floor hour.** `PurgeMeshHeardReceivers` recomputes
+  the hour at the floor inside the delete transaction (a rollup from the
+  start would never reach it), the rest a day to a transaction. A failure
+  midway leaves later hours stale; the scheduler then starts the rollup
+  over, which redoes every hour above the floor and removes orphan origin
+  rows.
 - **It rides the heard rollup**: `rollupHeardHours` calls it for the same
   runs of hours in the same transaction as `rollupHeardRun`, so it is
   idempotent, takes late records, and is frozen below the prune floor with

@@ -3102,7 +3102,7 @@
         "floodPackets": {
           "type": "integer",
           "format": "int32",
-          "description": "Distinct flooded packets, of any kind. SIERRA's radio checks (the\ntest messages behind `reach`) are left out of this and the two counts\nbelow: they are not use of the mesh. Adverts and SIERRA's monitoring\nrequests are counted like any other packet."
+          "description": "Distinct flooded packets, of any kind. SIERRA's radio checks (the\ntest messages behind `reach`) are left out of this and the two counts\nbelow: they are not use of the mesh. The receivers' own buckets keep\nthem, so a receiver's `floodPackets` can exceed this. A check the\nrelay reports after its hour was computed stays counted until the\nhour is next computed (a later record for it, or a server restart,\nwhile its raw record is kept), so this can go down by the checks of an\nhour after the fact. Adverts and SIERRA's monitoring requests are\ncounted like any other packet."
         },
         "channelPackets": {
           "type": "integer",
@@ -3155,7 +3155,7 @@
         "floodPackets": {
           "type": "integer",
           "format": "int32",
-          "description": "Distinct packets that arrived as a flood."
+          "description": "Distinct packets that arrived as a flood. A receiver's own counts\n(this one, `packets`, `distinctPackets`, `otherPackets`,\n`sharedPackets`) include SIERRA's radio checks, which are packets it\nheard like any other; `activity[].floodPackets` leaves them out. So\none receiver can show more flooded packets in an hour than the whole\nnetwork's `activity` does."
         },
         "lost": {
           "type": "integer",
@@ -3244,7 +3244,7 @@
         "viaSierra": {
           "type": "integer",
           "format": "int32",
-          "description": "The first repeater to forward the packet is one SIERRA monitors or\nlists as its own: a node an operator monitor has read in the last 7\ndays, or one named in the server's configuration. That is wider than\n\"SIERRA's repeaters\" (a host's own repeater shared with SIERRA counts\nwhile it is monitored) and narrower (a SIERRA repeater nobody monitors\nor listed counts under `viaOther`), so it can err both ways."
+          "description": "The first repeater to forward the packet is one SIERRA monitors or\nlists as its own: a node an operator monitor has read (reached, not\nmerely listed) in the last 7 days, or one named in the server's\nconfiguration. That is wider than\n\"SIERRA's repeaters\" (a host's own repeater shared with SIERRA counts\nwhile it is monitored) and narrower (a SIERRA repeater nobody monitors\nor listed counts under `viaOther`), so it can err both ways."
         },
         "viaOther": {
           "type": "integer",

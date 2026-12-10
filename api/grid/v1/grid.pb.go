@@ -6629,7 +6629,12 @@ type MeshDeliveryBucket struct {
 	// Distinct packets received. Counted per hour and summed, so a packet
 	// heard on both sides of an hour boundary counts twice in a longer bucket.
 	DistinctPackets int32 `protobuf:"varint,5,opt,name=distinct_packets,json=distinctPackets,proto3" json:"distinct_packets,omitempty"`
-	// Distinct packets that arrived as a flood.
+	// Distinct packets that arrived as a flood. A receiver's own counts
+	// (this one, `packets`, `distinctPackets`, `otherPackets`,
+	// `sharedPackets`) include SIERRA's radio checks, which are packets it
+	// heard like any other; `activity[].floodPackets` leaves them out. So
+	// one receiver can show more flooded packets in an hour than the whole
+	// network's `activity` does.
 	FloodPackets int32 `protobuf:"varint,6,opt,name=flood_packets,json=floodPackets,proto3" json:"flood_packets,omitempty"`
 	// Packets the radio received that were not recorded (no room at the
 	// bridge, or unusable).
@@ -6983,8 +6988,13 @@ type MeshDeliveryActivity struct {
 	ReceiverHours int32 `protobuf:"varint,4,opt,name=receiver_hours,json=receiverHours,proto3" json:"receiver_hours,omitempty"`
 	// Distinct flooded packets, of any kind. SIERRA's radio checks (the
 	// test messages behind `reach`) are left out of this and the two counts
-	// below: they are not use of the mesh. Adverts and SIERRA's monitoring
-	// requests are counted like any other packet.
+	// below: they are not use of the mesh. The receivers' own buckets keep
+	// them, so a receiver's `floodPackets` can exceed this. A check the
+	// relay reports after its hour was computed stays counted until the
+	// hour is next computed (a later record for it, or a server restart,
+	// while its raw record is kept), so this can go down by the checks of an
+	// hour after the fact. Adverts and SIERRA's monitoring requests are
+	// counted like any other packet.
 	FloodPackets int32 `protobuf:"varint,5,opt,name=flood_packets,json=floodPackets,proto3" json:"flood_packets,omitempty"`
 	// Distinct channel text packets.
 	ChannelPackets int32 `protobuf:"varint,6,opt,name=channel_packets,json=channelPackets,proto3" json:"channel_packets,omitempty"`
@@ -7195,8 +7205,9 @@ type MeshDeliveryOriginCounts struct {
 	// That does not make the sender SIERRA's.
 	FirstHand int32 `protobuf:"varint,1,opt,name=first_hand,json=firstHand,proto3" json:"first_hand,omitempty"`
 	// The first repeater to forward the packet is one SIERRA monitors or
-	// lists as its own: a node an operator monitor has read in the last 7
-	// days, or one named in the server's configuration. That is wider than
+	// lists as its own: a node an operator monitor has read (reached, not
+	// merely listed) in the last 7 days, or one named in the server's
+	// configuration. That is wider than
 	// "SIERRA's repeaters" (a host's own repeater shared with SIERRA counts
 	// while it is monitored) and narrower (a SIERRA repeater nobody monitors
 	// or listed counts under `viaOther`), so it can err both ways.

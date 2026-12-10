@@ -859,7 +859,7 @@ type MeshcoreConfig struct {
 	// heard packets' origin split (/api/v1/mesh/delivery, activity[].origin)
 	// besides the ones a monitor reads. A flooded packet is "via SIERRA"
 	// when the first repeater on its path is listed here or is an ACTIVE
-	// node an operator monitor reported in the last 7 days; any other known
+	// node an operator monitor read in the last 7 days; any other known
 	// node is "via another". Monitored is not owned: a host's repeater
 	// shared with the relay counts, a SIERRA repeater nobody monitors does
 	// not until it is listed. The split is an inference and can be wrong

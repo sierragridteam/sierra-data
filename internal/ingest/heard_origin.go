@@ -33,10 +33,12 @@ import (
 //   - SIERRA'S is one of two things, and never a name match:
 //     a key listed in grid.meshcore.sierraNodes; or a node an operator
 //     monitor reads NOW: its event is ACTIVE and carries a monitor's
-//     reading (mesh.telemetry.admin) reported within heardOriginMonitored
-//     (7 days). A reading carried forward while the monitor is silent keeps
-//     its old time and ages out; an EXPIRED node is never SIERRA's on a
-//     reading. That set is "what SIERRA monitors", which is wider than
+//     reading (mesh.telemetry.admin) whose read time (readAt, or
+//     lastSuccessAt on a reading stored without one) is within
+//     heardOriginMonitored (7 days). Being listed in a monitor's report is
+//     not enough: a repeater it reports and cannot reach ages out, and so
+//     does a reading carried forward while the monitor is silent; an
+//     EXPIRED node is never SIERRA's on a reading. That set is "what SIERRA monitors", which is wider than
 //     "what SIERRA runs": a host's own repeater shared with the relay
 //     counts as SIERRA's while it is monitored, and a SIERRA repeater that
 //     nobody monitors or listed counts as another's. So SIERRA's part can
@@ -45,8 +47,8 @@ import (
 // A hop that names a node whose stored event cannot be read is unknown:
 // the node is there (it keeps a prefix ambiguous), but not whose it is.
 
-// heardOriginMonitored is how recent a monitor's report of a node must be
-// for the node to count as SIERRA's.
+// heardOriginMonitored is how recent a monitor's last read of a node must
+// be for the node to count as SIERRA's.
 const heardOriginMonitored = 7 * 24 * time.Hour
 
 // HeardOriginNamer builds the rollup's namer from the stored mesh events,
@@ -76,11 +78,18 @@ func HeardOriginNamer(events []*gridv1.Event, unreadable []string, sierra map[st
 		if ev.GetStatus() != gridv1.EventStatus_ACTIVE {
 			continue
 		}
+		// When a monitor last READ the node, not when it last listed it:
+		// a repeater the monitor goes on reporting and cannot reach ages
+		// out like any other.
 		admin := ev.GetMesh().GetTelemetry().GetAdmin()
-		if admin.GetReporterId() == "" || admin.GetReportedAt() == nil {
+		read := admin.GetReadAt()
+		if read == nil {
+			read = admin.GetLastSuccessAt()
+		}
+		if admin.GetReporterId() == "" || read == nil {
 			continue
 		}
-		if at := admin.GetReportedAt().AsTime(); now.Sub(at) <= heardOriginMonitored {
+		if now.Sub(read.AsTime()) <= heardOriginMonitored {
 			ours[key] = true
 		}
 	}

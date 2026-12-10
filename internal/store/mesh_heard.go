@@ -443,11 +443,31 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 		if err != nil || s.heardOrigin.Load() == nil {
 			return err
 		}
-		// Hours computed while there was no namer have no origin row:
-		// now there is one, and their raw rows are still here.
-		missing, err := heardOriginMissing(ctx, tx, max(floorHour, frozen))
-		touched = mergeHours(touched, missing)
-		return err
+		// Hours whose classes were not computed, or not since their
+		// last recount (no namer then): now there is one. From the hour
+		// the prune floor stands at, which still has its raw rows: when
+		// that hour is frozen its counts stay and only its classes are
+		// redone.
+		missing, err := heardOriginMissing(ctx, tx, max(floorHour, pruned/3600))
+		if err != nil {
+			return err
+		}
+		var above []int64
+		for _, h := range missing {
+			if h >= frozen {
+				above = append(above, h)
+				continue
+			}
+			checks, err := heardCheckHashes(ctx, tx, h, h)
+			if err != nil {
+				return err
+			}
+			if err := s.rollupHeardOrigins(ctx, tx, h, h, checks, now); err != nil {
+				return err
+			}
+		}
+		touched = mergeHours(touched, above)
+		return nil
 	})
 	if err != nil {
 		return 0, err
@@ -1053,10 +1073,16 @@ func (s *Store) MeshHeardFloor(ctx context.Context) (time.Time, error) {
 // its origin row. Not everything the radio ever contributed to is removed;
 // everything that names it is.
 //
-// The rows are deleted in one transaction and the hours recomputed after
-// it, a day to a transaction. It returns the raw and hourly rows deleted
-// (also when the recompute then fails); with nothing to purge it writes
-// nothing.
+// The rows are deleted in one transaction, which also recomputes the hour
+// at the prune floor when the rollup no longer does; the other hours are
+// recomputed after it, a day to a transaction. An origin row is replaced
+// only in the transaction that rewrites it, and with no namer set it is
+// left as it is (a stale row no longer adds up to the hour's count, and
+// the next rollup with a namer redoes it). If a later transaction fails,
+// run RollupMeshHeard from the start: it recomputes every hour above the
+// floor, and removes the origin row of an hour left with no hourly row.
+// It returns the raw and hourly rows deleted (also when the recompute
+// then fails); with nothing to purge it writes nothing.
 func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string, now time.Time) (raw, hourly int64, err error) {
 	if len(receivers) == 0 {
 		return 0, 0, nil
@@ -1123,7 +1149,19 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 			return err
 		}
 		hourly += n
-		return nil
+		// An hour the rollup no longer recomputes (the one the floor
+		// stands at, once frozen) is redone here, with the delete: a
+		// failure further on is made good by a rollup from the start,
+		// and that rollup would never reach this hour.
+		frozen, err := heardFrozenBelow(ctx, tx, pruned)
+		if err != nil {
+			return err
+		}
+		var below []int64
+		for len(hours) > 0 && hours[0] < frozen {
+			below, hours = append(below, hours[0]), hours[1:]
+		}
+		return s.rollupHeardHours(ctx, tx, below, now)
 	})
 	if err != nil {
 		return 0, 0, err

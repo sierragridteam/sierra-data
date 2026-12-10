@@ -915,7 +915,7 @@ grid:
     # /api/v1/mesh/delivery (activity[].origin), by full public key (64
     # hex), besides the ones a monitor reads. A flooded packet counts as
     # "via SIERRA" when the first repeater on its path is listed here, or is
-    # an ACTIVE node an operator monitor reported in the last 7 days
+    # an ACTIVE node an operator monitor read in the last 7 days
     # (alanpi's repeaters, the relay's shared repeaters). That second set is
     # "what SIERRA monitors", not "what SIERRA owns": a host's own repeater
     # shared with the relay is in it, and a SIERRA repeater nobody monitors

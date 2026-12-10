@@ -2714,7 +2714,12 @@ message MeshDeliveryBucket {
   // Distinct packets received. Counted per hour and summed, so a packet
   // heard on both sides of an hour boundary counts twice in a longer bucket.
   int32 distinct_packets = 5;
-  // Distinct packets that arrived as a flood.
+  // Distinct packets that arrived as a flood. A receiver's own counts
+  // (this one, `packets`, `distinctPackets`, `otherPackets`,
+  // `sharedPackets`) include SIERRA's radio checks, which are packets it
+  // heard like any other; `activity[].floodPackets` leaves them out. So
+  // one receiver can show more flooded packets in an hour than the whole
+  // network's `activity` does.
   int32 flood_packets = 6;
   // Packets the radio received that were not recorded (no room at the
   // bridge, or unusable).
@@ -2801,8 +2806,13 @@ message MeshDeliveryActivity {
   int32 receiver_hours = 4;
   // Distinct flooded packets, of any kind. SIERRA's radio checks (the
   // test messages behind `reach`) are left out of this and the two counts
-  // below: they are not use of the mesh. Adverts and SIERRA's monitoring
-  // requests are counted like any other packet.
+  // below: they are not use of the mesh. The receivers' own buckets keep
+  // them, so a receiver's `floodPackets` can exceed this. A check the
+  // relay reports after its hour was computed stays counted until the
+  // hour is next computed (a later record for it, or a server restart,
+  // while its raw record is kept), so this can go down by the checks of an
+  // hour after the fact. Adverts and SIERRA's monitoring requests are
+  // counted like any other packet.
   int32 flood_packets = 5;
   // Distinct channel text packets.
   int32 channel_packets = 6;
@@ -2863,8 +2873,9 @@ message MeshDeliveryOriginCounts {
   // That does not make the sender SIERRA's.
   int32 first_hand = 1;
   // The first repeater to forward the packet is one SIERRA monitors or
-  // lists as its own: a node an operator monitor has read in the last 7
-  // days, or one named in the server's configuration. That is wider than
+  // lists as its own: a node an operator monitor has read (reached, not
+  // merely listed) in the last 7 days, or one named in the server's
+  // configuration. That is wider than
   // "SIERRA's repeaters" (a host's own repeater shared with SIERRA counts
   // while it is monitored) and narrower (a SIERRA repeater nobody monitors
   // or listed counts under `viaOther`), so it can err both ways.

@@ -30,8 +30,11 @@ func originNode(key, role string, status gridv1.EventStatus, tel *gridv1.MeshTel
 	}
 }
 
-func monitored(reporter string, at time.Time) *gridv1.MeshTelemetry {
-	return &gridv1.MeshTelemetry{Admin: &gridv1.MeshAdminTelemetry{ReporterId: reporter, ReportedAt: timestamppb.New(at)}}
+// monitored is a monitor's reading taken at the given time and reported
+// just now: what counts is when the node was read.
+func monitored(reporter string, read time.Time) *gridv1.MeshTelemetry {
+	return &gridv1.MeshTelemetry{Admin: &gridv1.MeshAdminTelemetry{ReporterId: reporter,
+		ReportedAt: timestamppb.New(time.Date(2026, 12, 10, 11, 59, 0, 0, time.UTC)), ReadAt: timestamppb.New(read), LastSuccessAt: timestamppb.New(read)}}
 }
 
 // Which node a first hop is, and whether it is SIERRA's: the config list,
@@ -51,6 +54,7 @@ func TestHeardOriginNamer(t *testing.T) {
 	companion := originKey("eeff", "0")
 	blind := originKey("9911", "0")
 	blindTwin, sighted := originKey("8822", "0"), originKey("8822", "1")
+	listedNotRead, neverRead, legacy, pushed := originKey("a1a1", "0"), originKey("a2a2", "0"), originKey("a3a3", "0"), originKey("a4a4", "0")
 	events := []*gridv1.Event{
 		originNode(monitoredKey, "repeater", gridv1.EventStatus_ACTIVE, monitored("alanpi", fresh)),
 		originNode(staleKey, "repeater", gridv1.EventStatus_ACTIVE, monitored("alanpi", old)),
@@ -63,13 +67,28 @@ func TestHeardOriginNamer(t *testing.T) {
 		originNode(twinB, "repeater", gridv1.EventStatus_EXPIRED, nil),
 		originNode(companion, "companion", gridv1.EventStatus_ACTIVE, monitored("relay", fresh)),
 		originNode(sighted, "repeater", gridv1.EventStatus_ACTIVE, monitored("relay", fresh)),
+		// Listed in a report a minute ago, last read 8 days ago, and one
+		// never read at all: reported is not read.
+		originNode(listedNotRead, "repeater", gridv1.EventStatus_ACTIVE, monitored("relay", old)),
+		originNode(neverRead, "repeater", gridv1.EventStatus_ACTIVE, &gridv1.MeshTelemetry{Admin: &gridv1.MeshAdminTelemetry{ReporterId: "relay",
+			ReportedAt: timestamppb.New(now.Add(-time.Minute)), LastAttemptAt: timestamppb.New(now.Add(-time.Minute))}}),
+		// A reading stored before readAt existed: lastSuccessAt is the read.
+		originNode(legacy, "repeater", gridv1.EventStatus_ACTIVE, &gridv1.MeshTelemetry{Admin: &gridv1.MeshAdminTelemetry{ReporterId: "alanpi",
+			ReportedAt: timestamppb.New(fresh), LastSuccessAt: timestamppb.New(fresh)}}),
+		// A push since: reached yesterday, status read 8 days ago. The read time decides.
+		originNode(pushed, "repeater", gridv1.EventStatus_ACTIVE, &gridv1.MeshTelemetry{Admin: &gridv1.MeshAdminTelemetry{ReporterId: "relay", How: "push",
+			ReportedAt: timestamppb.New(now.Add(-time.Minute)), LastSuccessAt: timestamppb.New(now.Add(-24 * time.Hour)), ReadAt: timestamppb.New(old)}}),
 		{Id: "meshcore:51e2", Detail: &gridv1.Event_Mesh{Mesh: &gridv1.MeshDetail{NodeType: "repeater"}}}, // no full key: names nobody
 	}
 	unreadable := []string{"meshcore:" + blind, "meshcore:" + blindTwin, "meshcore:9911"}
 	name := HeardOriginNamer(events, unreadable, map[string]bool{listed: true, listedExpired: true}, now)
 	for hop, want := range map[string]store.MeshHeardOrigin{
-		"51e2":   store.MeshOriginViaSierra, // a monitor reported it 6 days ago
-		"52e2":   store.MeshOriginViaOther,  // 8 days ago: a reading carried forward, not a monitored node
+		"51e2":   store.MeshOriginViaSierra, // a monitor read it 6 days ago
+		"52e2":   store.MeshOriginViaOther,  // 8 days ago: not a node a monitor reads now
+		"a1a1":   store.MeshOriginViaOther,  // still listed in every report, not read for 8 days
+		"a2a2":   store.MeshOriginViaOther,  // listed and never read
+		"a3a3":   store.MeshOriginViaSierra, // no readAt on the reading: lastSuccessAt, 6 days ago
+		"a4a4":   store.MeshOriginViaOther,  // readAt 8 days ago, whatever lastSuccessAt says
 		"53e2":   store.MeshOriginViaOther,  // expired: never SIERRA's on a reading
 		"62f3":   store.MeshOriginViaOther,  // a read path is not a reading
 		"73a400": store.MeshOriginViaSierra, // grid.meshcore.sierraNodes, a 3-byte hop
@@ -221,4 +240,18 @@ func TestMeshMaintenanceBuildsNoNamerWithoutHeardRows(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, store.MeshHeardOriginCounts{ViaSierra: 1}, rows[0].Channel)
+
+	// The radio is forgotten: that tick still has rows when it starts, the
+	// one after has none, and the namer of the earlier ticks is not kept.
+	maint := originMaint()
+	maint.HeardForget = []string{originRx}
+	originTick(t, st, maint, now.Add(2*time.Minute))
+	originTick(t, st, maint, now.Add(3*time.Minute))
+	const other = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	originHeard(t, st, other, h.Add(time.Hour), now.Add(4*time.Minute), "51e2")
+	_, err = st.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now.Add(2*time.Hour))
+	require.NoError(t, err)
+	rows, err = st.MeshHeardOrigins(ctx, h.Add(time.Hour), h.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, rows, "the store's namer was cleared when no raw row was held")
 }

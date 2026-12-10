@@ -1603,18 +1603,20 @@ whether it is SIERRA's; `heardMaintenance` builds the answer
 (`setHeardOriginNamer`) from the stored `meshcore` events, ACTIVE and
 EXPIRED.
 
-- **The tick's order, and what may hold what.** The `heardForget` purge
-  runs FIRST and unconditionally: a host asked for it, and nothing about
-  the origin may delay it. Then, only if any raw heard row is held
-  (`Store.MeshHeardHasRaw`: a Grid nobody reports to reads no mesh events
-  here), the namer is built. Then the rollup, the check matching and the
-  prune, as before. **The namer can fail and nothing waits for it**: if the
-  events cannot be listed the store gets no namer, the hours rolled up this
-  tick have no origin row (published as not classed), and a later tick
-  computes them. Until 0f5a152's review this returned early instead, and
-  one unreadable stored event stopped the purge, the rollup, the checks
-  and the prune on every tick
-  (`TestMeshMaintenanceSurvivesAnUnreadableMeshEvent`).
+- **The tick's order, and what may hold what.** First, only if any raw
+  heard row is held (`Store.MeshHeardHasRaw`), the namer is built; with
+  none held the store's namer is CLEARED, so a Grid nobody reports to
+  reads no mesh events here and keeps no namer from an earlier tick. Then
+  the `heardForget` purge, unconditionally: a host asked for it, and it
+  runs whether or not the namer could be built (built first only so the
+  hours it recomputes are classed with this tick's nodes). Then the rollup,
+  the check matching and the prune, as before. **The namer can fail and
+  nothing waits for it**: if the events cannot be listed the store gets no
+  namer, the hours counted this tick keep or lack their origin row as it
+  was (published as not classed), and a later tick computes them. Until
+  0f5a152's review this returned early instead, and one unreadable stored
+  event stopped the purge, the rollup, the checks and the prune on every
+  tick (`TestMeshMaintenanceSurvivesAnUnreadableMeshEvent`).
 - **A stored event that does not unmarshal is skipped, counted and
   logged** (`Store.EventsBySourceReadable`), and the namer is built from
   the rest. Its key stays a candidate with no role, so it keeps a prefix
@@ -1630,8 +1632,10 @@ EXPIRED.
   wherever 1-byte paths are common; do not "fix" it with a second resolver.
 - **A SIERRA node is one listed, or one a monitor reads now.** Listed:
   its full key is in `grid.meshcore.sierraNodes`. Read now: its event is
-  ACTIVE and its `mesh.telemetry.admin.reportedAt` is within 7 days
-  (`heardOriginMonitored`). A reading carried forward while a monitor is
+  ACTIVE and its `mesh.telemetry.admin.readAt` (or `lastSuccessAt` on a
+  reading stored without one) is within 7 days (`heardOriginMonitored`).
+  The read time, not `reportedAt`: a repeater a monitor lists and cannot
+  reach ages out. A reading carried forward while a monitor is
   silent keeps its old time and ages out; an EXPIRED node is never SIERRA's
   on a reading (it still makes a prefix ambiguous, and a hop that names it
   is "another's"); `readVia` alone is not a reading. Never a name match:

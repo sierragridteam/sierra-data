@@ -232,8 +232,9 @@ func TestMeshHeardOriginWithoutANamerIsUnwritten(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, n, "and then left alone")
 
-	// The namer is lost and a late record recounts the hour: classes from
-	// before the recount would not match it, so the row goes.
+	// The namer is lost and a late record recounts the hour: the row is
+	// left as it was, and no longer adds up to the hour's count, which is
+	// how a reader knows not to use it.
 	s.SetMeshHeardOrigin(nil)
 	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{
 		heardWin(heardRxB, "b", 1, h, h.Add(time.Hour), now.Add(2*time.Hour), 0,
@@ -242,9 +243,106 @@ func TestMeshHeardOriginWithoutANamerIsUnwritten(t *testing.T) {
 	require.NoError(t, err)
 	_, err = s.RollupMeshHeard(ctx, now.Add(2*time.Hour), time.Time{}, now.Add(3*time.Hour))
 	require.NoError(t, err)
-	_, ok = originHour(t, s, h)
-	assert.False(t, ok)
+	stale, ok := originHour(t, s, h)
+	require.True(t, ok)
+	assert.Equal(t, 2, stale.Channel.Total())
 	assert.Equal(t, 3, heardHours(t, s, heardRxA, h, h.Add(time.Hour))["aa@12"].NetworkMessages)
+
+	// With a namer again the stale hour is found and redone, though
+	// nothing new arrived for it.
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	n, err = s.RollupMeshHeard(ctx, now.Add(3*time.Hour), time.Time{}, now.Add(4*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	got, _ = originHour(t, s, h)
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 2}, got.Channel)
+}
+
+// A forget purge that runs with no namer set (the nodes could not be read
+// that tick) must not cost the hour at the prune floor its classes for
+// good: that hour's counts are frozen, so a rollup never recomputes it
+// whole. The purge leaves the row, and the next rollup with a namer redoes
+// the classes of the floor hour alone, from the raw rows it still has.
+func TestMeshHeardOriginPurgeWithoutANamerAtTheFloor(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	f := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) // will be the floor hour
+	var wins []MeshHeardWindow
+	for i, rx := range []string{heardRxA, heardRxB} {
+		for d := -1; d <= 3; d++ {
+			hh := f.Add(time.Duration(d) * time.Hour)
+			wins = append(wins, heardWin(rx, "b", int64(d+10), hh, hh.Add(time.Hour), hh.Add(61*time.Minute), 0,
+				// One packet both heard, and one each heard alone.
+				originPkt(0, hh.Add(time.Duration(i+1)*time.Minute), fmt.Sprintf("00000000000000a%d", d+1), meshKindChannelText, 2, "51e2"),
+				originPkt(1, hh.Add(10*time.Minute), fmt.Sprintf("0000000000000%db%d", i, d+1), meshKindChannelText, 0, "")))
+		}
+	}
+	_, _, err := s.InsertMeshHeard(ctx, wins)
+	require.NoError(t, err)
+	now := f.Add(6 * time.Hour)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	_, _, _, err = s.PruneMeshHeard(ctx, f)
+	require.NoError(t, err)
+	before, ok := originHour(t, s, f)
+	require.True(t, ok)
+	require.Equal(t, MeshHeardOriginCounts{FirstHand: 2, ViaSierra: 1}, before.Channel)
+
+	s.SetMeshHeardOrigin(nil)
+	_, _, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, now.Add(time.Hour))
+	require.NoError(t, err)
+	for d := 0; d <= 3; d++ {
+		hh := f.Add(time.Duration(d) * time.Hour)
+		left, ok := originHour(t, s, hh)
+		require.True(t, ok, "the purge removes no origin row it cannot rewrite: %s", hh)
+		assert.Equal(t, 3, left.Channel.Total(), "as it was")
+		assert.Equal(t, 2, heardHours(t, s, heardRxA, hh, hh.Add(time.Hour))["aa@"+hh.Format("15")].NetworkMessages, "the count is redone: %s", hh)
+	}
+
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	_, err = s.RollupMeshHeard(ctx, now.Add(time.Hour), time.Time{}, now.Add(2*time.Hour))
+	require.NoError(t, err)
+	for d := 0; d <= 3; d++ {
+		hh := f.Add(time.Duration(d) * time.Hour)
+		got, ok := originHour(t, s, hh)
+		require.True(t, ok, "hour %s", hh)
+		assert.Equal(t, MeshHeardOriginCounts{FirstHand: 1, ViaSierra: 1}, got.Channel, "without the forgotten radio's own packet: %s", hh)
+	}
+	below, ok := originHour(t, s, f.Add(-time.Hour))
+	require.True(t, ok)
+	assert.Equal(t, MeshHeardOriginCounts{FirstHand: 2, ViaSierra: 1}, below.Channel, "below the floor nothing is redone")
+}
+
+// What a purge that failed midway leaves is found and put right by the
+// next rollup: an origin row whose hour has no hourly row any more is
+// recomputed from the raw rows, or removed when none are left; and with
+// the namer set the purge itself rewrites the floor hour with the delete.
+func TestMeshHeardOriginOrphanRowsAreRepaired(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.SetMeshHeardOrigin(originNamer([]string{"51e2"}, nil))
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(61*time.Minute), 0,
+			originPkt(0, h.Add(time.Minute), "00000000000000a0", meshKindChannelText, 2, "51e2")),
+	})
+	require.NoError(t, err)
+	now := h.Add(3 * time.Hour)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	// The state a purge leaves when its delete committed and its recompute
+	// did not: the only receiver's rows gone, the hour's origin row there.
+	for _, q := range []string{`DELETE FROM mesh_heard`, `DELETE FROM mesh_heard_windows`, `DELETE FROM mesh_heard_hourly`} {
+		_, err = s.db.ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	_, ok := originHour(t, s, h)
+	require.True(t, ok)
+	_, err = s.RollupMeshHeard(ctx, now, time.Time{}, now.Add(time.Hour))
+	require.NoError(t, err)
+	_, ok = originHour(t, s, h)
+	assert.False(t, ok, "an origin row for an hour nobody has a row in is removed")
 }
 
 // Two receivers' copies that name repeaters of different classes within

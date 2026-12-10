@@ -91,8 +91,12 @@ shape.
 longer count a packet whose hash is a radio check SIERRA's relay sent
 (`reach`): they are test messages, not use of the mesh. No effect today,
 checks being off. The per-receiver figures (`receivers[].buckets`) are
-unchanged: a check is a packet the others heard like any other. A check
-the relay reports after its hour was last computed stays counted there.
+unchanged: a check is a packet the others heard like any other, so a
+receiver's `floodPackets` can be higher than the `activity` bucket's for
+the same hour. A check the relay reports after its hour was computed stays
+counted until that hour is next computed (a later record for it, or a
+server restart, while its raw record is kept): an `activity` count can go
+down by an hour's checks after the fact.
 
 ## 2026-12-10 (later: radio checks between gateway radios)
 

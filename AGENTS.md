@@ -773,7 +773,7 @@ gateway's `EmitUnpopulated` marshaler.
   bucket's flood packets by where they were first repeated or heard, an
   inference that can be wrong either way and is never the sender, with
   `unknown` explicit and `null` while a bucket is not classed
-  (`mesh_heard_origin_hourly`; "via SIERRA" is a node a monitor reported in
+  (`mesh_heard_origin_hourly`; "via SIERRA" is a node a monitor read in
   the last 7 days or one in `grid.meshcore.sierraNodes`; SIERRA's radio
   checks are left out of the activity counts); only whole hours the rollup has passed
   are answered or named; a town is scoped by radius, and a radio
