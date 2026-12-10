@@ -866,3 +866,84 @@ func TestMeshDeliveryDescriptionExplainsTheMinimum(t *testing.T) {
 		assert.Contains(t, string(spec), want)
 	}
 }
+
+// Activity carries the bucket's flood packets by where they came in, and
+// the counts add up to floodPackets in every bucket, an hour nobody could
+// class included.
+func TestMeshDelivery_ActivityByOrigin(t *testing.T) {
+	s := newTestService(t)
+	s.Now = func() time.Time { return base }
+	dlvNode(t, s, dlvA, "Alpha")
+	s.Store.SetMeshHeardOrigin(func(hop string) store.MeshHeardOrigin {
+		switch hop {
+		case "51e2":
+			return store.MeshOriginViaSierra
+		case "07ab":
+			return store.MeshOriginViaOther
+		}
+		return store.MeshOriginUnknown
+	})
+	h1, h2 := base.Add(-3*time.Hour), base.Add(-2*time.Hour)
+	pkt := func(i int, at time.Time, kind, route, size int, path string) store.MeshHeardPacket {
+		hops := 0
+		if size > 0 {
+			hops = len(path) / (2 * size)
+		}
+		return store.MeshHeardPacket{Idx: i, HeardAt: at.Add(time.Duration(i+1) * time.Minute), Hash: fmt.Sprintf("%016x", at.Unix()+int64(i)),
+			Kind: kind, Route: route, Hops: hops, HashSize: size, Path: path, SNR: 5, RSSI: -90}
+	}
+	dlvRoll(t, s, base,
+		store.MeshHeardWindow{Receiver: dlvA, Boot: "b", Seq: 1, From: h1, To: h2, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pkt(0, h1, 5, 1, 0, ""),     // channel text, first-hand
+			pkt(1, h1, 5, 1, 2, "51e2"), // channel text through SIERRA's repeater
+			pkt(2, h1, 5, 0, 2, "07ab"), // channel text through another's (a transport flood)
+			pkt(3, h1, 5, 1, 1, "51"),   // channel text, 1-byte path
+			pkt(4, h1, 2, 1, 2, "51e2"), // a flooded direct text
+			pkt(5, h1, 2, 2, 2, "51e2"), // a routed direct text: no flood, no origin
+			pkt(6, h1, 4, 1, 0, ""),     // an advert, first-hand
+		}},
+		store.MeshHeardWindow{Receiver: dlvA, Boot: "b", Seq: 2, From: h2, To: h2.Add(time.Hour), ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pkt(0, h2, 5, 1, 2, "51e2"),
+			pkt(1, h2, 4, 1, 3, "abcdef"),
+		}})
+
+	g := NewGridServer(s)
+	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{From: timestamppb.New(base.Add(-4 * time.Hour)), To: timestamppb.New(base)})
+	require.NoError(t, err)
+	require.Len(t, d.GetActivity(), 2)
+	first := d.GetActivity()[0]
+	assert.EqualValues(t, 6, first.GetFloodPackets())
+	assert.EqualValues(t, 2, first.GetDirectPackets(), "flooded or routed")
+	o := first.GetOrigin()
+	assert.EqualValues(t, []int32{1, 1, 1, 1}, []int32{o.GetChannel().GetFirstHand(), o.GetChannel().GetViaSierra(), o.GetChannel().GetViaOther(), o.GetChannel().GetUnknown()})
+	assert.EqualValues(t, 1, o.GetDirect().GetViaSierra(), "only the flooded one")
+	assert.EqualValues(t, 1, o.GetOther().GetFirstHand())
+	sum := func(a *gridv1.MeshDeliveryActivity) int32 {
+		var n int32
+		for _, c := range []*gridv1.MeshDeliveryOriginCounts{a.GetOrigin().GetChannel(), a.GetOrigin().GetDirect(), a.GetOrigin().GetOther()} {
+			n += c.GetFirstHand() + c.GetViaSierra() + c.GetViaOther() + c.GetUnknown()
+		}
+		return n
+	}
+	for _, a := range d.GetActivity() {
+		assert.Equal(t, a.GetFloodPackets(), sum(a), "bucket %s", a.GetStart().AsTime())
+	}
+
+	// One bucket for the window: the hours' classes summed.
+	d, err = g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{From: timestamppb.New(base.Add(-4 * time.Hour)), To: timestamppb.New(base),
+		Bucket: gridv1.MeshDeliveryBucketSize_WINDOW})
+	require.NoError(t, err)
+	require.Len(t, d.GetActivity(), 1)
+	w := d.GetActivity()[0]
+	assert.EqualValues(t, 8, w.GetFloodPackets())
+	assert.EqualValues(t, 2, w.GetOrigin().GetChannel().GetViaSierra())
+	assert.EqualValues(t, 1, w.GetOrigin().GetOther().GetUnknown())
+	assert.Equal(t, w.GetFloodPackets(), sum(w))
+
+	// An hour with no classes on record is unknown, never short.
+	lone := deliveryActivity([]store.MeshHeardHour{{Receiver: dlvA, Hour: h2, NetworkMessages: 2}}, nil,
+		func(t time.Time) time.Time { return t })
+	require.Len(t, lone, 1)
+	assert.EqualValues(t, 2, lone[0].GetOrigin().GetOther().GetUnknown())
+	assert.Equal(t, lone[0].GetFloodPackets(), sum(lone[0]))
+}

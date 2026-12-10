@@ -18,6 +18,9 @@ import (
 // packets is "listened, heard nothing"; an hour with no row is "wasn't
 // listening", which is unknown, never zero.
 //
+// A fourth, mesh_heard_origin_hourly (mesh_heard_origin.go, migration 0014),
+// is kept too: an hour's flood packets by where they came in.
+//
 // Nothing here holds a packet's payload, and a receiver is its radio's
 // public key, never a gateway's name.
 
@@ -465,7 +468,7 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 			for len(chunk) > 0 && chunk[0] < frozen {
 				chunk = chunk[1:]
 			}
-			if err := rollupHeardHours(ctx, tx, chunk, now); err != nil {
+			if err := s.rollupHeardHours(ctx, tx, chunk, now); err != nil {
 				return err
 			}
 			if !last {
@@ -539,13 +542,18 @@ func heardPrunedBefore(ctx context.Context, tx *sql.Tx) (int64, error) {
 // rollupHeardHours recomputes the given hours (ascending). Consecutive
 // hours are read together: one range scan for the usual case (the last hour
 // or two) and for a first run over days.
-func rollupHeardHours(ctx context.Context, tx *sql.Tx, hours []int64, now time.Time) error {
+func (s *Store) rollupHeardHours(ctx context.Context, tx *sql.Tx, hours []int64, now time.Time) error {
 	for start := 0; start < len(hours); {
 		end := start
 		for end+1 < len(hours) && hours[end+1] == hours[end]+1 {
 			end++
 		}
 		if err := rollupHeardRun(ctx, tx, hours[start], hours[end], now); err != nil {
+			return err
+		}
+		// The same hours' flood packets by where they came in
+		// (mesh_heard_origin_hourly), from the same raw rows.
+		if err := s.rollupHeardOrigins(ctx, tx, hours[start], hours[end], now); err != nil {
 			return err
 		}
 		start = end + 1
@@ -1043,7 +1051,7 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 			return err
 		}
 		hourly += n
-		return rollupHeardHours(ctx, tx, hours, now)
+		return s.rollupHeardHours(ctx, tx, hours, now)
 	})
 	return raw, hourly, err
 }

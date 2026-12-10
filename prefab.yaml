@@ -911,6 +911,15 @@ grid:
     # drops them, and the relay logs a warning for every report that
     # carried one.
     heardForget: []
+    # Nodes that are SIERRA's although no monitor reads them, by full public
+    # key (64 hex). Only the origin split of /api/v1/mesh/delivery reads it:
+    # a flooded packet counts as "via SIERRA" when the first repeater on its
+    # path is a node a monitor reads (alanpi's repeaters, the relay's shared
+    # repeaters and gateway radios) or one listed here. Leave a SIERRA
+    # repeater out of both and its traffic is counted as coming through
+    # "another known node": the split understates SIERRA's part, it never
+    # overstates it.
+    sierraNodes: []
     # Relay-topology store (docs/design/mesh-topology-design.md). Every received advert is
     # kept as an append-only observation (Tier 0); a maintenance tick folds those
     # into a per-link-per-day rollup (Tier 1) and prunes. spamFloor caps the raw

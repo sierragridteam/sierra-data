@@ -769,7 +769,11 @@ gateway's `EmitUnpopulated` marshaler.
   listening, and per place the best and worst of its radios, never one
   number; a radio that was not listening has no bucket, one with nobody to
   compare with (under 20 packets from the others, `minComparedPackets`) a
-  null share, never a zero or a one; only whole hours the rollup has passed
+  null share, never a zero or a one; `activity[].origin` splits each
+  bucket's flood packets by where they were first repeated or heard, an
+  inference that is never the sender, with `unknown` explicit
+  (`mesh_heard_origin_hourly`; a SIERRA node is one a monitor reads or one
+  in `grid.meshcore.sierraNodes`); only whole hours the rollup has passed
   are answered or named; a town is scoped by radius, and a radio
   with no mesh event is never listed),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the

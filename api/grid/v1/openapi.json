@@ -8584,6 +8584,14 @@
             "format": "int32",
             "type": "integer"
           },
+          "origin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryOrigin"
+              }
+            ],
+            "description": "The bucket's flooded packets by where they came into what the\nreceivers hear, split by kind. The twelve counts add up to\n`floodPackets`, with what could not be told counted as `unknown`.\nThis is an inference from each packet's path, and it is never the\nsender: no field anywhere names who sent a packet."
+          },
           "receiverHours": {
             "description": "Hours of listening of at least `minListeningSeconds`, summed over\nreceivers: 3 radios through the same 2 hours are 6.",
             "format": "int32",
@@ -8605,6 +8613,7 @@
           "directPackets",
           "floodPackets",
           "hours",
+          "origin",
           "receiverHours",
           "receivers",
           "start"
@@ -8703,6 +8712,73 @@
           "WINDOW"
         ],
         "type": "string"
+      },
+      "v1MeshDeliveryOrigin": {
+        "description": "MeshDeliveryOrigin splits a bucket's distinct flooded packets three ways\nby kind. A flooded packet's path lists the repeaters that forwarded it,\nfirst repeater first, so the record can say where a packet was first\nrepeated or first heard, and nothing about who wrote it.",
+        "properties": {
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryOriginCounts"
+              }
+            ],
+            "description": "Channel text packets that were flooded."
+          },
+          "direct": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryOriginCounts"
+              }
+            ],
+            "description": "Direct text packets that were flooded: the first message between two\nradios, before they know a route. Fewer than `directPackets`, which\nalso counts direct text sent along a route. Counts only: nothing\nidentifies either end."
+          },
+          "other": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryOriginCounts"
+              }
+            ],
+            "description": "Every other flooded packet: adverts, acknowledgements, requests."
+          }
+        },
+        "required": [
+          "channel",
+          "direct",
+          "other"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryOriginCounts": {
+        "description": "MeshDeliveryOriginCounts counts each distinct flooded packet once, by\nthe copies every receiver recorded of it in the hour:\n`firstHand` when any receiver has a copy with no hops; otherwise by the\nfirst repeater on the earliest copy whose first repeater can be named;\n`unknown` when none can. The classes are fixed when the hour is\ncomputed, from the nodes the Grid knew then.",
+        "properties": {
+          "firstHand": {
+            "description": "A receiver heard the packet with no hops, straight from the radio that\nsent it: it started within radio range of a SIERRA gateway radio.\nThat does not make the sender SIERRA's.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "unknown": {
+            "description": "The first repeater could not be named: its path uses 1-byte hops\n(which several repeaters share), or names a node the Grid does not\nknow, or one of several that carry the same prefix. Not a class of\ntraffic: a share of it belongs to each of the other three.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "viaOther": {
+            "description": "The first repeater is another known node: the packet came in through\nsomeone else's repeater, usually from further away.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "viaSierra": {
+            "description": "The first repeater to forward the packet is a node SIERRA runs or\nwas asked to watch (one an operator monitor reads, or one listed in\nthe server's configuration): it entered the mesh through SIERRA's\npart of it. A SIERRA repeater nobody monitors or listed counts under\n`viaOther`, so this can understate and never overstates.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "firstHand",
+          "unknown",
+          "viaOther",
+          "viaSierra"
+        ],
+        "type": "object"
       },
       "v1MeshDeliveryPlace": {
         "description": "MeshDeliveryPlace is how the receivers of one place hear.",

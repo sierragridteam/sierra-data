@@ -1594,6 +1594,33 @@ Things that differ from the other streams, on purpose:
 - Storing is idempotent on `(receiver, boot, seq)` and `idx`, and `accepted`
   counts messages staged or already held, so a retried report reads the same.
 
+### Whose repeater a heard packet came through (`heard_origin.go`, 2026-12-10)
+
+The heard rollup splits flood packets by their first repeater
+("Where heard packets came in" in `internal/store/AGENTS.md`). The store
+asks this package which node a first hop is and whether it is SIERRA's;
+`heardMaintenance` builds the answer (`setHeardOriginNamer`) before the
+purge and the rollup, from the stored `meshcore` events, ACTIVE and
+EXPIRED.
+
+- **Naming a hop is rule 1 of relay attribution, through the same code**
+  (`meshcore.RelayResolver` wraps `relayIndex` and `resolveByPrefix`): a
+  hop of 2+ bytes that exactly one known relay-capable node carries. A
+  1-byte hop is never named. Rule 2 (the neighbour graph) is not used: it
+  is the registry's memory, anchored at an MQTT observer, and a gateway
+  radio's record has none. So a large `unknown` is expected wherever 1-byte
+  paths are common; do not "fix" it with a second resolver.
+- **A SIERRA node is one a monitor reads, or one listed.** The event has
+  `mesh.telemetry.admin` (alanpi's repeaters, the relay's shared repeaters
+  and gateway radios) or `readVia`; or its full key is in
+  `grid.meshcore.sierraNodes`. Never a name match: anyone can name a node
+  "SIERRA ...". A SIERRA repeater in neither place counts as another's, so
+  the split understates and never overstates. A retired node's event is
+  RESOLVED and is not in the catalog: its prefix names nobody.
+- **If the stored nodes cannot be read, the tick rolls up and prunes
+  nothing**: an hour computed with no namer would be written as unknown,
+  and stay so once nothing new arrives for it.
+
 ### And a fourth: `mesh.check` (2026-12-10)
 
 `mesh.check` (`internal/pushingest/check.go`) is the relay telling the Grid

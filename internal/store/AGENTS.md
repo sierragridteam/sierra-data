@@ -777,6 +777,48 @@ them: the bridge lets go of a message once the relay has it.
   events in one read. It relies on the rule above: a missing row is
   unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 
+### Where heard packets came in (`mesh_heard_origin_hourly`, migration 0014, `mesh_heard_origin.go`)
+
+One kept row per hour, network-wide: the hour's distinct flood packets in
+four classes (first-hand, via SIERRA, via another known node, unknown) by
+three kinds (channel text, flooded direct text, other). It is the
+`activity[].origin` of `GET /api/v1/mesh/delivery`.
+
+- **It is where a packet was first repeated or heard, never its sender.** A
+  flood path's first hop is the first repeater that forwarded it. Keep that
+  wording in every comment, description and tool text; "sent by" and
+  "from SIERRA users" are wrong.
+- **Per packet, over every receiver's copies in the hour**: any copy with
+  no hops makes it first-hand; otherwise the EARLIEST copy whose first hop
+  can be named decides (a tie on the millisecond by the hop's own hex, so a
+  rerun agrees); none nameable is unknown. A copy that cannot be named
+  never decides over a later one that can.
+- **The store names no hop.** `rollupHeardOrigins` calls the
+  `MeshHeardOriginFunc` set with `Store.SetMeshHeardOrigin`; the scheduler
+  sets it at the start of every maintenance tick from the stored mesh
+  events (`internal/ingest/heard_origin.go`), with relay credit's rule 1
+  through `meshcore.RelayResolver`. Do not write a resolver here, and do
+  not import `internal/clients/meshcore` from the store. With none set
+  (tests, a store nobody told) only first-hand can be said.
+- **It rides the heard rollup**: `rollupHeardHours` calls it for the same
+  runs of hours in the same transaction as `rollupHeardRun`, so it is
+  idempotent, takes late records, recomputes after `PurgeMeshHeardReceivers`
+  (a forgotten radio's copies stop counting while the hour is raw, and an
+  hour only it heard loses its row), and is frozen below the prune floor
+  with everything else. The prune deletes no origin row.
+- **Classes are as of when the hour was last computed.** A node catalogued
+  or listed in `grid.meshcore.sierraNodes` later changes only hours that
+  are recomputed (new raw rows for them, or a purge), and nothing below the
+  floor. Hours computed in one tick use one namer.
+- **The twelve counts add up to the hour's `network_messages`** (same raw
+  rows, same transaction; `TestMeshHeardOriginClasses`). The API still
+  counts any shortfall as unknown rather than answer short.
+- Cost, measured at 9 receivers x 3,000 flood copies an hour on the local
+  Docker PostgreSQL: 13 ms for one hour (27k rows) beside 55 ms for the
+  rest of the rollup; 0.3 s for a day's chunk (648k rows) beside 1.0 s. It
+  streams the rows and holds one small struct per distinct packet of the
+  chunk (about 100k for a day).
+
 ### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
 
 A check is a test message a gateway radio sent (the `mesh.check` ingest

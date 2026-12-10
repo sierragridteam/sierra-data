@@ -320,7 +320,14 @@ func meshMaintenanceConfig(cfg *config.Config) ingest.MeshMaintenance {
 		heardForget = append(heardForget, key)
 	}
 	sort.Strings(heardForget)
+	sierraKeys, _ := mc.SierraNodeKeys() // checked at startup (LoadConfig)
+	sierraNodes := make([]string, 0, len(sierraKeys))
+	for key := range sierraKeys {
+		sierraNodes = append(sierraNodes, key)
+	}
+	sort.Strings(sierraNodes)
 	return ingest.MeshMaintenance{
+		SierraNodes:          sierraNodes,
 		HeardForget:          heardForget,
 		HeardRetention:       heardRetention,
 		Interval:             interval,

@@ -278,7 +278,8 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			"hours_with_a_listener": int(num(a["hours"])), "of_hours": covered,
 			"receivers": int(num(a["receivers"])), "receiver_hours": int(num(a["receiverHours"])),
 			"flood_packets": int(num(a["floodPackets"])), "channel_text_packets": int(num(a["channelPackets"])),
-			"direct_text_packets": int(num(a["directPackets"])),
+			"direct_text_packets":                 int(num(a["directPackets"])),
+			"flood_packets_by_where_they_came_in": deliveryOrigin(a["origin"]),
 			"note": "Distinct packets all receivers heard together, network-wide whatever the location, counted per hour and summed; " +
 				"receivers not listed above are in these counts. Direct text is a count only, and most crosses too few radios to be heard at all.",
 		}
@@ -423,4 +424,35 @@ func sampleCaveat(others int) string {
 		return fmt.Sprintf("at least one was compared with only %d other receiver(s), which is thin: a high share can mean the other heard little.", others)
 	}
 	return fmt.Sprintf("each was compared with at least %d other receivers, still a small sample of the mesh.", others)
+}
+
+// deliveryOrigin words the API's origin split of a bucket's flood packets.
+// The counts are the API's; the tool adds what they may be read as. nil
+// when the answer carries none.
+func deliveryOrigin(v interface{}) interface{} {
+	o, ok := v.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	kind := func(k string) map[string]interface{} {
+		c, _ := o[k].(map[string]interface{})
+		return map[string]interface{}{
+			"heard_first_hand_by_a_receiver":  int(num(c["firstHand"])),
+			"first_repeated_by_a_sierra_node": int(num(c["viaSierra"])),
+			"first_repeated_by_another_node":  int(num(c["viaOther"])),
+			"first_repeater_unknown":          int(num(c["unknown"])),
+		}
+	}
+	return map[string]interface{}{
+		"channel_text":        kind("channel"),
+		"direct_text_flooded": kind("direct"),
+		"other":               kind("other"),
+		"note": "An inference from each flooded packet's path, never who wrote it: nothing names a packet's author, and a direct text's two ends are not on record. " +
+			"Heard first-hand: a gateway radio received it with no hops, so it started within radio range of one. " +
+			"First repeated by a SIERRA node: the first repeater on its path is one SIERRA runs or monitors, so it entered through SIERRA's part of the mesh; " +
+			"by another node: it came in through someone else's repeater. A SIERRA repeater that nobody monitors counts as another node, so SIERRA's part can be understated. " +
+			"Unknown is not a kind of traffic: the first repeater could not be named (a 1-byte path hash, or a node the Grid does not know), " +
+			"and those packets belong to the other three in unknown proportion. Do not turn these counts into a share of local traffic while unknown is large. " +
+			"The four add up, over the three kinds, to flood_packets.",
+	}
 }

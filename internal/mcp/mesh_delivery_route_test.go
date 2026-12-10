@@ -75,8 +75,22 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	win := func(rx string, from time.Time, d time.Duration, hashes ...string) store.MeshHeardWindow {
 		w := store.MeshHeardWindow{Receiver: rx, Boot: "b", Seq: from.Unix(), From: from, To: from.Add(d), ReceivedAt: now.Add(-time.Minute)}
 		for i, h := range hashes {
-			w.Packets = append(w.Packets, store.MeshHeardPacket{Idx: i, HeardAt: from.Add(time.Minute + time.Duration(i)*time.Second),
-				Hash: h + "0000000000000", Kind: 5, Route: 1, SNR: 5, RSSI: -90})
+			// Where each packet came in, by its number: f00-f04 with no
+			// hops, f05-f09 through a SIERRA repeater, f10-f14 through
+			// another's, f15-f19 on a 1-byte path nobody can name.
+			p := store.MeshHeardPacket{Idx: i, HeardAt: from.Add(time.Minute + time.Duration(i)*time.Second),
+				Hash: h + "0000000000000", Kind: 5, Route: 1, SNR: 5, RSSI: -90}
+			var n int
+			_, _ = fmt.Sscanf(h, "f%d", &n)
+			switch {
+			case n >= 15:
+				p.Hops, p.HashSize, p.Path = 1, 1, "51"
+			case n >= 10:
+				p.Hops, p.HashSize, p.Path = 1, 2, "07ab"
+			case n >= 5:
+				p.Hops, p.HashSize, p.Path = 2, 2, "51e207ab"
+			}
+			w.Packets = append(w.Packets, p)
 		}
 		return w
 	}
@@ -96,6 +110,15 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	st.SetMeshHeardOrigin(func(hop string) store.MeshHeardOrigin {
+		switch hop {
+		case "51e2":
+			return store.MeshOriginViaSierra
+		case "07ab":
+			return store.MeshOriginViaOther
+		}
+		return store.MeshOriginUnknown
+	})
 	if _, err := st.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +179,30 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	if net["flood_packets"] != float64(20) || net["channel_text_packets"] != float64(20) || net["direct_text_packets"] != float64(0) ||
 		net["receivers"] != float64(3) || net["receiver_hours"] != float64(3) || net["hours_with_a_listener"] != float64(1) || net["of_hours"] != float64(24) {
 		t.Errorf("network_heard = %v", net)
+	}
+	origin := net["flood_packets_by_where_they_came_in"].(map[string]interface{})
+	ch := origin["channel_text"].(map[string]interface{})
+	if ch["heard_first_hand_by_a_receiver"] != float64(5) || ch["first_repeated_by_a_sierra_node"] != float64(5) ||
+		ch["first_repeated_by_another_node"] != float64(5) || ch["first_repeater_unknown"] != float64(5) {
+		t.Errorf("channel text by origin = %v", ch)
+	}
+	total := 0.0
+	for _, k := range []string{"channel_text", "direct_text_flooded", "other"} {
+		for _, n := range origin[k].(map[string]interface{}) {
+			total += n.(float64)
+		}
+	}
+	if total != net["flood_packets"] {
+		t.Errorf("the origin counts add up to %v, flood_packets is %v", total, net["flood_packets"])
+	}
+	note := origin["note"].(string)
+	for _, must := range []string{"An inference", "never who wrote it", "Unknown is not a kind of traffic", "can be understated"} {
+		if !strings.Contains(note, must) {
+			t.Errorf("the origin note lost %q: %s", must, note)
+		}
+	}
+	if strings.Contains(strings.ToLower(note), "sent by") {
+		t.Errorf("the origin note names a sender: %s", note)
 	}
 	var area map[string]interface{}
 	for _, p := range res["places"].([]interface{}) {

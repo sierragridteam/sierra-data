@@ -854,6 +854,16 @@ type MeshcoreConfig struct {
 	// the radio's records, which are dropped here, and logs a warning for
 	// every report that carried one.
 	HeardForget []string `koanf:"heardForget"`
+	// SierraNodes lists nodes (full public keys) that are SIERRA's although
+	// no monitor reads them. The heard packets' origin split
+	// (/api/v1/mesh/delivery, activity[].origin) counts a flooded packet as
+	// "via SIERRA" when the first repeater on its path is a node a monitor
+	// reads (alanpi's repeaters, the relay's shared repeaters and gateway
+	// radios) or one listed here; any other known node is "via another". A
+	// SIERRA repeater in neither place is counted as another's, so the
+	// split can understate SIERRA's part and never overstate it. A
+	// malformed key stops the server.
+	SierraNodes []string `koanf:"sierraNodes"`
 }
 
 // HeardForgetKeys returns grid.meshcore.heardForget's keys, lowercased, or
@@ -884,6 +894,23 @@ type MeshcoreRetiredNode struct {
 	Name  string `koanf:"name"`
 	Since string `koanf:"since"`
 	Note  string `koanf:"note"`
+}
+
+// SierraNodeKeys returns grid.meshcore.sierraNodes' keys, lowercased, or an
+// error naming the first entry that is not a full key.
+func (m MeshcoreConfig) SierraNodeKeys() (map[string]bool, error) {
+	if len(m.SierraNodes) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]bool, len(m.SierraNodes))
+	for i, k := range m.SierraNodes {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("grid.meshcore.sierraNodes[%d]: must be a node's full public key, 64 hex characters, got %q", i, k)
+		}
+		out[key] = true
+	}
+	return out, nil
 }
 
 // RetiredKeys returns the retired nodes' public keys, lowercased, or an error
@@ -1334,6 +1361,9 @@ func LoadConfig() *Config {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.HeardForgetKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.SierraNodeKeys(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	return appConfig

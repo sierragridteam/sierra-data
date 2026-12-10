@@ -368,3 +368,26 @@ func (r *Registry) pruneAdjacencyLocked(now time.Time) {
 		}
 	}
 }
+
+// RelayResolver resolves a path's hops by rule 1 alone, over a fixed set of
+// nodes: for a caller that reads stored paths outside the registry (the
+// heard-packet rollup's origin split). It is the registry's own index and
+// rule, so the two cannot disagree about what a hop names; it never uses the
+// neighbour graph, which only the registry holds.
+type RelayResolver struct{ idx map[string][]string }
+
+// NewRelayResolver indexes the relay-capable nodes of known by key prefix.
+func NewRelayResolver(known []KnownNode) *RelayResolver {
+	roles := make(map[string]string, len(known))
+	for _, k := range known {
+		roles[strings.ToLower(k.PubKey)] = k.Role
+	}
+	return &RelayResolver{idx: relayIndex(roles)}
+}
+
+// Hop returns the full key of the one relay-capable node a hop of two or
+// more bytes names, or "": a 1-byte hop never resolves on its prefix, and
+// neither does one no known node or several carry.
+func (r *RelayResolver) Hop(hop string) string {
+	return resolveByPrefix([]string{strings.ToLower(hop)}, r.idx)[0]
+}

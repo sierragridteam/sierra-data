@@ -171,6 +171,14 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 			}
 		}
 	}
+	// The same hours' flood packets by where they came in. Read after the
+	// rows, so a truncated answer's origins end where it does.
+	var origins []store.MeshHeardOriginHour
+	if from.Before(to) {
+		if origins, err = s.Store.MeshHeardOrigins(ctx, from, to); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Nothing names an hour the answer may not carry: the hour in progress
 	// or one the rollup has not passed.
 	mark := now.UTC().Truncate(time.Hour)
@@ -214,7 +222,7 @@ func (s *Service) meshDelivery(ctx context.Context, from, to, now time.Time, buc
 		Receivers:      []*gridv1.MeshDeliveryReceiver{}, Places: []*gridv1.MeshDeliveryPlace{},
 		// Every row, listed receiver or not: the network's figures on a
 		// row already include what every receiver heard.
-		Activity: deliveryActivity(rows, start),
+		Activity: deliveryActivity(rows, origins, start),
 		Stream:   &gridv1.MeshDeliveryStream{LastReceivedAt: tsOrNil(lastReceived), RolledUpThrough: tsOrNil(through)},
 	}
 
@@ -563,13 +571,17 @@ func placeBuckets(receivers []string, rows map[string][]store.MeshHeardHour, buc
 
 // deliveryActivity is the network's counts per bucket: each hour's
 // network-wide figures taken once (they are the same on every receiver's
-// row of the hour) and summed.
-func deliveryActivity(rows []store.MeshHeardHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryActivity {
+// row of the hour) and summed, with the hour's flood packets by origin.
+func deliveryActivity(rows []store.MeshHeardHour, origins []store.MeshHeardOriginHour, start func(time.Time) time.Time) []*gridv1.MeshDeliveryActivity {
 	type hour struct{ flood, channel, direct int }
 	type agg struct {
 		a         *gridv1.MeshDeliveryActivity
 		hours     map[int64]*hour
 		receivers map[string]bool
+	}
+	originOf := make(map[int64]store.MeshHeardOriginHour, len(origins))
+	for _, o := range origins {
+		originOf[o.Hour.Unix()] = o
 	}
 	byStart := map[int64]*agg{}
 	var order []int64
@@ -602,12 +614,36 @@ func deliveryActivity(rows []store.MeshHeardHour, start func(time.Time) time.Tim
 		a := byStart[k]
 		a.a.Hours = int32(len(a.hours))
 		a.a.Receivers = int32(len(a.receivers))
-		for _, h := range a.hours {
+		var channel, direct, other store.MeshHeardOriginCounts
+		for at, h := range a.hours {
 			a.a.FloodPackets += int32(h.flood)
 			a.a.ChannelPackets += int32(h.channel)
 			a.a.DirectPackets += int32(h.direct)
+			o := originOf[at]
+			addOrigin(&channel, o.Channel)
+			addOrigin(&direct, o.Direct)
+			addOrigin(&other, o.Other)
+			// The two tables are written together, so the classes add up
+			// to the hour's flood packets. Should an hour ever have fewer
+			// classed than counted, the rest is what it is: unknown.
+			if short := h.flood - o.Channel.Total() - o.Direct.Total() - o.Other.Total(); short > 0 {
+				other.Unknown += short
+			}
 		}
+		a.a.Origin = &gridv1.MeshDeliveryOrigin{Channel: originCounts(channel), Direct: originCounts(direct), Other: originCounts(other)}
 		out = append(out, a.a)
 	}
 	return out
+}
+
+func addOrigin(to *store.MeshHeardOriginCounts, c store.MeshHeardOriginCounts) {
+	to.FirstHand += c.FirstHand
+	to.ViaSierra += c.ViaSierra
+	to.ViaOther += c.ViaOther
+	to.Unknown += c.Unknown
+}
+
+func originCounts(c store.MeshHeardOriginCounts) *gridv1.MeshDeliveryOriginCounts {
+	return &gridv1.MeshDeliveryOriginCounts{FirstHand: int32(c.FirstHand), ViaSierra: int32(c.ViaSierra),
+		ViaOther: int32(c.ViaOther), Unknown: int32(c.Unknown)}
 }

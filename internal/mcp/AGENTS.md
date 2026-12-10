@@ -119,6 +119,15 @@ its data that it is not one.
   keep it, the hand-written bodies in `mesh_test.go` go on passing after an
   API field is renamed. The tool computes nothing but wording: every figure is the
   API's `WINDOW` bucket.
+- **Origin: where a packet came in, never who sent it.**
+  `network_heard.flood_packets_by_where_they_came_in` is the API's
+  `activity[].origin` with keys that say what each count is (heard
+  first-hand by a receiver; first repeated by a SIERRA node; by another
+  node; first repeater unknown). Its `note` must go on saying: an
+  inference from the path; nothing names an author; SIERRA's part can be
+  understated; unknown is not a kind of traffic and no share of local
+  traffic follows while it is large. The route test asserts those words
+  and that "sent by" is absent.
 - **Reach: a missed check is one message.** `grid_mesh_delivery` with
   `view: "reach"` lists the route's `reach` pairs (`mesh_reach.go`) and
   drops the share-heard figures so the two cannot be confused. The `basis`

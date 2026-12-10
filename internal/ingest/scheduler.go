@@ -73,6 +73,10 @@ type MeshMaintenance struct {
 	// rows the tick removes: grid.meshcore.heardForget. Never the retired
 	// ones, whose history stays.
 	HeardForget []string
+	// SierraNodes are nodes (full public keys) to count as SIERRA's in
+	// the heard packets' origin split besides the ones a monitor reads
+	// (grid.meshcore.sierraNodes; heard_origin.go).
+	SierraNodes []string
 	// HeardHealth, when set, returns the mesh.heard stream's state
 	// (pushingest.Registry.HeardHealth) for the tick to log.
 	HeardHealth func() []pushingest.StreamHealth
@@ -586,6 +590,15 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 		return 0, 0, 0, 0
 	}
 	s.logHeardStream(ctx, now)
+	// Before anything recomputes an hour (the purge does too): whose
+	// repeater a flood first came through is read off the mesh nodes
+	// stored now (heard_origin.go). Without them nothing is rolled up or
+	// pruned this tick; the next one covers it.
+	if err := s.setHeardOriginNamer(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: reading the stored mesh nodes for the heard packets' origin failed; "+
+			"nothing is rolled up or pruned this tick", "error", err)
+		return 0, 0, 0, 0
+	}
 	if raw, hourly, err := s.store.PurgeMeshHeardReceivers(ctx, s.meshMaint.HeardForget, now); err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: removing forgotten radios' heard packets failed", "error", err)
 	} else if purged = raw + hourly; purged > 0 {

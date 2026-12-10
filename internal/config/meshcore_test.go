@@ -54,3 +54,19 @@ func TestMeshcoreHeardForgetKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshcoreSierraNodeKeys(t *testing.T) {
+	const full = "ca57b9577ee6ee8444ffaa632c1bcaab62cd1cb3f8c0d0090b55c9ded65bbb25"
+	keys, err := MeshcoreConfig{SierraNodes: []string{" " + full[:32] + "62CD1CB3F8C0D0090B55C9DED65BBB25 "}}.SierraNodeKeys()
+	if err != nil || len(keys) != 1 || !keys[full] {
+		t.Fatalf("a full key, trimmed and lowercased: got %v, %v", keys, err)
+	}
+	if keys, err := (MeshcoreConfig{}).SierraNodeKeys(); err != nil || keys != nil {
+		t.Fatalf("no entries: got %v, %v", keys, err)
+	}
+	for _, bad := range []string{"", "ca57b957", full[:63], full + "0", full[:63] + "g"} {
+		if _, err := (MeshcoreConfig{SierraNodes: []string{full, bad}}).SierraNodeKeys(); err == nil {
+			t.Errorf("%q must be refused: a prefix could make another's repeater SIERRA's", bad)
+		}
+	}
+}

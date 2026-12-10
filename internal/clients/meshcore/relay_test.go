@@ -604,3 +604,28 @@ func TestDrainObservationsResolvesByRelayRules(t *testing.T) {
 	require.Len(t, obs, 1)
 	assert.Equal(t, []string{keyA}, obs[0].PathNodes)
 }
+
+func TestRelayResolverIsRuleOne(t *testing.T) {
+	a := "aabb" + strings.Repeat("0", 60)
+	b := "aabc" + strings.Repeat("0", 60)
+	c := "ccdd" + strings.Repeat("0", 60)
+	twin := "ccdd" + strings.Repeat("1", 60)
+	companion := "eeff" + strings.Repeat("0", 60)
+	r := NewRelayResolver([]KnownNode{
+		{PubKey: a, Role: RoleRepeater}, {PubKey: b, Role: RoleRepeater},
+		{PubKey: c, Role: RoleRepeater}, {PubKey: twin, Role: RoleRepeater},
+		{PubKey: companion, Role: RoleCompanion},
+	})
+	for hop, want := range map[string]string{
+		"aabb": a,  // one node carries it
+		"AABC": b,  // case does not matter
+		"aa":   "", // a 1-byte hop never resolves on its prefix
+		"ccdd": "", // two nodes carry it
+		"eeff": "", // a companion does not relay
+		"1234": "", // nobody known
+	} {
+		if got := r.Hop(hop); got != want {
+			t.Errorf("Hop(%q) = %q, want %q", hop, got, want)
+		}
+	}
+}
