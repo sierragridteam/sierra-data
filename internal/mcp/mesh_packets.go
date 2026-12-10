@@ -72,6 +72,10 @@ func packetSummary(p map[string]interface{}) map[string]interface{} {
 	} else {
 		out["most_hops_seen"] = int(num(p["maxHops"]))
 	}
+	if capped, _ := p["copiesCapped"].(bool); capped {
+		out["partial"] = "this hash has more records than one request reads (one packet repeated over and over): this entry is " +
+			"ten minutes of it with at most its first 1,000 records, not a whole packet; the counts describe those records only"
+	}
 	if c, ok := p["check"].(map[string]interface{}); ok {
 		check := map[string]interface{}{"id": argStr(c, "id"), "sent_at": argStr(c, "sentAt")}
 		if sender, ok := c["sender"].(map[string]interface{}); ok {
@@ -102,7 +106,7 @@ func packetHopWords(h map[string]interface{}) string {
 	case len(prefix) < 4:
 		return fmt.Sprintf("prefix %s (1 byte: never named; %d known repeaters carry it)", prefix, c)
 	case c == 0:
-		return fmt.Sprintf("prefix %s (no repeater the Grid publishes carries it)", prefix)
+		return fmt.Sprintf("prefix %s (no repeater the Grid lists carries it)", prefix)
 	case c == 1:
 		return fmt.Sprintf("prefix %s (not named)", prefix)
 	default:

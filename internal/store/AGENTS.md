@@ -894,6 +894,20 @@ three kinds (channel text, flooded direct text, other). It is the
   radio is not a receiver of its own check. The list and the detail both
   load EVERY record of a hash and call this, so they cannot cut a hash
   differently and an `at` from the list always opens.
+- **Unless the hash has more than `MeshPacketHashCap` (1,000) records.**
+  One hash recorded 300,000 times was reloaded whole by every page and
+  by its detail (409 MB, reproduced in review). `loadPackets` reads at
+  most the newest 1,001 rows per hash (`mesh_heard_hash_heard_at`, a
+  LATERAL per hash); a hash over the cap is not grouped but shown in
+  PIECES (`loadPiece`): the ten minutes of the clock a record falls in,
+  its first 1,000 records, marked `Capped`. A piece depends on nothing
+  but the hash and the time, so it is the same from any page and from
+  the detail: that is what keeps paging exact (a cut from "the newest N
+  as seen from here" repeated and lost entries). Its checks are not
+  matched. Do not load a hash without a row limit.
+- **The scan limit never cuts a finished walk.** `ScanLimited` and the
+  cursor are only set while a stream is left
+  (`TestMeshPacketsScanLimitOnTheLastRead`).
 - **Every filter is an index walk; nothing reads a window to pick from
   it.** The first version filtered in Go after reading: a place whose
   listed radio was silent for 7 days read 4.5M rows (4.6 s, 5.2 GB

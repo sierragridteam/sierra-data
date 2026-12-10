@@ -46,9 +46,9 @@ import (
 //     minute from the first copy and lost nothing; otherwise it is unknown.
 //   - A hop is named by the rule relay credit and the origin split use
 //     (meshcore.RelayResolver: 2+ bytes, exactly one repeater), over the
-//     nodes the Grid PUBLISHES only: a node that is retired, forgotten or
-//     unreadable is not in the catalog at all, so a prefix only it carries
-//     answers exactly like a prefix nobody carries.
+//     mesh nodes the public events route serves, no more and no fewer: a
+//     node whose event is resolved (retired) or unreadable is not a
+//     candidate; a node in heardForget is, like any other.
 //   - A request reads a bounded number of records (the store's scan limit)
 //     and runs under packetTimeout.
 
@@ -85,14 +85,14 @@ type packetCatalogCache struct {
 	c  *packetCatalog
 }
 
-// meshPacketCatalog reads the stored meshcore nodes that may be named,
-// ACTIVE or EXPIRED (a twin that has gone quiet still makes a prefix
-// ambiguous), reused for a minute. A node that is retired, forgotten or
-// whose event cannot be read is left out altogether: counted as a
-// candidate it would show, by a count that does not match the public
-// catalog, that a hidden node carries the prefix. The price is that such a
-// node no longer makes a prefix ambiguous, so the one published node that
-// shares it is named: an inference that was already allowed to be wrong.
+// meshPacketCatalog reads the stored meshcore nodes a hop may be named
+// from, reused for a minute: exactly the nodes the public events route
+// serves as mesh nodes, ACTIVE or EXPIRED (a twin that has gone quiet
+// still makes a prefix ambiguous), so a count here never contradicts what
+// anyone can list. An event that is resolved (a retired node) or cannot be
+// read is not served and is not here. grid.meshcore.heardForget is NOT a
+// reason to leave a node out: it removes a radio's record as a RECEIVER;
+// on other radios' paths it is a catalogued repeater like any other.
 func (s *Service) meshPacketCatalog(ctx context.Context, now time.Time) (*packetCatalog, error) {
 	if c := s.catalog; c != nil {
 		c.mu.Lock()
@@ -106,16 +106,11 @@ func (s *Service) meshPacketCatalog(ctx context.Context, now time.Time) (*packet
 	if err != nil {
 		return nil, err
 	}
-	var retired, forgotten map[string]bool
-	if s.Cfg != nil {
-		retired, _ = s.Cfg.Grid.Meshcore.RetiredKeys()
-		forgotten, _ = s.Cfg.Grid.Meshcore.HeardForgetKeys()
-	}
 	cat := &packetCatalog{nodes: map[string]*gridv1.MeshPacketNode{}}
 	known := make([]meshcore.KnownNode, 0, len(events))
 	for _, ev := range events {
 		key := packetEventKey(ev.GetId())
-		if key == "" || retired[key] || forgotten[key] {
+		if key == "" {
 			continue
 		}
 		known = append(known, meshcore.KnownNode{PubKey: key, Role: ev.GetMesh().GetNodeType()})
@@ -186,7 +181,8 @@ func packetKinds(k gridv1.MeshPacketKind) ([]int, error) {
 // packetHeader builds the published packet. radios are the listed ones.
 func packetHeader(p store.MeshPacket, radios map[string]deliveryNode) *gridv1.MeshPacket {
 	check := p.Check
-	out := &gridv1.MeshPacket{Hash: p.Hash, FirstHeardAt: timestamppb.New(p.FirstHeardAt()), Route: gridv1.MeshPacketRoute_NOT_FLOODED}
+	out := &gridv1.MeshPacket{Hash: p.Hash, FirstHeardAt: timestamppb.New(p.FirstHeardAt()), Route: gridv1.MeshPacketRoute_NOT_FLOODED,
+		CopiesCapped: p.Capped}
 	switch p.Kind() {
 	case 4:
 		out.Kind = gridv1.MeshPacketKind_ADVERT

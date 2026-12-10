@@ -65,8 +65,19 @@ existing changes.
   exactly one known repeater carries it (an inference: an uncatalogued
   repeater can share it), otherwise `null` with `candidates` saying how
   many repeaters the Grid publishes share it. A 1-byte prefix is never
-  named. A repeater that is retired or left out at its operator's request
-  is not counted: a prefix only it carries reads as one nobody carries.
+  named. The candidates are the mesh nodes the events route serves, no
+  more and no fewer: a retired node (its event is resolved) is not
+  counted, and a radio whose own record as a receiver was removed at its
+  operator's request is, like any other catalogued repeater.
+- A broadcast sent again with the same hash within 10 minutes reads as one
+  packet with late copies, not two.
+- `copiesCapped` on an entry: the hash has more than 1,000 records (one
+  packet repeated over and over). It is then listed in ten-minute pieces
+  of the clock, each with at most its first 1,000 records, instead of
+  being read whole; its radio checks are not matched.
+- Both routes declare 504 (the read took longer than 5 seconds). A page
+  that reaches the end of the record never says `scanLimited` and never
+  gives a `nextBefore`.
 - This is the **raw** record, kept about 7 days: `keptSince` says from
   when, `from` is moved up to it, and the newest entries can still gain
   receivers as late records arrive. A packet is the copies of one hash

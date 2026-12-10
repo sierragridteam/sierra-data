@@ -15,6 +15,15 @@
 --                                      was silent read every row of the
 --                                      window (measured: 7 days, 4.5M rows,
 --                                      4.6 s and 5.2 GB allocated).
+--   mesh_heard_hash_heard_at           a hash's records in time order, so
+--                                      a hash recorded many thousands of
+--                                      times costs its newest 1,001 rows to
+--                                      recognise and 1,000 a ten-minute
+--                                      piece to show, not all of it (409 MB
+--                                      for one request in review). It
+--                                      serves everything mesh_heard_hash
+--                                      (0010) does; that one is left, the
+--                                      ladder being append-only.
 --   mesh_checks_hash                   the radio check a packet is, by the
 --                                      packet's hash.
 --
@@ -26,10 +35,11 @@
 -- run either without this file, and the streams that fill them
 -- (meshRelay.telemetry.heard and .checks) are off until hosts agree. If
 -- 0010 has ever been deployed alone and `heard` turned on, do NOT run this
--- as it is: build the three indexes by hand with CREATE INDEX CONCURRENTLY
+-- as it is: build the four indexes by hand with CREATE INDEX CONCURRENTLY
 -- first (the runner's transaction cannot), then let this file find them.
 --
--- Additive: three indexes, IF NOT EXISTS for the case above.
+-- Additive: four indexes, IF NOT EXISTS for the case above.
 CREATE INDEX IF NOT EXISTS mesh_heard_kind_heard_at ON mesh_heard (kind, heard_at);
 CREATE INDEX IF NOT EXISTS mesh_heard_receiver_kind_heard_at ON mesh_heard (receiver, kind, heard_at);
+CREATE INDEX IF NOT EXISTS mesh_heard_hash_heard_at ON mesh_heard (hash, heard_at);
 CREATE INDEX IF NOT EXISTS mesh_checks_hash ON mesh_checks (hash);

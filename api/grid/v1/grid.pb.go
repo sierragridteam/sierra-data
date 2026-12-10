@@ -6369,7 +6369,14 @@ type MeshPacket struct {
 	// hears with: it may have gone further.
 	MaxHops *wrapperspb.Int32Value `protobuf:"bytes,6,opt,name=max_hops,json=maxHops,proto3" json:"max_hops,omitempty"`
 	// Set for `RADIO_CHECK` only.
-	Check         *MeshPacketCheck `protobuf:"bytes,7,opt,name=check,proto3" json:"check,omitempty"`
+	Check *MeshPacketCheck `protobuf:"bytes,7,opt,name=check,proto3" json:"check,omitempty"`
+	// `true` when this hash has more records than one request reads (1,000:
+	// one packet repeated over and over, which a flood does not do). The
+	// entry is then cut from the newest 1,000 up to its place in the list:
+	// `firstHeardAt`, `receivers` and `maxHops`, and on the detail `copies`
+	// and `links`, describe those records only, and the entry can differ
+	// from one page to the next.
+	CopiesCapped  bool `protobuf:"varint,8,opt,name=copies_capped,json=copiesCapped,proto3" json:"copies_capped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6451,6 +6458,13 @@ func (x *MeshPacket) GetCheck() *MeshPacketCheck {
 		return x.Check
 	}
 	return nil
+}
+
+func (x *MeshPacket) GetCopiesCapped() bool {
+	if x != nil {
+		return x.CopiesCapped
+	}
+	return false
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -6853,8 +6867,8 @@ type MeshPacketHop struct {
 	// repeater carries it (or, at the end of a link, the receiving radio).
 	// `null` otherwise. An inference, see `GetMeshPacket`.
 	Node *MeshPacketNode `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	// How many repeaters the Grid publishes carry the prefix: 0 when none
-	// does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
+	// How many repeaters among the mesh nodes the events route serves carry
+	// the prefix: 0 when none does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
 	// whatever this says. 1 for a receiving radio.
 	Candidates    int32 `protobuf:"varint,3,opt,name=candidates,proto3" json:"candidates,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -14168,7 +14182,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x05scope\x18\x06 \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\x12\x1f\n" +
 	"\vnext_before\x18\a \x01(\tR\n" +
 	"nextBefore\x12!\n" +
-	"\fscan_limited\x18\b \x01(\bR\vscanLimited\"\x87\x03\n" +
+	"\fscan_limited\x18\b \x01(\bR\vscanLimited\"\xac\x03\n" +
 	"\n" +
 	"MeshPacket\x12+\n" +
 	"\x04hash\x18\x01 \x01(\tB\x17\x92A\x14J\x12\"d8a02454762c254b\"R\x04hash\x12F\n" +
@@ -14177,7 +14191,8 @@ const file_grid_proto_rawDesc = "" +
 	"\x05route\x18\x04 \x01(\x0e2\x18.grid.v1.MeshPacketRouteB\f\x92A\tJ\a\"FLOOD\"R\x05route\x12\x1c\n" +
 	"\treceivers\x18\x05 \x01(\x05R\treceivers\x126\n" +
 	"\bmax_hops\x18\x06 \x01(\v2\x1b.google.protobuf.Int32ValueR\amaxHops\x12.\n" +
-	"\x05check\x18\a \x01(\v2\x18.grid.v1.MeshPacketCheckR\x05check\"\x9e\x01\n" +
+	"\x05check\x18\a \x01(\v2\x18.grid.v1.MeshPacketCheckR\x05check\x12#\n" +
+	"\rcopies_capped\x18\b \x01(\bR\fcopiesCapped\"\x9e\x01\n" +
 	"\x0fMeshPacketCheck\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\tB\x0f\x92A\fJ\n" +
 	"\"7f3a9c21\"R\x02id\x129\n" +
@@ -14929,7 +14944,7 @@ const file_grid_proto_rawDesc = "" +
 	"\tMESH_NODE\x10\x04\x12\n" +
 	"\n" +
 	"\x06CAMERA\x10\x05\x12\v\n" +
-	"\aSCANNER\x10\x062\xaf2\n" +
+	"\aSCANNER\x10\x062\x843\n" +
 	"\vGridService\x12\xa2\x05\n" +
 	"\n" +
 	"ListEvents\x12\x1a.grid.v1.ListEventsRequest\x1a\x12.grid.v1.EventList\"\xe3\x04\x92A\xc9\x04\n" +
@@ -15064,11 +15079,13 @@ const file_grid_proto_rawDesc = "" +
 	"\x03404\x12\x1d\n" +
 	"\x1bNOT_FOUND: unknown `place`.Jm\n" +
 	"\x03504\x12f\n" +
-	"dDEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x16\x12\x14/api/v1/mesh/packets\x12\x98\x02\n" +
-	"\rGetMeshPacket\x12\x1d.grid.v1.GetMeshPacketRequest\x1a\x19.grid.v1.MeshPacketDetail\"\xcc\x01\x92A\xa5\x01\n" +
+	"dDEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x16\x12\x14/api/v1/mesh/packets\x12\xed\x02\n" +
+	"\rGetMeshPacket\x12\x1d.grid.v1.GetMeshPacketRequest\x1a\x19.grid.v1.MeshPacketDetail\"\xa1\x02\x92A\xfa\x01\n" +
 	"\x04MeshJ\x9c\x01\n" +
 	"\x03404\x12\x94\x01\n" +
-	"\x91\x01NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node.\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/mesh/packets/{hash}\x1ap\x92Am\x12kEvery /api/v1 RPC. The resource tags (Places, Events, Conditions, Sources, Mesh) group the same operations.B\xa7d\x92A\xe9c\x12\xae[\n" +
+	"\x91\x01NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node.JS\n" +
+	"\x03504\x12L\n" +
+	"JDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds).\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/mesh/packets/{hash}\x1ap\x92Am\x12kEvery /api/v1 RPC. The resource tags (Places, Events, Conditions, Sources, Mesh) group the same operations.B\xa7d\x92A\xe9c\x12\xae[\n" +
 	"\fThe Grid API\x12\xfaYPublic, read-only JSON API of **The Grid**, the S.I.E.R.R.A. data service. It gathers hazard and situational-awareness feeds for California's central Sierra Nevada, centred on Calaveras and Tuolumne counties: the Highway 4 / Ebbetts Pass corridor (Angels Camp, Murphys, Arnold, Dorrington, Bear Valley) and the Highway 49/108 towns (Sonora, Columbia, Twain Harte). Neighbouring counties (Alpine, Amador, El Dorado, Mariposa, San Joaquin, Stanislaus) are in the place directory because hazards cross county lines.\n" +
 	"\n" +
 	"Upstream sources: CAL FIRE and FIRIS (wildfires and perimeters), Cal OES / Genasys (evacuation zones), the National Weather Service (alerts, fire weather, forecasts), USGS (earthquakes), CHP and Caltrans (incidents, lane closures, chain control, cameras, message signs), PG&E (outages and Public Safety Power Shutoffs), county burn lines and CAL FIRE burn permits, the MeshCore community radio mesh, Google Routes and OpenWeatherMap.\n" +

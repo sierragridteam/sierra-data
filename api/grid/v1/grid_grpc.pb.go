@@ -423,7 +423,10 @@ type GridServiceClient interface {
 	// the first up to 10 minutes after it (the bound `reach` uses for a radio
 	// check being heard); the same hash heard again after that is another
 	// entry. A radio check is one entry: the copies from 2 seconds before its
-	// send to 10 minutes after, without the sending radio's own.
+	// send to 10 minutes after, without the sending radio's own. So a
+	// broadcast sent again with the SAME hash within 10 minutes (a retry the
+	// firmware does not re-stamp) reads as one packet with late copies, not
+	// as two.
 	//
 	// Paging: when `truncated`, pass `nextBefore` back as `before` with the
 	// same other parameters. One request reads a bounded number of records,
@@ -453,9 +456,10 @@ type GridServiceClient interface {
 	// each as the key prefix the packet carries (1 to 3 bytes). A prefix is
 	// named as a node only when exactly one known repeater carries it and it
 	// is at least 2 bytes; otherwise `candidates` says how many known nodes
-	// share it. A name is an inference: a repeater the Grid does not publish
-	// (never catalogued, retired, or left out at its operator's request) can
-	// share a prefix with one it does. `links` are the hops
+	// share it, counted over the mesh nodes `GET /api/v1/events?layer=MESH`
+	// serves. A name is an inference: a repeater the Grid has never
+	// catalogued, or has retired, can share a prefix with one it lists.
+	// `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
 	// **The sender is not known and is never guessed.** A path starts at the
@@ -1075,7 +1079,10 @@ type GridServiceServer interface {
 	// the first up to 10 minutes after it (the bound `reach` uses for a radio
 	// check being heard); the same hash heard again after that is another
 	// entry. A radio check is one entry: the copies from 2 seconds before its
-	// send to 10 minutes after, without the sending radio's own.
+	// send to 10 minutes after, without the sending radio's own. So a
+	// broadcast sent again with the SAME hash within 10 minutes (a retry the
+	// firmware does not re-stamp) reads as one packet with late copies, not
+	// as two.
 	//
 	// Paging: when `truncated`, pass `nextBefore` back as `before` with the
 	// same other parameters. One request reads a bounded number of records,
@@ -1105,9 +1112,10 @@ type GridServiceServer interface {
 	// each as the key prefix the packet carries (1 to 3 bytes). A prefix is
 	// named as a node only when exactly one known repeater carries it and it
 	// is at least 2 bytes; otherwise `candidates` says how many known nodes
-	// share it. A name is an inference: a repeater the Grid does not publish
-	// (never catalogued, retired, or left out at its operator's request) can
-	// share a prefix with one it does. `links` are the hops
+	// share it, counted over the mesh nodes `GET /api/v1/events?layer=MESH`
+	// serves. A name is an inference: a repeater the Grid has never
+	// catalogued, or has retired, can share a prefix with one it lists.
+	// `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
 	// **The sender is not known and is never guessed.** A path starts at the

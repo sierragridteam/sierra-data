@@ -202,3 +202,120 @@ func TestMeshPacketListening(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "nobody listening: absent, which a reader takes as unknown")
 }
+
+// Reproduced in review: the read that reaches the scan limit can also be
+// the one that finishes the last stream. Everything is then settled: the
+// page must not say it was cut, nor give a cursor (it gave one made of
+// the smallest int64, which the route refused).
+func TestMeshPacketsScanLimitOnTheLastRead(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var a []MeshHeardPacket
+	for i := 0; i < 6; i++ {
+		a = append(a, originPkt(i, h.Add(time.Duration(i)*time.Second), fmt.Sprintf("%016x", 0xa000+i), meshKindChannelText, 0, ""))
+	}
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 1, h, h.Add(time.Hour), h.Add(time.Hour), 0, a...)})
+	require.NoError(t, err)
+	_, err = s.InsertMeshChecks(ctx, []MeshCheck{{ID: "7f3a9c21", Sender: heardRxB, SentAt: h.Add(-time.Second), Hash: fmt.Sprintf("%016x", 0xa000), Channel: "#t", ReceivedAt: h}})
+	require.NoError(t, err)
+	for _, scan := range []int{1, 5, 6, 12} {
+		for _, q := range []MeshPacketQuery{
+			{From: h.Add(-time.Minute), To: h.Add(time.Minute), Receivers: []string{heardRxA}, Limit: 100},
+			{From: h.Add(-time.Minute), To: h.Add(time.Minute), Receivers: []string{heardRxA}, Scope: []string{heardRxA}, Limit: 100},
+			{From: h.Add(-time.Minute), To: h.Add(time.Hour), Receivers: []string{heardRxA}, Kinds: []int{meshKindChannelText}, ChecksOnly: true, Limit: 100},
+		} {
+			pktSet(t, 500, scan)
+			page, err := s.MeshPackets(ctx, q)
+			require.NoError(t, err)
+			assert.False(t, page.ScanLimited, "scan %d %+v", scan, q)
+			assert.False(t, page.More)
+			assert.Zero(t, page.NextMs)
+			if q.ChecksOnly {
+				assert.Len(t, page.Packets, 1)
+			} else {
+				assert.Len(t, page.Packets, 6)
+			}
+		}
+	}
+}
+
+// Reproduced in review: one hash with very many records was loaded whole
+// by every page that met it and by its detail. A hash with more than
+// MeshPacketHashCap records is read in ten-minute pieces of at most that
+// many records, each marked; the pieces are the same from anywhere in the
+// list, so paging ends, repeats and skips none, and every entry opens.
+func TestMeshPacketsCapAHashWithManyRecords(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	const loud = "00000000000000ff"
+	var a []MeshHeardPacket
+	// One hash recorded every 5 s for 5 hours (3,600 records: 120 in each
+	// ten minutes, never a gap), among 30 ordinary packets.
+	for i := 0; i < 3600; i++ {
+		a = append(a, originPkt(i, h.Add(time.Duration(i)*5*time.Second), loud, meshKindChannelText, 0, ""))
+	}
+	for i := 0; i < 30; i++ {
+		a = append(a, originPkt(5000+i, h.Add(time.Duration(i)*10*time.Minute+7*time.Second), fmt.Sprintf("%016x", 0xb000+i), meshKindChannelText, 0, ""))
+	}
+	var wins []MeshHeardWindow
+	for i := 0; i < len(a); i += 60 {
+		wins = append(wins, heardWin(heardRxA, "b", int64(i+1), h, h.Add(6*time.Hour), h.Add(6*time.Hour), 0, a[i:min(i+60, len(a))]...))
+	}
+	_, _, err := s.InsertMeshHeard(ctx, wins)
+	require.NoError(t, err)
+	oldCap := MeshPacketHashCap
+	MeshPacketHashCap = 50
+	t.Cleanup(func() { MeshPacketHashCap = oldCap })
+	rx := []string{heardRxA}
+	var first []string
+	for n, c := range []struct{ chunk, scan, limit int }{{500, 60000, 500}, {7, 60000, 3}, {20, 100, 500}, {500, 60000, 1}} {
+		pktSet(t, c.chunk, c.scan)
+		q := MeshPacketQuery{From: h, To: h.Add(6 * time.Hour), Receivers: rx, Limit: c.limit}
+		var got []string
+		ordinary, pieces, pages := 0, 0, 0
+		for {
+			page, err := s.MeshPackets(ctx, q)
+			require.NoError(t, err)
+			pages++
+			require.Less(t, pages, 2000, "the list does not end: %+v", c)
+			for _, p := range page.Packets {
+				got = append(got, fmt.Sprintf("%s@%d x%d", p.Hash, p.FirstHeardAt().UnixMilli(), len(p.Copies)))
+				if p.Hash != loud {
+					ordinary++
+					assert.False(t, p.Capped)
+					continue
+				}
+				pieces++
+				assert.True(t, p.Capped)
+				assert.Len(t, p.Copies, 50, "the first 50 records of its ten minutes, of 120")
+				assert.Zero(t, p.FirstHeardAt().UnixMilli()%pieceMs, "from the start of the piece")
+				// Its time, or any time in the piece, opens that piece.
+				for _, at := range []time.Time{p.FirstHeardAt(), p.FirstHeardAt().Add(9 * time.Minute)} {
+					one, err := s.MeshPacketByHash(ctx, loud, at, rx)
+					require.NoError(t, err)
+					assert.True(t, one.Capped)
+					assert.True(t, one.FirstHeardAt().Equal(p.FirstHeardAt()))
+					assert.Len(t, one.Copies, 50)
+				}
+			}
+			if !page.More {
+				break
+			}
+			q.BeforeMs, q.BeforeHash = page.NextMs, page.NextHash
+		}
+		assert.Equal(t, 30, ordinary, "%+v", c)
+		assert.Equal(t, 30, pieces, "5 hours in ten-minute pieces: %+v", c)
+		if n == 0 {
+			first = got
+		}
+		assert.Equal(t, first, got, "the same list however it is cut: %+v", c)
+	}
+	newest, err := s.MeshPacketByHash(ctx, loud, time.Time{}, rx)
+	require.NoError(t, err)
+	assert.True(t, newest.Capped)
+	assert.True(t, newest.FirstHeardAt().Equal(h.Add(4*time.Hour+50*time.Minute)), "the newest piece")
+	_, err = s.MeshPacketByHash(ctx, loud, h.Add(5*time.Hour+30*time.Minute), rx)
+	assert.ErrorIs(t, err, ErrNotFound, "a piece with nothing in it")
+}

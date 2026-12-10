@@ -187,8 +187,9 @@ live (`internal/gridapi/mesh_path_test.go`).
   nothing.** `grid_mesh_packets` keeps the API's three lists apart
   (`received_by`, `listening_and_did_not_hear`, `unknown`) and repeats
   beside `unknown` that it is not a miss. A `late` copy is said to be
-  received, and a list cut by the API's scan limit is said not to be a
-  quiet mesh. A hop the API did not name is
+  received, a list cut by the API's scan limit is said not to be a
+  quiet mesh, and an entry the API marks `copiesCapped` is said to be
+  part of a hash's record (`partial`), not a whole packet. A hop the API did not name is
   given as its prefix with the reason (1 byte, ambiguous, no known
   repeater), never as a guess, and a named one says "inferred". The
   not-found result says the hash may be a packet addressed to one node and

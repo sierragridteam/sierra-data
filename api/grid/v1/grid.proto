@@ -2502,7 +2502,10 @@ service GridService {
   // the first up to 10 minutes after it (the bound `reach` uses for a radio
   // check being heard); the same hash heard again after that is another
   // entry. A radio check is one entry: the copies from 2 seconds before its
-  // send to 10 minutes after, without the sending radio's own.
+  // send to 10 minutes after, without the sending radio's own. So a
+  // broadcast sent again with the SAME hash within 10 minutes (a retry the
+  // firmware does not re-stamp) reads as one packet with late copies, not
+  // as two.
   //
   // Paging: when `truncated`, pass `nextBefore` back as `before` with the
   // same other parameters. One request reads a bounded number of records,
@@ -2550,9 +2553,10 @@ service GridService {
   // each as the key prefix the packet carries (1 to 3 bytes). A prefix is
   // named as a node only when exactly one known repeater carries it and it
   // is at least 2 bytes; otherwise `candidates` says how many known nodes
-  // share it. A name is an inference: a repeater the Grid does not publish
-  // (never catalogued, retired, or left out at its operator's request) can
-  // share a prefix with one it does. `links` are the hops
+  // share it, counted over the mesh nodes `GET /api/v1/events?layer=MESH`
+  // serves. A name is an inference: a repeater the Grid has never
+  // catalogued, or has retired, can share a prefix with one it lists.
+  // `links` are the hops
   // those paths show, for drawing which nodes passed the packet to which.
   //
   // **The sender is not known and is never guessed.** A path starts at the
@@ -2568,6 +2572,10 @@ service GridService {
       responses: {
         key: "404"
         value: {description: "NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds)."}
       }
     };
   }
@@ -2679,6 +2687,13 @@ message MeshPacket {
   google.protobuf.Int32Value max_hops = 6;
   // Set for `RADIO_CHECK` only.
   MeshPacketCheck check = 7;
+  // `true` when this hash has more records than one request reads (1,000:
+  // one packet repeated over and over, which a flood does not do). The
+  // entry is then cut from the newest 1,000 up to its place in the list:
+  // `firstHeardAt`, `receivers` and `maxHops`, and on the detail `copies`
+  // and `links`, describe those records only, and the entry can differ
+  // from one page to the next.
+  bool copies_capped = 8;
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -2768,8 +2783,8 @@ message MeshPacketHop {
   // repeater carries it (or, at the end of a link, the receiving radio).
   // `null` otherwise. An inference, see `GetMeshPacket`.
   MeshPacketNode node = 2;
-  // How many repeaters the Grid publishes carry the prefix: 0 when none
-  // does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
+  // How many repeaters among the mesh nodes the events route serves carry
+  // the prefix: 0 when none does, 2 or more when it is ambiguous. A 1-byte prefix is never named,
   // whatever this says. 1 for a receiving radio.
   int32 candidates = 3;
 }

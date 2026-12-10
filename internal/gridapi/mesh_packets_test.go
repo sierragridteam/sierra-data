@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
@@ -493,25 +494,124 @@ func TestMeshPacketCheckSenderEchoIsLeftOut(t *testing.T) {
 	assert.Equal(t, int32(1), list.Packets[0].GetReceivers())
 }
 
-// A prefix whose only known carrier is forgotten or retired answers exactly
-// like a prefix nobody carries (an unreadable event is never in the catalog
-// either: meshPacketCatalog drops that list).
-func TestMeshPacketHiddenCarrierIsAnUnknownPrefix(t *testing.T) {
+// A hop is named from what the public events route serves, no more and no
+// fewer (decided in review, reversing an earlier exclusion): a radio in
+// heardForget is left out as a RECEIVER only, and on other radios' paths
+// is a catalogued repeater like any other, so it is named, and it makes a
+// prefix it shares ambiguous. A node whose event is resolved (which is
+// what retiring one does) is not served and is not a candidate.
+func TestMeshPacketHopsAreNamedFromServedEvents(t *testing.T) {
 	s, g, at := pktFixture(t)
 	ctx := context.Background()
-	hidden := pktRepeater(t, s, "9911", "5", "Hidden")
-	s.Cfg.Grid.Meshcore.HeardForget = append(s.Cfg.Grid.Meshcore.HeardForget, hidden)
+	forgotten := pktRepeater(t, s, "9911", "5", "Forgotten")
+	twinA := pktRepeater(t, s, "9933", "5", "Forgotten Twin")
+	pktRepeater(t, s, "9933", "6", "Public Twin")
+	s.Cfg.Grid.Meshcore.HeardForget = append(s.Cfg.Grid.Meshcore.HeardForget, forgotten, twinA)
 	gone := pktRepeater(t, s, "9922", "5", "Gone")
-	s.Cfg.Grid.Meshcore.Retired = append(s.Cfg.Grid.Meshcore.Retired, config.MeshcoreRetiredNode{Key: gone})
+	require.NoError(t, s.Store.TransitionEventsAmending(ctx, []string{"meshcore:" + gone}, gridv1.EventStatus_RESOLVED, base, nil))
 	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "z", Seq: 1, From: at, To: at.Add(time.Minute), ReceivedAt: base,
-		Packets: []store.MeshHeardPacket{pktCopy(0, at.Add(30*time.Second), "f600000000000000", 5, 1, 4, 2, "991199227777"+dlvF[:4])}}})
+		Packets: []store.MeshHeardPacket{pktCopy(0, at.Add(30*time.Second), "f600000000000000", 5, 1, 4, 2, "9911993399227777")}}})
 	require.NoError(t, err)
 	d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: "f600000000000000"})
 	require.NoError(t, err)
-	require.Len(t, d.Copies[0].GetPath(), 4)
-	for _, h := range d.Copies[0].GetPath() {
+	path := d.Copies[0].GetPath()
+	require.Len(t, path, 4)
+	assert.Equal(t, "Forgotten", path[0].GetNode().GetName(), "named as the events route names it")
+	assert.Equal(t, int32(1), path[0].GetCandidates())
+	assert.Nil(t, path[1].GetNode(), "two served nodes share 9933")
+	assert.Equal(t, int32(2), path[1].GetCandidates())
+	for _, h := range path[2:] {
 		assert.Nil(t, h.GetNode(), h.GetPrefix())
-		assert.Equal(t, int32(0), h.GetCandidates(), "%s: the same as 7777, which nobody carries", h.GetPrefix())
+		assert.Equal(t, int32(0), h.GetCandidates(), "%s: a resolved event is no candidate, like a prefix nobody carries", h.GetPrefix())
+	}
+	ev, err := g.GetEvent(rpcBG(), &gridv1.GetEventRequest{Id: "meshcore:" + forgotten})
+	require.NoError(t, err)
+	assert.Equal(t, gridv1.EventStatus_ACTIVE, ev.GetStatus(), "the count agrees with public data")
+	// As a receiver the forgotten radio is still left out.
+	for _, c := range d.GetCopies() {
+		assert.NotEqual(t, "meshcore:"+forgotten, c.GetRadio().GetId())
+	}
+}
+
+// Reproduced in review: with the scan limit reached by the read that also
+// ends the record, the page said scanLimited with a cursor the route
+// refuses. A complete page says neither.
+func TestListMeshPacketsScanLimitAtTheEndOfTheRecord(t *testing.T) {
+	_, g, at := pktFixture(t)
+	old := store.MeshPacketScanLimit
+	t.Cleanup(func() { store.MeshPacketScanLimit = old })
+	for _, limit := range []int{1, 2, 5, 8} {
+		store.MeshPacketScanLimit = limit
+		for _, req := range []*gridv1.ListMeshPacketsRequest{
+			{From: timestamppb.New(at.Add(-time.Second)), To: timestamppb.New(at.Add(time.Minute))},
+			{Kind: gridv1.MeshPacketKind_RADIO_CHECK},
+			{},
+		} {
+			seen := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, 50)
+				l, err := g.ListMeshPackets(rpcBG(), req)
+				require.NoError(t, err, "limit %d before %q", limit, req.GetBefore())
+				seen += len(l.GetPackets())
+				if !l.GetTruncated() {
+					assert.False(t, l.GetScanLimited(), "limit %d", limit)
+					assert.Empty(t, l.GetNextBefore())
+					break
+				}
+				require.NotEmpty(t, l.GetNextBefore())
+				req = proto.Clone(req).(*gridv1.ListMeshPacketsRequest)
+				req.Before = l.GetNextBefore()
+			}
+			assert.Positive(t, seen)
+		}
+	}
+}
+
+// A hash recorded more often than one request reads is listed in pieces
+// that say so, and each opens.
+func TestMeshPacketsSayWhenAHashIsCapped(t *testing.T) {
+	s, g, at := pktFixture(t)
+	old := store.MeshPacketHashCap
+	store.MeshPacketHashCap = 20
+	t.Cleanup(func() { store.MeshPacketHashCap = old })
+	var ps []store.MeshHeardPacket
+	t0 := at.Add(-3 * time.Hour).Truncate(10 * time.Minute)
+	for i := 0; i < 90; i++ {
+		ps = append(ps, pktCopy(i, t0.Add(time.Duration(i)*10*time.Second), "f900000000000000", 5, 1, 0, 0, ""))
+	}
+	_, _, err := s.Store.InsertMeshHeard(context.Background(), []store.MeshHeardWindow{{Receiver: dlvA, Boot: "y", Seq: 1, From: t0, To: t0.Add(time.Hour), ReceivedAt: base, Packets: ps}})
+	require.NoError(t, err)
+	l, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{})
+	require.NoError(t, err)
+	pieces := 0
+	for _, p := range l.GetPackets() {
+		if p.GetHash() != "f900000000000000" {
+			assert.False(t, p.GetCopiesCapped())
+			continue
+		}
+		pieces++
+		assert.True(t, p.GetCopiesCapped())
+		d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: p.GetHash(), At: p.GetFirstHeardAt()})
+		require.NoError(t, err)
+		assert.True(t, d.GetPacket().GetCopiesCapped())
+		assert.True(t, d.GetPacket().GetFirstHeardAt().AsTime().Equal(p.GetFirstHeardAt().AsTime()))
+		require.Len(t, d.GetCopies(), 1)
+		assert.LessOrEqual(t, d.Copies[0].GetTimesHeard(), int32(20))
+	}
+	assert.Equal(t, 2, pieces, "90 records over 15 minutes: two ten-minute pieces")
+}
+
+// A read that runs out of time is DEADLINE_EXCEEDED (504) on both routes,
+// and a direct packet's hash gets no different answer.
+func TestMeshPacketsDeadline(t *testing.T) {
+	_, g, _ := pktFixture(t)
+	ctx, cancel := context.WithDeadline(rpcBG(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := g.ListMeshPackets(ctx, &gridv1.ListMeshPacketsRequest{})
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+	for _, h := range []string{pktHashText, pktHashDM} {
+		_, err = g.GetMeshPacket(ctx, &gridv1.GetMeshPacketRequest{Hash: h})
+		assert.Equal(t, codes.DeadlineExceeded, status.Code(err), h)
 	}
 }
 
