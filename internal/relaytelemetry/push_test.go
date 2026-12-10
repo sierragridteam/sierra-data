@@ -171,6 +171,18 @@ func TestPushFallsBackToPolling(t *testing.T) {
 	}
 }
 
+// A subscribe request that couldn't be made, or went through a node that
+// doesn't keep the repeater, says nothing about the repeater: asked again
+// at the next cycle, not a day later.
+func TestPushAskedAgainWhenNothingWasLearned(t *testing.T) {
+	for _, why := range []string{meshrelay.SubscribeFailed, meshrelay.SubscribeNotKnown} {
+		h := pushSched(t, []string{"a"}, map[string][]error{"a": {nil}})
+		h.reps.subOutcome = why
+		h.run(31 * time.Minute)
+		assert.Equal(t, []string{"login+status+subscribe", "login+status+subscribe"}, h.kinds(), why)
+	}
+}
+
 // A renewal that goes unanswered (the repeater restarted and forgot the
 // node) is followed at once by a check that logs in.
 func TestUnansweredRenewalLogsInAgain(t *testing.T) {

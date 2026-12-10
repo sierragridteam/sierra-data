@@ -150,6 +150,13 @@ func (p *Poller) subscribed(ctx context.Context, j *repeaterJob, c meshrelay.Rep
 	if ps.Gateway == gw {
 		ps.Gateway, ps.Until = "", time.Time{}
 	}
+	switch sub.Outcome {
+	case meshrelay.SubscribeFailed, meshrelay.SubscribeNotKnown:
+		// Nothing learned about the repeater (the request couldn't be made,
+		// or this gateway's node doesn't keep it as a contact): the next
+		// cycle asks again.
+		return
+	}
 	ps.NotBefore, ps.Why = now.Add(p.cfg.PushRetryAfter), sub.Outcome
 	if was != sub.Outcome {
 		logging.Infow(ctx, "Relay telemetry: repeater can't be subscribed to; polling it", "repeater", c.Pubkey,
