@@ -873,30 +873,44 @@ three kinds (channel text, flooded direct text, other). It is the
 ### Heard from (`mesh_heard_from.go`, no migration)
 
 `MeshHeardFrom` sums, per receiver, the broadcast copies in a window by
-the transmitter each came from (the last hop; "" for no hops), for
+the key prefix each last came through ("" for no hops), for
 `GET /api/v1/mesh/heard-from`.
 
 - **One statement, nothing held in Go.** The rows never leave the
   database: about 0.1 MB allocated whatever the window. A packet's first
-  copy is found without a sort (`min` of "padded time, then hop" per
-  hash); the medians are `percentile_cont`.
-- **It reads every row of the window, so the window is what bounds it.**
-  About 1.2 microseconds a row (measured 2026-12-10, 9 receivers at 3,000
-  copies an hour: 24 h, 583k rows, 0.8 s; 7 days, 4.08M rows, 5.0 s; one
-  receiver 7 days, 454k rows, 0.85 s). `MeshHeardFromWindow` therefore
-  moves `from` later by whole hours until the hourly counts say the
-  window holds at most `MeshHeardFromRowBudget` rows (1.5M, about 2 s);
-  the caller says so (`windowShortened`). Do not call `MeshHeardFrom` on a
-  window that has not been through it.
-- **No index was added, on purpose.** The scan is
-  `mesh_heard_receiver_kind_heard_at` (0015) for a narrow window and a
-  sequential scan for a wide one; no index makes an aggregate over the
-  whole window cheaper, and `mesh_heard` now has rows in production, where
-  a plain `CREATE INDEX` in the runner's transaction blocks its writers.
-  If the route ever needs to be cheaper, the way is an hourly rollup
-  table filled by the maintenance tick, not an index.
-- **What is counted** is in the function's comment: broadcast kinds,
-  copies whose path says who transmitted them, a hash once per radio.
+  copy is found without a sort (`min` of "padded time, padded hops, hop"
+  per hash, `COLLATE "C"` so no locale reorders a tie); the medians are
+  `percentile_cont`.
+- **It reads every row of the window**, about 1.2 microseconds a row
+  (2026-12-10, 9 receivers at 3,000 copies an hour: 24 h, 583k rows,
+  0.8 s; 7 days, 4.08M rows, 5.0 s), and it uses the database's parallel
+  workers. Sixteen at once held every pooled connection: ingest fell from
+  44k to 40 records a second and a one-row read took 5 s (reproduced in
+  review). Three things keep it bounded, and `MeshHeardFrom` is the only
+  way to run the aggregate so that none can be skipped:
+  - **Slots.** At most `MeshHeardFromSlots` (2) run at once in the
+    process; a call that gets none within `MeshHeardFromSlotWait`
+    (500 ms) returns `ErrMeshHeardFromBusy` having touched nothing. The
+    API answers that 503 with `Retry-After`. Do not turn the refusal
+    into a queue: waiters would hold requests open for seconds.
+  - **The row budget** (`meshHeardFromWindow`): `from` moves later by
+    whole hours until the window holds at most `MeshHeardFromRowBudget`
+    rows (1.5M, about 2 s). Hours the rollup has passed
+    (`rolled_up_through`) are counted by `mesh_heard_hourly.packets`; the
+    stretch after it, normally an hour or two, from the raw index with a
+    `LIMIT` at the budget, doubling back from the newest hour (at most
+    eight bounded counts). The hourly figures alone were not enough: with
+    the rollup behind there were none, and the whole seven days went
+    through (5.4 s; `TestMeshHeardFromWindow`, "no hourly row at all").
+  - **The cache** is the API's (`heardFromCache`), not here.
+- **No index was added, on purpose.** No index makes an aggregate over
+  the whole window cheaper, and `mesh_heard` has rows in production,
+  where a plain `CREATE INDEX` in the runner's transaction blocks its
+  writers. If the route must be cheaper, the way is an hourly rollup
+  table filled by the maintenance tick.
+- **What is counted**, and how it differs from the packets route (a
+  re-sent hash, a capped hash, a check sender's echo), is in
+  `meshHeardFromRows`' comment. A row is a prefix, not a node.
 
 ### Single packets (`mesh_packets.go`, migration 0015)
 

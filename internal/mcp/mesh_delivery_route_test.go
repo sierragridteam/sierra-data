@@ -489,7 +489,7 @@ func TestMeshPackets_AgainstTheRealRoutes(t *testing.T) {
 	if got := said["Arnold Gateway"]; !strings.Contains(got, "own senders") || !strings.Contains(got, "not one node") {
 		t.Errorf("Arnold heard from %q, want the senders' row", got)
 	}
-	for _, say := range []string{"RECEIVED", "does not show the other direction", "was not heard as a last hop", "an inference", "senders"} {
+	for _, say := range []string{"RECEIVED", "does not show the other direction", "was not heard as a last hop", "an inference", "senders", "a prefix, not a node", "do not count rows as nodes"} {
 		if !strings.Contains(res["basis"].(string), say) {
 			t.Errorf("heard_from basis must say %q: %v", say, res["basis"])
 		}

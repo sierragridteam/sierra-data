@@ -18,9 +18,10 @@ import (
 
 const heardFromRows = 15
 
-const heardFromBasis = "Each row is a transmitter this gateway radio RECEIVED broadcast packets from: the last repeater on the path " +
+const heardFromBasis = "Each row is a key prefix this gateway radio RECEIVED broadcast packets by: the last repeater on the path " +
 	"of each recorded copy, or for copies that came through no repeater the packet's own sender (one row for all such senders: who " +
-	"they are is not known). packets counts the packets whose FIRST copy at the radio came that way, so a radio's rows add up to " +
+	"they are is not known). A row is a prefix, not a node: packets carry 1 to 3 bytes of a repeater's key, so one repeater can " +
+	"be several rows and a 1-byte row can be several repeaters; do not count rows as nodes. packets counts the packets whose FIRST copy at the radio came that way, so a radio's rows add up to " +
 	"its packets; copies counts every copy, repeats included. It shows a radio link that worked, in that direction, at the median " +
 	"signal given. It does not show the other direction, and a node that is not listed was not heard as a last hop in the window: " +
 	"its packets may have arrived through another repeater first, or the radio may not have been listening " +
@@ -74,14 +75,15 @@ func (s *Server) meshHeardFrom(ctx context.Context, args map[string]interface{},
 			rows = append(rows, row)
 		}
 		radio := map[string]interface{}{"gateway_radio": packetNodeName(node), "id": argStr(node, "id"),
-			"packets": int(num(r["packets"])), "copies": int(num(r["copies"])), "transmitters": int(num(r["transmitters"])), "heard_from": rows}
+			"packets": int(num(r["packets"])), "copies": int(num(r["copies"])), "rows_in_all": int(num(r["rows"])), "heard_from": rows}
 		if t, _ := r["truncated"].(bool); t || len(all) > len(rows) {
-			radio["more"] = fmt.Sprintf("%d transmitters in all; the %d with most packets are shown. The totals count all of them.",
-				int(num(r["transmitters"])), len(rows))
+			radio["more"] = fmt.Sprintf("%d rows in all; the %d with most packets are shown. The totals count all of them.",
+				int(num(r["rows"])), len(rows))
 		}
 		radios = append(radios, radio)
 	}
-	window := map[string]interface{}{"from": argStr(body, "from"), "to": argStr(body, "to"), "hours_asked": hours, "kept_since": body["keptSince"]}
+	window := map[string]interface{}{"from": argStr(body, "from"), "to": argStr(body, "to"), "hours_asked": hours, "kept_since": body["keptSince"],
+		"note": "Whole hours: the hour in progress is not included, and from and to say what the figures cover."}
 	if short, _ := body["windowShortened"].(bool); short {
 		window["shortened"] = "The radios recorded more in the hours asked for than one request reads: the answer covers from the 'from' given " +
 			"here, later than asked. Ask for a place or fewer hours."

@@ -471,8 +471,9 @@ type GridServiceClient interface {
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(ctx context.Context, in *GetMeshPacketRequest, opts ...grpc.CallOption) (*MeshPacketDetail, error)
 	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
-	// directly": for each listed radio, the transmitters its copies of
-	// broadcast packets came from, counted over a window of the raw record.
+	// directly": for each listed radio, the key prefixes its copies of
+	// broadcast packets last came through, counted over a window of the raw
+	// record.
 	//
 	// A flooded packet carries the key prefix of every repeater that
 	// forwarded it, and the LAST one is the repeater whose transmission the
@@ -481,32 +482,48 @@ type GridServiceClient interface {
 	// packet's sender itself, which the Grid never knows: those are one row,
 	// `fromSender`, not a node.
 	//
-	// What is counted, by one rule: the copies `GET /api/v1/mesh/packets`
-	// lists (adverts, channel text, channel data; never a packet addressed
-	// to one node), so every figure can be checked against that route. Of
-	// those, a copy routed direct that still carries a path is left out: its
-	// path is the route ahead of it, not where it came from. A row names a
-	// repeater or nobody: never a sender, never a recipient.
+	// A row is a PREFIX, not a node. Packets carry 1, 2 or 3 bytes of a
+	// repeater's key, as the sender's firmware chose, so one repeater can
+	// appear under several rows (`e1`, `e11a`, `e11a04`), and a 1-byte row
+	// can be several repeaters taken together. `node` is set only where the
+	// packet route would name the hop: 2 bytes or more and exactly one mesh
+	// node the events route serves; otherwise `null`, with `candidates`
+	// saying how many do. A name is an inference. The rows are not merged
+	// by node: add them up yourself only where `node` is set.
+	//
+	// What is counted: copies of the kinds `GET /api/v1/mesh/packets` lists
+	// (adverts, channel text, channel data; never a packet addressed to one
+	// node), so a row names a repeater or nobody: never a sender, never a
+	// recipient. Left out: a copy routed direct that still carries a path
+	// (the route ahead of it, not where it came from), and a radio's record
+	// of a radio check it sent itself.
 	//
 	// A packet is a hash, once per radio in the window: `packets` counts the
-	// packets whose FIRST copy at the radio came from that transmitter, so a
-	// radio's rows add up to its `packets`; `copies` counts every copy,
-	// repeats through other repeaters included. A prefix is named as the
-	// packet route names a hop: only when it is 2 bytes or more and exactly
-	// one mesh node the events route serves carries it; otherwise `node` is
-	// `null` and `candidates` says how many do. A name is an inference.
+	// packets whose FIRST copy at the radio came by that row (the earliest;
+	// then the fewest hops), so a radio's rows add up to its `packets`;
+	// `copies` counts every copy, repeats through other repeaters included.
+	// The figures are close to what the packets route lists but not the
+	// same count: there a hash heard again more than 10 minutes later is a
+	// second packet, here it is the same one; there a hash recorded more
+	// than 1,000 times is shown in pieces (`copiesCapped`), here every
+	// record of it is counted.
 	//
-	// A row is what the radio RECEIVED. A node missing from a radio's rows
-	// was not heard as a last hop in the window: its packets may have
+	// A row is what the radio RECEIVED. A prefix missing from a radio's rows
+	// was not heard as a last hop in the window: the node's packets may have
 	// arrived through another repeater first, or the radio was off (a radio
 	// with nothing recorded in the window is not in the answer;
 	// `GET /api/v1/mesh/delivery` says when each was listening). It says
 	// nothing about the other direction.
 	//
-	// This reads the raw record (about 7 days, `keptSince`). One request
-	// reads a bounded number of records: when the radios in scope recorded
-	// more in the window, `from` is moved later and `windowShortened` says
-	// so. Each radio lists at most 50 transmitters, most packets first.
+	// The window is whole hours of the raw record (about 7 days,
+	// `keptSince`): `from` and `to` are moved down to the hour, so the hour
+	// in progress is not answered, and the answer's `from` and `to` say what
+	// was covered. One request reads a bounded number of records: when the
+	// radios in scope recorded more in the window, `from` is moved later and
+	// `windowShortened` says so. Each radio lists at most 50 rows, most
+	// packets first. An answer is computed at most once a minute for the
+	// same radios and window, and only a few are computed at a time: a 503
+	// with `Retry-After` means wait and ask again.
 	GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error)
 }
 
@@ -1175,8 +1192,9 @@ type GridServiceServer interface {
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(context.Context, *GetMeshPacketRequest) (*MeshPacketDetail, error)
 	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
-	// directly": for each listed radio, the transmitters its copies of
-	// broadcast packets came from, counted over a window of the raw record.
+	// directly": for each listed radio, the key prefixes its copies of
+	// broadcast packets last came through, counted over a window of the raw
+	// record.
 	//
 	// A flooded packet carries the key prefix of every repeater that
 	// forwarded it, and the LAST one is the repeater whose transmission the
@@ -1185,32 +1203,48 @@ type GridServiceServer interface {
 	// packet's sender itself, which the Grid never knows: those are one row,
 	// `fromSender`, not a node.
 	//
-	// What is counted, by one rule: the copies `GET /api/v1/mesh/packets`
-	// lists (adverts, channel text, channel data; never a packet addressed
-	// to one node), so every figure can be checked against that route. Of
-	// those, a copy routed direct that still carries a path is left out: its
-	// path is the route ahead of it, not where it came from. A row names a
-	// repeater or nobody: never a sender, never a recipient.
+	// A row is a PREFIX, not a node. Packets carry 1, 2 or 3 bytes of a
+	// repeater's key, as the sender's firmware chose, so one repeater can
+	// appear under several rows (`e1`, `e11a`, `e11a04`), and a 1-byte row
+	// can be several repeaters taken together. `node` is set only where the
+	// packet route would name the hop: 2 bytes or more and exactly one mesh
+	// node the events route serves; otherwise `null`, with `candidates`
+	// saying how many do. A name is an inference. The rows are not merged
+	// by node: add them up yourself only where `node` is set.
+	//
+	// What is counted: copies of the kinds `GET /api/v1/mesh/packets` lists
+	// (adverts, channel text, channel data; never a packet addressed to one
+	// node), so a row names a repeater or nobody: never a sender, never a
+	// recipient. Left out: a copy routed direct that still carries a path
+	// (the route ahead of it, not where it came from), and a radio's record
+	// of a radio check it sent itself.
 	//
 	// A packet is a hash, once per radio in the window: `packets` counts the
-	// packets whose FIRST copy at the radio came from that transmitter, so a
-	// radio's rows add up to its `packets`; `copies` counts every copy,
-	// repeats through other repeaters included. A prefix is named as the
-	// packet route names a hop: only when it is 2 bytes or more and exactly
-	// one mesh node the events route serves carries it; otherwise `node` is
-	// `null` and `candidates` says how many do. A name is an inference.
+	// packets whose FIRST copy at the radio came by that row (the earliest;
+	// then the fewest hops), so a radio's rows add up to its `packets`;
+	// `copies` counts every copy, repeats through other repeaters included.
+	// The figures are close to what the packets route lists but not the
+	// same count: there a hash heard again more than 10 minutes later is a
+	// second packet, here it is the same one; there a hash recorded more
+	// than 1,000 times is shown in pieces (`copiesCapped`), here every
+	// record of it is counted.
 	//
-	// A row is what the radio RECEIVED. A node missing from a radio's rows
-	// was not heard as a last hop in the window: its packets may have
+	// A row is what the radio RECEIVED. A prefix missing from a radio's rows
+	// was not heard as a last hop in the window: the node's packets may have
 	// arrived through another repeater first, or the radio was off (a radio
 	// with nothing recorded in the window is not in the answer;
 	// `GET /api/v1/mesh/delivery` says when each was listening). It says
 	// nothing about the other direction.
 	//
-	// This reads the raw record (about 7 days, `keptSince`). One request
-	// reads a bounded number of records: when the radios in scope recorded
-	// more in the window, `from` is moved later and `windowShortened` says
-	// so. Each radio lists at most 50 transmitters, most packets first.
+	// The window is whole hours of the raw record (about 7 days,
+	// `keptSince`): `from` and `to` are moved down to the hour, so the hour
+	// in progress is not answered, and the answer's `from` and `to` say what
+	// was covered. One request reads a bounded number of records: when the
+	// radios in scope recorded more in the window, `from` is moved later and
+	// `windowShortened` says so. Each radio lists at most 50 rows, most
+	// packets first. An answer is computed at most once a minute for the
+	// same radios and window, and only a few are computed at a time: a 503
+	// with `Retry-After` means wait and ask again.
 	GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error)
 	mustEmbedUnimplementedGridServiceServer()
 }

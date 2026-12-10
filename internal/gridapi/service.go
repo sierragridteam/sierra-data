@@ -73,19 +73,23 @@ type Service struct {
 	// catalog caches the mesh nodes a packet's path is named from
 	// (mesh_packets.go); nil means no caching.
 	catalog *packetCatalogCache
+	// heardFrom keeps computed heard-from summaries and shares the ones
+	// in flight (mesh_heard_from.go).
+	heardFrom *heardFromCache
 }
 
 // NewService wires the /api/v1 API. hz may be nil until the map-layer endpoints
 // need it — the entity endpoints never touch it.
 func NewService(st *store.Store, weather WeatherAPI, census CensusAPI, cfg *config.Config, hz *hazards.Service) *Service {
 	return &Service{
-		Store:   st,
-		Weather: weather,
-		Census:  census,
-		Cfg:     cfg,
-		Hazards: hz,
-		Now:     time.Now,
-		heard:   &heardSummaries{},
-		catalog: &packetCatalogCache{},
+		Store:     st,
+		Weather:   weather,
+		Census:    census,
+		Cfg:       cfg,
+		Hazards:   hz,
+		Now:       time.Now,
+		heard:     &heardSummaries{},
+		catalog:   &packetCatalogCache{},
+		heardFrom: newHeardFromCache(),
 	}
 }

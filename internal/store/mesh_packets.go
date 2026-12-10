@@ -123,7 +123,10 @@ func (p MeshPacket) until() time.Time {
 // records of the hash, so a packet the list names is the packet the detail
 // opens.
 func groupPackets(hash string, copies []MeshPacketCopy, checks []MeshCheck) []MeshPacket {
-	sort.SliceStable(copies, func(i, j int) bool { return copies[i].HeardAt.Before(copies[j].HeardAt) })
+	// One order for every reader, so "the first copy" is the same copy in
+	// the list and in the detail: the earliest, then the fewest hops, then
+	// the receiver's key (Go compares strings as bytes: no locale).
+	sort.SliceStable(copies, func(i, j int) bool { return copyBefore(copies[i], copies[j]) })
 	sort.SliceStable(checks, func(i, j int) bool {
 		if !checks[i].SentAt.Equal(checks[j].SentAt) {
 			return checks[i].SentAt.Before(checks[j].SentAt)
@@ -168,6 +171,17 @@ func groupPackets(hash string, copies []MeshPacketCopy, checks []MeshCheck) []Me
 	flush()
 	sort.SliceStable(out, func(i, j int) bool { return out[i].FirstHeardAt().Before(out[j].FirstHeardAt()) })
 	return out
+}
+
+// copyBefore is the order of a packet's copies: time, hops, receiver key.
+func copyBefore(a, b MeshPacketCopy) bool {
+	if !a.HeardAt.Equal(b.HeardAt) {
+		return a.HeardAt.Before(b.HeardAt)
+	}
+	if a.Hops != b.Hops {
+		return a.Hops < b.Hops
+	}
+	return a.Receiver < b.Receiver
 }
 
 // MeshPacketHashCap is the most records of ONE hash that are read at a
@@ -275,7 +289,7 @@ func loadPiece(ctx context.Context, db heardQuerier, hash string, at int64, rece
 	r, err := db.QueryContext(ctx, `
 		SELECT heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard
 		WHERE hash = $1 AND kind = ANY($2) AND receiver = ANY($3) AND heard_at >= $4 AND heard_at < $5
-		ORDER BY heard_at LIMIT $6`, hash, meshBroadcastKinds, receivers, lo, lo+pieceMs, MeshPacketHashCap)
+		ORDER BY heard_at, hops, receiver COLLATE "C" LIMIT $6`, hash, meshBroadcastKinds, receivers, lo, lo+pieceMs, MeshPacketHashCap)
 	if err != nil {
 		return p, false, fmt.Errorf("store: reading a piece of a heard packet's record: %w", err)
 	}

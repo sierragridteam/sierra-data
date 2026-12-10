@@ -666,3 +666,41 @@ func TestMeshPacketUnknownAndFromHaveALimit(t *testing.T) {
 	assert.True(t, list.GetFrom().AsTime().Equal(base.Add(time.Minute).Add(-7*24*time.Hour)))
 	assert.Len(t, list.GetPackets(), 4)
 }
+
+// Two radios recorded a packet in the same millisecond: which copy is "the
+// first" is defined (fewest hops, then the lower receiver key), so the
+// list's firstHops and the detail's first copy are the same copy whatever
+// order the rows were stored or read in.
+func TestMeshPacketFirstCopyOnATie(t *testing.T) {
+	s, g, at := pktFixture(t)
+	t0 := at.Add(30 * time.Minute)
+	_, _, err := s.Store.InsertMeshHeard(context.Background(), []store.MeshHeardWindow{
+		{Receiver: dlvA, Boot: "z", Seq: 1, From: at, To: base, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pktCopy(0, t0, "71e0000000000000", 5, 1, 3, 2, "51e28822aaaa"), // A by three hops, B from the sender
+			pktCopy(1, t0, "71e0000000000001", 5, 1, 1, 2, "51e2"),         // both by one hop
+		}},
+		{Receiver: dlvB, Boot: "z", Seq: 1, From: at, To: base, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pktCopy(0, t0, "71e0000000000000", 5, 1, 0, 0, ""),
+			pktCopy(1, t0, "71e0000000000001", 5, 1, 1, 2, "8822"),
+		}},
+	})
+	require.NoError(t, err)
+	list, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{From: timestamppb.New(t0), To: timestamppb.New(t0.Add(time.Minute))})
+	require.NoError(t, err)
+	require.Len(t, list.GetPackets(), 2)
+	want := map[string]struct {
+		radio string
+		hops  int32
+	}{"71e0000000000000": {dlvB, 0}, "71e0000000000001": {dlvA, 1}}
+	for _, p := range list.GetPackets() {
+		w := want[p.GetHash()]
+		require.NotNil(t, p.FirstHops, p.GetHash())
+		assert.Equal(t, w.hops, p.GetFirstHops().GetValue(), p.GetHash())
+		d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: p.GetHash(), At: p.GetFirstHeardAt()})
+		require.NoError(t, err)
+		require.Len(t, d.GetCopies(), 2)
+		assert.Equal(t, "meshcore:"+w.radio, d.Copies[0].GetRadio().GetId(), p.GetHash())
+		assert.Equal(t, w.hops, d.Copies[0].GetHops().GetValue())
+		assert.Equal(t, w.hops, d.GetPacket().GetFirstHops().GetValue())
+	}
+}

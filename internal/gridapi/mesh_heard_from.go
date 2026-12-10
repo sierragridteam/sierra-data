@@ -7,14 +7,19 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/dpup/prefab/serverutil"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
-// Mesh heard-from: per gateway radio, the transmitters its copies of
+// Mesh heard-from: per gateway radio, the key prefixes its copies of
 // broadcast packets came from (GET /api/v1/mesh/heard-from). "Which nodes
 // are connected", as far as a receiver can say it: the last hop of a
 // flooded copy is the repeater the radio just received.
@@ -35,9 +40,89 @@ import (
 //     is held here.
 //   - A radio with nothing counted is absent, never a row of zeros: it may
 //     not have been listening.
+//   - It cannot starve the process. The aggregate reads every row of its
+//     window, so: the window is whole hours (few distinct questions); an
+//     answer is kept for heardFromTTL and identical requests in flight
+//     share one computation (heardFromCache); the store runs at most
+//     store.MeshHeardFromSlots at a time and refuses the rest, which is
+//     answered 503 with Retry-After and never waits holding a connection.
 
-// heardFromTop is the most transmitters listed for one radio.
-const heardFromTop = 50
+const (
+	// heardFromTop is the most rows listed for one radio.
+	heardFromTop = 50
+	// heardFromTTL is how long a computed summary is served again.
+	heardFromTTL = 60 * time.Second
+	// heardFromRetryAfter is the Retry-After (seconds) of a 503.
+	heardFromRetryAfter = "5"
+	// heardFromKept bounds the cache: distinct scope-and-window keys.
+	heardFromKept = 64
+)
+
+// heardFromCache holds computed summaries by key (the radios in scope and
+// the rounded window) and the computations in flight, so that one key is
+// computed once at a time and at most once per heardFromTTL however many
+// requests ask.
+type heardFromCache struct {
+	mu      sync.Mutex
+	done    map[string]*heardFromEntry
+	flights map[string]*heardFromFlight
+}
+
+type heardFromEntry struct {
+	at  time.Time // by the service clock
+	res store.MeshHeardFromResult
+}
+
+type heardFromFlight struct {
+	ready chan struct{}
+	res   store.MeshHeardFromResult
+	err   error
+}
+
+func newHeardFromCache() *heardFromCache {
+	return &heardFromCache{done: map[string]*heardFromEntry{}, flights: map[string]*heardFromFlight{}}
+}
+
+// get returns the summary for key: a kept one, the one in flight, or a new
+// computation. The computation does not belong to the request that started
+// it (that request going away must not fail the others): it runs under its
+// own packetTimeout, and each caller waits no longer than its own context.
+func (c *heardFromCache) get(ctx context.Context, now time.Time, key string, compute func(context.Context) (store.MeshHeardFromResult, error)) (store.MeshHeardFromResult, error) {
+	c.mu.Lock()
+	if e := c.done[key]; e != nil && !now.Before(e.at) && now.Sub(e.at) < heardFromTTL {
+		c.mu.Unlock()
+		return e.res, nil
+	}
+	f := c.flights[key]
+	if f == nil {
+		f = &heardFromFlight{ready: make(chan struct{})}
+		c.flights[key] = f
+		go func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), packetTimeout)
+			defer cancel()
+			f.res, f.err = compute(cctx)
+			c.mu.Lock()
+			delete(c.flights, key)
+			if f.err == nil {
+				for k, e := range c.done { // drop what has expired, then anything, to stay small
+					if now.Sub(e.at) >= heardFromTTL || len(c.done) >= heardFromKept {
+						delete(c.done, k)
+					}
+				}
+				c.done[key] = &heardFromEntry{at: now, res: f.res}
+			}
+			c.mu.Unlock()
+			close(f.ready)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-f.ready:
+		return f.res, f.err
+	case <-ctx.Done():
+		return store.MeshHeardFromResult{}, ctx.Err()
+	}
+}
 
 // GetMeshHeardFrom summarises who each listed radio heard directly.
 func (g *GridServer) GetMeshHeardFrom(ctx context.Context, req *gridv1.GetMeshHeardFromRequest) (*gridv1.MeshHeardFrom, error) {
@@ -78,9 +163,13 @@ func (g *GridServer) GetMeshHeardFrom(ctx context.Context, req *gridv1.GetMeshHe
 	if err != nil {
 		return nil, packetErr(ctx, err)
 	}
+	// Whole hours, as on /mesh/delivery: from down, to down. The current
+	// hour is not answered until it has ended, and every request in an
+	// hour for the same span is the same question.
 	from, to = s.rawWindow(now, floor, from, to)
+	from, to = from.UTC().Truncate(time.Hour), to.UTC().Truncate(time.Hour)
 	scope, inScope := deliveryScope(place, radius)
-	out := &gridv1.MeshHeardFrom{From: timestamppb.New(from.UTC()), To: timestamppb.New(to.UTC()), KeptSince: tsOrNil(floor),
+	out := &gridv1.MeshHeardFrom{From: timestamppb.New(from), To: timestamppb.New(to), KeptSince: tsOrNil(floor),
 		Scope: scope, Radios: []*gridv1.MeshHeardFromRadio{}}
 	if !from.Before(to) {
 		return out, nil
@@ -99,15 +188,28 @@ func (g *GridServer) GetMeshHeardFrom(ctx context.Context, req *gridv1.GetMeshHe
 		return out, nil
 	}
 	sort.Strings(keys)
-	from, out.WindowShortened, err = s.Store.MeshHeardFromWindow(ctx, keys, from, to)
+	compute := func(ctx context.Context) (store.MeshHeardFromResult, error) {
+		return s.Store.MeshHeardFrom(ctx, keys, from, to, heardFromTop)
+	}
+	var res store.MeshHeardFromResult
+	if s.heardFrom != nil {
+		key := fmt.Sprintf("%d-%d-%s", from.Unix(), to.Unix(), strings.Join(keys, ","))
+		res, err = s.heardFrom.get(ctx, now, key, compute)
+	} else {
+		res, err = compute(ctx)
+	}
+	if errors.Is(err, store.ErrMeshHeardFromBusy) {
+		_ = serverutil.SendHeader(ctx, "retry-after", heardFromRetryAfter)
+		return nil, status.Error(codes.Unavailable, "too many heard-from summaries are being computed; retry in a few seconds")
+	}
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
+		}
 		return nil, packetErr(ctx, err)
 	}
-	out.From = timestamppb.New(from.UTC())
-	got, err := s.Store.MeshHeardFrom(ctx, keys, from, to, heardFromTop)
-	if err != nil {
-		return nil, packetErr(ctx, err)
-	}
+	out.From, out.WindowShortened = timestamppb.New(res.From.UTC()), res.Shortened
+	got := append([]store.MeshHeardFromRadio(nil), res.Radios...) // the cached slice is shared: sort a copy
 	cat, err := s.meshPacketCatalog(ctx, now)
 	if err != nil {
 		return nil, packetErr(ctx, err)
@@ -124,10 +226,10 @@ func (g *GridServer) GetMeshHeardFrom(ctx context.Context, req *gridv1.GetMeshHe
 			continue
 		}
 		radio := &gridv1.MeshHeardFromRadio{Radio: packetNode(r.Receiver, n), Packets: int32(r.Packets), Copies: int32(r.Copies),
-			Transmitters: int32(r.Transmitters), Truncated: r.Transmitters > len(r.Hops),
-			HeardFrom: make([]*gridv1.MeshHeardFromTransmitter, 0, len(r.Hops))}
+			Rows: int32(r.Rows), Truncated: r.Rows > len(r.Hops),
+			HeardFrom: make([]*gridv1.MeshHeardFromRow, 0, len(r.Hops))}
 		for _, h := range r.Hops {
-			row := &gridv1.MeshHeardFromTransmitter{Prefix: h.Prefix, FromSender: h.Prefix == "",
+			row := &gridv1.MeshHeardFromRow{Prefix: h.Prefix, FromSender: h.Prefix == "",
 				Packets: int32(h.Packets), Copies: int32(h.Copies), SnrMedian: h.SNRMedian, RssiMedian: h.RSSIMedian,
 				LastHeardAt: timestamppb.New(h.LastHeardAt)}
 			if h.Prefix != "" {

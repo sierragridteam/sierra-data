@@ -198,7 +198,7 @@ live (`internal/gridapi/mesh_path_test.go`).
 - **Heard from: what a radio received, not a link.** `grid_mesh_packets`
   with `view: "heard_from"` (`mesh_heard_from.go`) lists the route's rows
   per radio and computes nothing. Its `basis` must go on saying: a row is
-  what the radio RECEIVED; it does not show the other direction; a node
+  what the radio RECEIVED; a row is a prefix, not a node; it does not show the other direction; a node
   not listed was not heard as a last hop, which is not a broken link; the
   senders' row is not one node; a name is an inference. No radios is
   `UNKNOWN`, never "hears nobody". The route test asserts those words.
