@@ -37,7 +37,7 @@
       "name": "Sources"
     },
     {
-      "description": "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry.",
+      "description": "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery.",
       "name": "Mesh"
     },
     {
@@ -1515,6 +1515,101 @@
         "summary": "Push a monitor's report (authenticated)",
         "tags": [
           "Ingest"
+        ]
+      }
+    },
+    "/api/v1/mesh/delivery": {
+      "get": {
+        "description": "Gateway radios record every packet they receive while nobody is using\nthe gateway: which packet, how it travelled and how strong it was, never\nits content. This returns, per receiving radio and per place, the SHARE\nHEARD: of the distinct flooded messages that ANY of SIERRA's receivers\nheard in an hour, the part this one heard. It is relative to what the\nreceivers heard together, not to what was sent: a message none of them\nheard is in no count, and with few receivers the denominator is small.\n\n**Unknown is never zero.** A receiver that was not listening has no\nbucket for that time, and `shareHeard` is `null` unless it listened for\nat least `minListeningSeconds` of an hour in which the network heard\nsomething. A bucket with `floodMessages: 0` and a non-null share of 0 is\na radio that listened and heard none of what the others heard.\n\n`activity` is the network's distinct message counts. Direct messages are\ncounted only: nothing here says who sent one or to whom. Whether a\nmessage started in SIERRA's area or passed through, and whether a\nmessage sent from one place reaches another, are not published yet.\n\nThe hourly figures are recomputed about once an hour; `stream` says how\ncurrent they are, so a reader can tell a quiet mesh from a stale record.",
+        "operationId": "GridService_GetMeshDelivery",
+        "parameters": [
+          {
+            "description": "Window start, RFC 3339, inclusive, moved back to the start of its hour.\nDefault: 24 hours before `to`. At most 31 days before `to`.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, exclusive. Default: now.",
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional place slug or id. Keeps the receivers whose mesh node attaches\nto the place (as `GET /api/v1/events?layer=mesh&place=` does) and answers\n`places` with that place alone. `activity` stays network-wide. A town is\na point and no node attaches to it: ask for the area or county.",
+            "in": "query",
+            "name": "place",
+            "schema": {
+              "type": "string"
+            },
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "description": "`hour`, `day` (UTC days) or `window` (one bucket for the whole window).\nDefault: `hour` for a window of up to 72 hours, else `day`.",
+            "in": "query",
+            "name": "bucket",
+            "schema": {
+              "enum": [
+                "hour",
+                "day",
+                "window"
+              ],
+              "type": "string"
+            },
+            "x-example": "hour"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1MeshDelivery"
+                }
+              }
+            },
+            "description": "A successful response."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "INVALID_ARGUMENT: `from` not before `to`, or `bucket` not one of hour, day, window."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "NOT_FOUND: unknown `place`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/rpcStatus"
+                }
+              }
+            },
+            "description": "An unexpected error response."
+          }
+        },
+        "summary": "How much of the mesh's traffic SIERRA's gateway radios hear.",
+        "tags": [
+          "Mesh"
         ]
       }
     },
@@ -3744,7 +3839,7 @@
         ]
       },
       "post": {
-        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
+        "description": "A read-only MCP server (protocol revision `2025-06-18`, server name\n`sierra-grid`) for LLM agents. Stateless request/response: POST one\nJSON-RPC message, get one JSON response (no SSE stream, no session id).\nA notification (no `id`) is answered `202` with no body. Any other HTTP\nmethod is `405`, except a GET for HTML (below). Tools call this same\n`/api/v1` surface in-process and every result carries a reference-only\ndisclaimer.\n\nTools (`tools/list` for their input schemas):\n- `grid_situation`: what is happening at a place, address or lat,lng\n  (mode, per-domain status, top headlines). Start here.\n- `grid_events`: list events, filtered by location, layer, severity,\n  status and time.\n- `grid_event`: one event in full, by id.\n- `grid_search`: find a thing by name (events, mesh nodes, places,\n  roads, cameras, scanner feeds).\n- `search`, `fetch`: the same search and one record by id, in the\n  shape research clients expect.\n- `grid_conditions`: current weather and fire-weather state.\n- `grid_resolve`: address or lat,lng to the places containing it.\n- `grid_places`: the place directory.\n- `grid_sources`: feed health.\n- `grid_history`: revisions over a time range.\n- `grid_mesh_status`: the MeshCore radio mesh around a place (default\n  the Ebbetts Pass area and every monitored node): who was heard\n  recently, who is quiet, silent or has no activity on record and\n  since when, which nodes did not answer their monitor, and whether\n  the Grid is hearing the mesh at all. Also \"which nodes are near a\n  place\".\n- `grid_mesh_node`: one node by name, short id (the first 8\n  characters of its key), key prefix or key: its activity clocks, its\n  monitor's last reading with its age, and the links to its\n  neighbours.\n- `grid_mesh_path`: an observed route between two nodes or places,\n  hop by hop, with a second route when there is one (the\n  `/api/v1/mesh/path` search).\n- `grid_mesh_telemetry`: a monitored node's battery, temperature and\n  noise-floor trend.\n- `grid_mesh_changes`: nodes first recorded, expired, back, or read\n  through a different gateway, over the last hours.\n- `grid_mesh_delivery`: the share of the mesh's traffic each gateway\n  radio and place heard (`/api/v1/mesh/delivery`), relative to what\n  the receivers heard together; unknown is never zero.\n\nThe mesh tools never report a node as down: the Grid knows only what\nit heard. A node is `active`, `quiet`, `silent` or `unknown` by its\nlast activity; a monitor is `answering` or got `no_answer`; a reading\ncarries its age; and a path is an inference from observed links.\n\nResource `grid://reference` (the API reference, Markdown); prompt\n`hazard_briefing(location)`.\n\nNot callable from a browser cross-origin (CORS allows GET only).\n",
         "operationId": "Mcp",
         "requestBody": {
           "content": {
@@ -8271,6 +8366,343 @@
         ],
         "type": "object"
       },
+      "v1MeshDelivery": {
+        "description": "MeshDelivery is what SIERRA's gateway radios heard over a window.",
+        "properties": {
+          "activity": {
+            "description": "The network's distinct messages per bucket: what all receivers heard\ntogether. A bucket in which no receiver listened is absent.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryActivity"
+            },
+            "type": "array"
+          },
+          "bucket": {
+            "description": "The bucket size used: `HOUR`, `DAY` or `WINDOW`.",
+            "enum": [
+              "HOUR",
+              "DAY",
+              "WINDOW"
+            ],
+            "example": "HOUR",
+            "type": "string"
+          },
+          "from": {
+            "description": "Window start actually used (after defaults, clamping and alignment).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "minListeningSeconds": {
+            "description": "An hour counts toward a share only when the receiver listened at least\nthis long in it (1200: twenty minutes). A shorter hour is still in the\nbucket's counts.",
+            "example": 1200,
+            "format": "int32",
+            "type": "integer"
+          },
+          "places": {
+            "description": "One entry per place a listed receiver attaches to (or the requested\nplace alone, listed even with no receiver).",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryPlace"
+            },
+            "type": "array"
+          },
+          "receivers": {
+            "description": "One entry per receiving radio with at least one hour on record in the\nwindow, by id. A radio that never listened in the window is absent:\nunknown, not zero. Radios their operator retired or asked to be left out\nare never listed.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryReceiver"
+            },
+            "type": "array"
+          },
+          "stream": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/v1MeshDeliveryStream"
+              }
+            ],
+            "description": "How current the record is."
+          },
+          "to": {
+            "description": "Window end actually used.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "`true` when the window held more hourly rows than one answer carries;\nthe newest are missing. Ask for a shorter window.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "activity",
+          "bucket",
+          "from",
+          "minListeningSeconds",
+          "places",
+          "receivers",
+          "stream",
+          "to",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryActivity": {
+        "description": "MeshDeliveryActivity is what all receivers heard together in one bucket.\nCounted per hour and summed.",
+        "properties": {
+          "channelMessages": {
+            "description": "Distinct channel text messages.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "directMessages": {
+            "description": "Distinct direct text messages. A count only: nothing identifies their\nends, and a direct message crosses few radios, so most are never heard.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "floodMessages": {
+            "description": "Distinct flooded packets, of any kind.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "hours": {
+            "description": "Hours of the bucket in which at least one receiver listened.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "receivers": {
+            "description": "The most receivers listening in any one of those hours.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "start": {
+            "description": "The bucket's start.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channelMessages",
+          "directMessages",
+          "floodMessages",
+          "hours",
+          "receivers",
+          "start"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryBucket": {
+        "description": "MeshDeliveryBucket is one receiver's counts over one bucket: sums over the\nhours it has on record there.",
+        "properties": {
+          "channelMessages": {
+            "description": "Distinct channel text messages.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "directMessages": {
+            "description": "Distinct direct text messages. A count only.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "floodMessages": {
+            "description": "Distinct packets that arrived as a flood.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "hours": {
+            "description": "Hours on record in the bucket (hours the radio listened in at all).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "hoursCounted": {
+            "description": "Of those, hours it listened at least `minListeningSeconds`: the hours\n`shareHeard` is computed over.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "listeningSeconds": {
+            "description": "Seconds it was listening.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "lost": {
+            "description": "Packets the radio received that were not recorded (no room at the\nbridge, or unusable).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "messages": {
+            "description": "Distinct packets received. Counted per hour and summed, so a packet\nheard on both sides of an hour boundary counts twice in a longer bucket.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "networkMessages": {
+            "description": "Distinct flooded packets ANY receiver heard, summed over this radio's\nhours on record.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "packets": {
+            "description": "Packets received, every copy.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "shareHeard": {
+            "description": "Flooded messages this radio heard as a share (0 to 1) of what any\nreceiver heard, over the counted hours only: the sum of its\n`floodMessages` there over the sum of the network's. `null` when no hour\nwas counted or the network heard nothing in them: unknown, not zero.",
+            "example": 0.82,
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "start": {
+            "description": "The bucket's start.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channelMessages",
+          "directMessages",
+          "floodMessages",
+          "hours",
+          "hoursCounted",
+          "listeningSeconds",
+          "lost",
+          "messages",
+          "networkMessages",
+          "packets",
+          "shareHeard",
+          "start"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryPlace": {
+        "description": "MeshDeliveryPlace is the share heard at one place.",
+        "properties": {
+          "buckets": {
+            "description": "Buckets in which a receiver of the place has an hour on record, oldest\nfirst.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryPlaceBucket"
+            },
+            "type": "array"
+          },
+          "place": {
+            "description": "The place's slug.",
+            "type": "string"
+          },
+          "placeId": {
+            "description": "The place's id.",
+            "example": "area:ebbetts-pass",
+            "type": "string"
+          },
+          "placeName": {
+            "description": "The place's display name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "buckets",
+          "place",
+          "placeId",
+          "placeName"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryPlaceBucket": {
+        "description": "MeshDeliveryPlaceBucket is one place's share over one bucket.\n\nPer hour the place is credited with its best-hearing counted receiver:\nthe most flooded messages any one of its receivers heard. The rollup\ncannot say which messages two receivers of one place had in common, so\nthis is a floor on what the place heard between them, and exact for a\nplace with one receiver.",
+        "properties": {
+          "floodMessages": {
+            "description": "Over those hours, the sum of the best receiver's flooded messages.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "hoursCounted": {
+            "description": "Hours in which at least one of them listened `minListeningSeconds`.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "networkMessages": {
+            "description": "Over those hours, the sum of the network's flooded messages.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "receivers": {
+            "description": "Receivers of the place with an hour on record in the bucket.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "shareHeard": {
+            "description": "`floodMessages` over `networkMessages`, 0 to 1. `null` when no hour was\ncounted or the network heard nothing in them: unknown, not zero.",
+            "example": 0.64,
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
+          "start": {
+            "description": "The bucket's start.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floodMessages",
+          "hoursCounted",
+          "networkMessages",
+          "receivers",
+          "shareHeard",
+          "start"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryReceiver": {
+        "description": "MeshDeliveryReceiver is one gateway radio and what it heard.",
+        "properties": {
+          "buckets": {
+            "description": "Buckets in which the radio has at least one hour on record, oldest\nfirst. A missing bucket is time it was not listening, or not known to be.",
+            "items": {
+              "$ref": "#/components/schemas/v1MeshDeliveryBucket"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The radio's mesh node id, `meshcore:{public key}`: fetch it at\n`GET /api/v1/events/{id}` when the Grid holds the node.",
+            "example": "meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71",
+            "type": "string"
+          },
+          "name": {
+            "description": "The node's advertised name; empty when the Grid holds no event for it.\nNever a gateway's name.",
+            "type": "string"
+          },
+          "placeIds": {
+            "description": "Ids of the places the node attaches to; empty when it has no event or\nshares no position.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "buckets",
+          "id",
+          "name",
+          "placeIds"
+        ],
+        "type": "object"
+      },
+      "v1MeshDeliveryStream": {
+        "description": "MeshDeliveryStream says how current the heard record is.",
+        "properties": {
+          "lastReceivedAt": {
+            "description": "When the Grid last stored a stretch of listening from any receiver.\n`null` when it holds none from the last few days (the raw record's\nretention): nothing is reporting, or reporting is switched off.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "lastRollupAt": {
+            "description": "When the hourly figures were last recomputed. `null` when there are\nnone. They trail `lastReceivedAt` by up to about an hour.",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "lastReceivedAt",
+          "lastRollupAt"
+        ],
+        "type": "object"
+      },
       "v1MeshDetail": {
         "description": "MeshDetail is the MESH detail block, for one MeshCore radio node, keyed by its\nEd25519 public key.\n\nIdentity, location and reachability changes write a revision. The volatile\nsignal readings in `telemetry` change constantly without one.\n",
         "properties": {
@@ -10021,6 +10453,13 @@
             "example": "SEVERE",
             "type": "string"
           },
+          "shareHeard": {
+            "description": "`comms` only: the share (0 to 1) of flooded mesh messages heard by the\nplace's gateway radios over the last 24 hours, of what all of SIERRA's\nreceivers heard together (`GET /api/v1/mesh/delivery?place=`, one\n`window` bucket). `null` on every other domain, and when no receiver of\nthe place listened long enough to say: unknown, never zero. It does not\nmove `status`, `highestSeverity`, `activeCount` or the summary's `mode`.",
+            "example": 0.64,
+            "format": "double",
+            "nullable": true,
+            "type": "number"
+          },
           "status": {
             "description": "The WORST source status across the domain's layers, so partial data never\npresents as complete. A failing source with stored events reads STALE.",
             "enum": [
@@ -10037,6 +10476,7 @@
           "domain",
           "headlines",
           "highestSeverity",
+          "shareHeard",
           "status"
         ],
         "type": "object"

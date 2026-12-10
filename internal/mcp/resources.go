@@ -28,6 +28,7 @@ Public, read-only, keyless hazard/road/weather data for the central Sierra
 - grid_mesh_path(from, to, window?, radius_km?) — an observed route between two nodes or places, hop by hop, with a second route when there is one.
 - grid_mesh_telemetry(node, hours?) — a monitored node's battery, temperature and noise-floor trend.
 - grid_mesh_changes(location?, hours?) — nodes first recorded, expired, back, renamed, or read through a different gateway.
+- grid_mesh_delivery(location?, hours?) — the share of the mesh's traffic each gateway radio and place heard, and the network's message counts.
 - search(query) / fetch(id) — the generic pair some clients require by name; thin forms of grid_search and grid_event. Prefer the grid_* tools when you can call them.
 
 ## Severity scale (rank 0–4)
@@ -87,6 +88,11 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   readings; for the rest the answer is unknown, and a reading is the node as it
   was when read (see its age).
 - "What changed on the mesh today?" — grid_mesh_changes.
+- "How well does the mesh work at <place>?" / "Does <place> hear the traffic?" —
+  grid_mesh_delivery. The share is relative to what SIERRA's few receivers
+  heard together, not to what was sent, and null means unknown (the radio was
+  not listening), never zero. It does not yet say whether a message sent from
+  one place arrives at another.
 - "Which nodes cover <place>?" — grid_mesh_status with the place and show=all.
   It lists nodes located in or near the place; radio coverage is not modelled.
 - grid_events with layer=mesh still lists the raw node records (one INFO row

@@ -38,6 +38,7 @@ const (
 	GridService_GetStats_FullMethodName          = "/grid.v1.GridService/GetStats"
 	GridService_GetRoadHistory_FullMethodName    = "/grid.v1.GridService/GetRoadHistory"
 	GridService_GetMeshTelemetry_FullMethodName  = "/grid.v1.GridService/GetMeshTelemetry"
+	GridService_GetMeshDelivery_FullMethodName   = "/grid.v1.GridService/GetMeshDelivery"
 )
 
 // GridServiceClient is the client API for GridService service.
@@ -328,6 +329,30 @@ type GridServiceClient interface {
 	// (-- Per node by design: this is one node's chart, and a cross-node dump
 	// would be a different (and far larger) product. --)
 	GetMeshTelemetry(ctx context.Context, in *GetMeshTelemetryRequest, opts ...grpc.CallOption) (*MeshTelemetryArchive, error)
+	// How much of the mesh's traffic SIERRA's gateway radios hear.
+	//
+	// Gateway radios record every packet they receive while nobody is using
+	// the gateway: which packet, how it travelled and how strong it was, never
+	// its content. This returns, per receiving radio and per place, the SHARE
+	// HEARD: of the distinct flooded messages that ANY of SIERRA's receivers
+	// heard in an hour, the part this one heard. It is relative to what the
+	// receivers heard together, not to what was sent: a message none of them
+	// heard is in no count, and with few receivers the denominator is small.
+	//
+	// **Unknown is never zero.** A receiver that was not listening has no
+	// bucket for that time, and `shareHeard` is `null` unless it listened for
+	// at least `minListeningSeconds` of an hour in which the network heard
+	// something. A bucket with `floodMessages: 0` and a non-null share of 0 is
+	// a radio that listened and heard none of what the others heard.
+	//
+	// `activity` is the network's distinct message counts. Direct messages are
+	// counted only: nothing here says who sent one or to whom. Whether a
+	// message started in SIERRA's area or passed through, and whether a
+	// message sent from one place reaches another, are not published yet.
+	//
+	// The hourly figures are recomputed about once an hour; `stream` says how
+	// current they are, so a reader can tell a quiet mesh from a stale record.
+	GetMeshDelivery(ctx context.Context, in *GetMeshDeliveryRequest, opts ...grpc.CallOption) (*MeshDelivery, error)
 }
 
 type gridServiceClient struct {
@@ -522,6 +547,16 @@ func (c *gridServiceClient) GetMeshTelemetry(ctx context.Context, in *GetMeshTel
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MeshTelemetryArchive)
 	err := c.cc.Invoke(ctx, GridService_GetMeshTelemetry_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) GetMeshDelivery(ctx context.Context, in *GetMeshDeliveryRequest, opts ...grpc.CallOption) (*MeshDelivery, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshDelivery)
+	err := c.cc.Invoke(ctx, GridService_GetMeshDelivery_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -816,6 +851,30 @@ type GridServiceServer interface {
 	// (-- Per node by design: this is one node's chart, and a cross-node dump
 	// would be a different (and far larger) product. --)
 	GetMeshTelemetry(context.Context, *GetMeshTelemetryRequest) (*MeshTelemetryArchive, error)
+	// How much of the mesh's traffic SIERRA's gateway radios hear.
+	//
+	// Gateway radios record every packet they receive while nobody is using
+	// the gateway: which packet, how it travelled and how strong it was, never
+	// its content. This returns, per receiving radio and per place, the SHARE
+	// HEARD: of the distinct flooded messages that ANY of SIERRA's receivers
+	// heard in an hour, the part this one heard. It is relative to what the
+	// receivers heard together, not to what was sent: a message none of them
+	// heard is in no count, and with few receivers the denominator is small.
+	//
+	// **Unknown is never zero.** A receiver that was not listening has no
+	// bucket for that time, and `shareHeard` is `null` unless it listened for
+	// at least `minListeningSeconds` of an hour in which the network heard
+	// something. A bucket with `floodMessages: 0` and a non-null share of 0 is
+	// a radio that listened and heard none of what the others heard.
+	//
+	// `activity` is the network's distinct message counts. Direct messages are
+	// counted only: nothing here says who sent one or to whom. Whether a
+	// message started in SIERRA's area or passed through, and whether a
+	// message sent from one place reaches another, are not published yet.
+	//
+	// The hourly figures are recomputed about once an hour; `stream` says how
+	// current they are, so a reader can tell a quiet mesh from a stale record.
+	GetMeshDelivery(context.Context, *GetMeshDeliveryRequest) (*MeshDelivery, error)
 	mustEmbedUnimplementedGridServiceServer()
 }
 
@@ -882,6 +941,9 @@ func (UnimplementedGridServiceServer) GetRoadHistory(context.Context, *GetRoadHi
 }
 func (UnimplementedGridServiceServer) GetMeshTelemetry(context.Context, *GetMeshTelemetryRequest) (*MeshTelemetryArchive, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMeshTelemetry not implemented")
+}
+func (UnimplementedGridServiceServer) GetMeshDelivery(context.Context, *GetMeshDeliveryRequest) (*MeshDelivery, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMeshDelivery not implemented")
 }
 func (UnimplementedGridServiceServer) mustEmbedUnimplementedGridServiceServer() {}
 func (UnimplementedGridServiceServer) testEmbeddedByValue()                     {}
@@ -1246,6 +1308,24 @@ func _GridService_GetMeshTelemetry_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GridService_GetMeshDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMeshDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).GetMeshDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_GetMeshDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).GetMeshDelivery(ctx, req.(*GetMeshDeliveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GridService_ServiceDesc is the grpc.ServiceDesc for GridService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1328,6 +1408,10 @@ var GridService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMeshTelemetry",
 			Handler:    _GridService_GetMeshTelemetry_Handler,
+		},
+		{
+			MethodName: "GetMeshDelivery",
+			Handler:    _GridService_GetMeshDelivery_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

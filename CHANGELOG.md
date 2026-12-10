@@ -21,6 +21,55 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later: how much of the mesh's traffic gateway radios hear)
+
+### Added: `GET /api/v1/mesh/delivery`
+
+What SIERRA's gateway radios heard of the mesh's traffic over a window
+(default the last 24 hours, at most 31 days), from the hourly record the
+`mesh.heard` stream feeds. `?place=` keeps the receivers attached to a
+place, `?bucket=` is `hour`, `day` (UTC days) or `window` (one bucket);
+without it a window of up to 72 hours is answered in hours, a longer one in
+days.
+
+- `receivers[]`: per receiving radio (`id` is its mesh node id, `name` its
+  advertised name, never a gateway's), buckets with `listeningSeconds`,
+  `packets`, `messages`, `floodMessages`, `channelMessages`,
+  `directMessages`, `lost`, `networkMessages` and `shareHeard`.
+- `places[]`: per place a listed receiver attaches to (or the requested
+  place), buckets with `shareHeard`: per hour the place is credited with its
+  best-hearing receiver.
+- `activity[]`: the network's distinct flooded, channel and direct messages
+  per bucket. Direct messages are a count only.
+- `stream`: `lastReceivedAt` and `lastRollupAt`, so a reader can tell a quiet
+  mesh from a stale record. The hourly figures trail by up to about an hour.
+
+`shareHeard` is relative: of the flooded messages ANY of SIERRA's receivers
+heard, the part this one heard, over the hours it listened at least
+`minListeningSeconds` (1200). It is not a share of what was sent. **Unknown
+is never zero:** a radio that was not listening has no bucket, and
+`shareHeard` is `null` unless an hour was counted and the network heard
+something in it. Radios retired or listed in `grid.meshcore.heardForget` are
+never listed. Whether a message sent from one place reaches another, and
+whether traffic started in the area or passed through, are not published
+yet. Until `meshRelay.telemetry.heard` is switched on the lists are empty
+and `stream.lastReceivedAt` is `null`.
+
+### Added: `shareHeard` on the place summary's `comms` domain
+
+`GET /api/v1/places/{place}/summary`: every `domains[]` entry gains
+`shareHeard`, a number from 0 to 1 on `comms` when a gateway radio of the
+place listened long enough in the last 24 hours, and `null` otherwise and on
+every other domain. It does not move `mode`, `status`, `activeCount` or the
+summary's counts. Additive.
+
+### Added: MCP tool `grid_mesh_delivery`
+
+A view of the route above (one `window` bucket): each gateway radio's and
+place's share heard as a percentage, `null` with `share_unknown_because`
+when it is unknown, the network's message counts, and how current the
+record is.
+
 ## 2026-12-10 (later: an ingest stream for what gateway radios hear)
 
 ### Added: the `mesh.heard` ingest stream

@@ -131,6 +131,16 @@ func TestMeshHeardRollup(t *testing.T) {
 	assert.Equal(t, 1, b12.FloodMessages)
 	assert.Equal(t, 3, b12.NetworkMessages)
 	assert.Equal(t, 3600, b12.ListeningSeconds)
+	// The network's channel and direct text, on every row of the hour:
+	// channel 1111 and B's 4444; direct 2222 and 3333, both A's alone.
+	for _, r := range []MeshHeardHour{a12, b12} {
+		assert.Equal(t, 2, r.NetworkChannelMessages)
+		assert.Equal(t, 2, r.NetworkDirectMessages)
+	}
+	lastReceived, lastRollup, err := s.MeshHeardStream(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, rec.Unix(), lastReceived.Unix())
+	assert.Equal(t, rec.Unix(), lastRollup.Unix())
 
 	// Listened and heard nothing: a row of zeros, not no row.
 	a13, ok := got["aa@13"]

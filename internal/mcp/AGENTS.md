@@ -43,6 +43,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_path` | `/mesh/path` |
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
+| `grid_mesh_delivery` | `/mesh/delivery?bucket=window` (and `/places` to resolve a location) |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -92,6 +93,14 @@ its data that it is not one.
   The 12 h / 48 h marks and the monitor windows are the Grid explorer's
   (sierra-grid `src/lib/mesh-fleet.ts`, `mesh-monitors.ts`). Change them
   together or the two will disagree about a node.
+- **Delivery: unknown is never zero, and the share is relative.**
+  `grid_mesh_delivery` gives a null share with `share_unknown_because` for a
+  radio that was not listening long enough; 0% is only a radio that listened
+  and heard none of what the others did. `basis` says the share is of what
+  SIERRA's receivers heard together, not of what was sent, and the answer
+  carries the small-sample caveat. `record` says how old the newest stored
+  stretch is, so a stale record does not read as a quiet mesh. The tool
+  computes nothing: every figure is the API's `window` bucket.
 - A node is never named by its key alone: name plus `short_id` (the first 8
   hex), the full key only as `id` or in a `url`. A relay the catalogue does
   not hold is "uncatalogued node {short id}".

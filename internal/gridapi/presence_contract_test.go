@@ -149,6 +149,11 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 		check("GetMeshTelemetry "+node, arch, err)
 	}
 
+	for _, req := range []*gridv1.GetMeshDeliveryRequest{{}, {Bucket: "window", Place: "calaveras"}, {Place: "high-country"}} {
+		dlv, err := g.GetMeshDelivery(rpcBG(), req)
+		check("GetMeshDelivery "+req.GetBucket()+" "+req.GetPlace(), dlv, err)
+	}
+
 	// Text search, in each of its response forms.
 	indexSearch(t, s)
 	found, err := g.ListEvents(rpcBG(), &gridv1.ListEventsRequest{Q: "earthquake", Status: allStatuses})
@@ -279,6 +284,13 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 	require.NoError(t, s.Store.InsertMeshPushed(ctx, []store.MeshPushedReading{
 		{PubKey: presenceMeshNode, Reporter: "relay", At: base.Add(-50 * time.Minute), ReceivedAt: base.Add(-48 * time.Minute), BatteryVolts: f64(4.0)},
 	}))
+
+	// A gateway radio that listened for an hour and heard a flood, rolled up.
+	dlvNode(t, s, dlvA, "Gateway A")
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, "f1")})
+	require.NoError(t, err)
+	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
+	require.NoError(t, err)
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}
 	s.Census = &fakeCensus{lat: 38.2552, lng: -120.3512, matched: "1 MAIN ST, ARNOLD, CA, 95223"}

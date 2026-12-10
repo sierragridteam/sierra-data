@@ -1746,6 +1746,9 @@ spec:
             noise-floor trend.
           - `grid_mesh_changes`: nodes first recorded, expired, back, or read
             through a different gateway, over the last hours.
+          - `grid_mesh_delivery`: the share of the mesh's traffic each gateway
+            radio and place heard (`/api/v1/mesh/delivery`), relative to what
+            the receivers heard together; unknown is never zero.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

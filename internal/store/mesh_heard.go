@@ -82,7 +82,12 @@ type MeshHeardHour struct {
 	// NetworkMessages is the distinct flood packets ANY receiver heard that
 	// hour: what this receiver's FloodMessages is a share of.
 	NetworkMessages int
-	UpdatedAt       time.Time
+	// NetworkChannelMessages and NetworkDirectMessages are the distinct
+	// channel-text and direct-text packets ANY receiver heard that hour, by
+	// whatever route: the same on every receiver's row of the hour.
+	NetworkChannelMessages int
+	NetworkDirectMessages  int
+	UpdatedAt              time.Time
 }
 
 // heardChunk bounds one INSERT of packets (16 parameters a row).
@@ -366,18 +371,22 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 		return fmt.Errorf("store: counting heard packets: %w", err)
 	}
 
-	network := map[int64]int{}
+	network := map[int64][3]int{} // flood, channel text, direct text
 	rows, err = tx.QueryContext(ctx, `
-		SELECT heard_at / $3, count(DISTINCT hash)
-		FROM mesh_heard WHERE heard_at >= $1 AND heard_at < $2 AND route IN ($4, $5)
-		GROUP BY 1`, lo, hi, hourMs, meshRouteTransportFlood, meshRouteFlood)
+		SELECT heard_at / $3,
+		       count(DISTINCT hash) FILTER (WHERE route IN ($4, $5)),
+		       count(DISTINCT hash) FILTER (WHERE kind = $6),
+		       count(DISTINCT hash) FILTER (WHERE kind = $7)
+		FROM mesh_heard WHERE heard_at >= $1 AND heard_at < $2
+		GROUP BY 1`, lo, hi, hourMs, meshRouteTransportFlood, meshRouteFlood,
+		meshKindChannelText, meshKindDirectText)
 	if err != nil {
 		return fmt.Errorf("store: counting the network's heard messages: %w", err)
 	}
 	for rows.Next() {
 		var hour int64
-		var n int
-		if err := rows.Scan(&hour, &n); err != nil {
+		var n [3]int
+		if err := rows.Scan(&hour, &n[0], &n[1], &n[2]); err != nil {
 			rows.Close()
 			return fmt.Errorf("store: scanning the network's heard messages: %w", err)
 		}
@@ -473,7 +482,7 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 		}
 		return keys[i].receiver < keys[j].receiver
 	})
-	const cols = 11
+	const cols = 13
 	for start := 0; start < len(keys); start += heardChunk {
 		chunk := keys[start:min(start+heardChunk, len(keys))]
 		args := make([]any, 0, len(chunk)*cols)
@@ -485,17 +494,20 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 			}
 			values.WriteString("(" + params(i*cols+1, cols) + ")")
 			args = append(args, k.receiver, k.hour*3600, a.packets, a.messages, a.flood, a.channel, a.direct,
-				coveredSeconds(a.spans), a.lost, network[k.hour], now.Unix())
+				coveredSeconds(a.spans), a.lost, network[k.hour][0], network[k.hour][1], network[k.hour][2], now.Unix())
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO mesh_heard_hourly (receiver, hour, packets, messages, flood_messages, channel_messages,
-			                               direct_messages, listening_seconds, lost, network_messages, updated_at)
+			                               direct_messages, listening_seconds, lost, network_messages,
+			                               network_channel_messages, network_direct_messages, updated_at)
 			VALUES `+values.String()+`
 			ON CONFLICT (receiver, hour) DO UPDATE SET
 			  packets = excluded.packets, messages = excluded.messages,
 			  flood_messages = excluded.flood_messages, channel_messages = excluded.channel_messages,
 			  direct_messages = excluded.direct_messages, listening_seconds = excluded.listening_seconds,
 			  lost = excluded.lost, network_messages = excluded.network_messages,
+			  network_channel_messages = excluded.network_channel_messages,
+			  network_direct_messages = excluded.network_direct_messages,
 			  updated_at = excluded.updated_at`, args...); err != nil {
 			return fmt.Errorf("store: writing %d heard hours: %w", len(chunk), err)
 		}
@@ -535,7 +547,7 @@ const maxHeardHourlyRows = 20000
 func (s *Store) MeshHeardHourly(ctx context.Context, receiver string, from, to time.Time) ([]MeshHeardHour, bool, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT receiver, hour, packets, messages, flood_messages, channel_messages, direct_messages,
-		       listening_seconds, lost, network_messages, updated_at
+		       listening_seconds, lost, network_messages, network_channel_messages, network_direct_messages, updated_at
 		FROM mesh_heard_hourly
 		WHERE ($1 = '' OR receiver = $1) AND hour >= $2 AND hour < $3
 		ORDER BY hour ASC, receiver ASC
@@ -549,7 +561,8 @@ func (s *Store) MeshHeardHourly(ctx context.Context, receiver string, from, to t
 		var h MeshHeardHour
 		var hour, updated int64
 		if err := rows.Scan(&h.Receiver, &hour, &h.Packets, &h.Messages, &h.FloodMessages, &h.ChannelMessages,
-			&h.DirectMessages, &h.ListeningSeconds, &h.Lost, &h.NetworkMessages, &updated); err != nil {
+			&h.DirectMessages, &h.ListeningSeconds, &h.Lost, &h.NetworkMessages,
+			&h.NetworkChannelMessages, &h.NetworkDirectMessages, &updated); err != nil {
 			return nil, false, fmt.Errorf("store: scanning a heard hour: %w", err)
 		}
 		h.Hour, h.UpdatedAt = time.Unix(hour, 0).UTC(), time.Unix(updated, 0).UTC()
@@ -708,4 +721,27 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		return rollupHeardHours(ctx, tx, hours, now)
 	})
 	return raw, hourly, err
+}
+
+// MeshHeardStream says how current the heard record is: when the Grid last
+// stored a stretch of listening from any receiver (the zero time when it
+// holds none; raw stretches are pruned after the retention, so a stream
+// quiet for longer reads the same as one that never reported) and when the
+// hourly rows were last recomputed (the zero time when there are none).
+// Reads of mesh_heard_hourly lag the stream by up to the rollup's interval.
+func (s *Store) MeshHeardStream(ctx context.Context) (lastReceived, lastRollup time.Time, err error) {
+	var recv, roll sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT max(received_at) FROM mesh_heard_windows`).Scan(&recv); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("store: reading the newest heard stretch: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT max(updated_at) FROM mesh_heard_hourly`).Scan(&roll); err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("store: reading the newest heard rollup: %w", err)
+	}
+	if recv.Valid {
+		lastReceived = time.Unix(recv.Int64, 0).UTC()
+	}
+	if roll.Valid {
+		lastRollup = time.Unix(roll.Int64, 0).UTC()
+	}
+	return lastReceived, lastRollup, nil
 }

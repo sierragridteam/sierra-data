@@ -638,7 +638,7 @@ them: the bridge lets go of a message once the relay has it.
 | --- | --- | --- |
 | `mesh_heard` | one row per packet received: hash, route, kind, hops, path, signal | `grid.meshcore.heardRetention` (7 days) |
 | `mesh_heard_windows` | one row per stretch a radio listened | the same |
-| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, and the network's distinct flood messages | for good |
+| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, and the network's distinct flood, channel-text and direct-text messages (the same on every row of the hour) | for good |
 
 - **Never content.** No payload, and for a direct message no sender or
   recipient. `receiver` is the radio's public key; no gateway name is stored.
@@ -721,8 +721,11 @@ them: the bridge lets go of a message once the relay has it.
   they had: the rows that could say what it contributed are gone. This is
   the only way rows leave `mesh_heard_hourly`. Excluding a gateway on the
   relay does not reach here; see the root AGENTS.md.
-- Nothing reads these tables through the API yet. `MeshHeardHourly` is the
-  read the delivery endpoint will use.
+- `GET /api/v1/mesh/delivery` (`internal/gridapi/mesh_delivery.go`) reads
+  `mesh_heard_hourly` through `MeshHeardHourly`, and `MeshHeardStream` for
+  how current the record is (newest stored stretch, newest rollup). It
+  relies on the rule above: a missing row is unknown, so it never fills one
+  in. The raw tables are read by nothing but the rollup.
 
 No Tier 1 rollup here yet, deliberately: ~864 rows/day for nine nodes is 315k
 rows a year. `mesh_link_rollup` exists because the advert firehose is orders of

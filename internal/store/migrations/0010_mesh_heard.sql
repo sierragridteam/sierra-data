@@ -71,6 +71,8 @@ CREATE TABLE mesh_heard_hourly (
   listening_seconds integer NOT NULL DEFAULT 0, -- the hour's part its windows cover, overlaps once
   lost              integer NOT NULL DEFAULT 0, -- of the windows that start in the hour
   network_messages  integer NOT NULL DEFAULT 0, -- distinct flood hashes ANY receiver heard that hour
+  network_channel_messages integer NOT NULL DEFAULT 0, -- distinct channel-text hashes ANY receiver heard that hour
+  network_direct_messages  integer NOT NULL DEFAULT 0, -- distinct direct-text hashes ANY receiver heard that hour
   updated_at        bigint NOT NULL,            -- unix seconds
   PRIMARY KEY (receiver, hour)
 );

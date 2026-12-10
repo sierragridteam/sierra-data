@@ -738,7 +738,9 @@ gateway's `EmitUnpopulated` marshaler.
   one-fetch place rollup — `mode` (QUIET/WATCH/ACTIVE), a cross-layer `summary`,
   per-`domains[]` status (`fire`/`evacuation`/`weather`/`roads`/`seismic`/`power`,
   plus `comms` when the MeshCore source is enabled), `topEvents`, and a `sources[]`
-  health sidecar. Mesh-node presence (`MESH`) is ambient `INFO` state: it is
+  health sidecar. The `comms` domain also carries `shareHeard`, the place's
+  share of mesh traffic heard over the last 24 h (`null` when unknown; it
+  moves nothing else). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
   excluded from `totalActive`/`severityCounts`/`topEvents`/`mode` (like baseline
   conditions) and appears only in the `comms` domain.
 - `GET /api/v1/places/{place}/map/{layer}.geojson` - hand-built, one RFC 7946
@@ -758,6 +760,10 @@ gateway's `EmitUnpopulated` marshaler.
   See `docs/design/hazard-aggregation-design.md` and `internal/hazards/AGENTS.md`.
   Two more layers are served by `gridapi` itself: `mesh_link` (relay topology,
   `internal/gridapi/mesh.go`; the same links as the hand-built JSON routes
+  `GET /api/v1/mesh/delivery` (proto RPC `GetMeshDelivery`,
+  `internal/gridapi/mesh_delivery.go`: the share of the mesh's traffic each
+  gateway radio and place heard, from `mesh_heard_hourly`; a radio that was
+  not listening has no bucket and a null share, never a zero),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
   nodes, `internal/gridapi/mesh_path.go`) and `camera` (Caltrans traffic cameras,

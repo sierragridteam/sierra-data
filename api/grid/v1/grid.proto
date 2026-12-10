@@ -233,7 +233,7 @@ option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_swagger) = {
     },
     {
       name: "Mesh"
-      description: "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry."
+      description: "The MeshCore community radio mesh: node presence is the MESH event layer and the mesh_node map layer; relay topology is /api/v1/mesh/links and the mesh_link map layer; per-node history is GetMeshTelemetry; what gateway radios hear of the traffic is GetMeshDelivery."
     }
   ]
   external_docs: {
@@ -2395,6 +2395,215 @@ service GridService {
       }
     };
   }
+
+  // How much of the mesh's traffic SIERRA's gateway radios hear.
+  //
+  // Gateway radios record every packet they receive while nobody is using
+  // the gateway: which packet, how it travelled and how strong it was, never
+  // its content. This returns, per receiving radio and per place, the SHARE
+  // HEARD: of the distinct flooded messages that ANY of SIERRA's receivers
+  // heard in an hour, the part this one heard. It is relative to what the
+  // receivers heard together, not to what was sent: a message none of them
+  // heard is in no count, and with few receivers the denominator is small.
+  //
+  // **Unknown is never zero.** A receiver that was not listening has no
+  // bucket for that time, and `shareHeard` is `null` unless it listened for
+  // at least `minListeningSeconds` of an hour in which the network heard
+  // something. A bucket with `floodMessages: 0` and a non-null share of 0 is
+  // a radio that listened and heard none of what the others heard.
+  //
+  // `activity` is the network's distinct message counts. Direct messages are
+  // counted only: nothing here says who sent one or to whom. Whether a
+  // message started in SIERRA's area or passed through, and whether a
+  // message sent from one place reaches another, are not published yet.
+  //
+  // The hourly figures are recomputed about once an hour; `stream` says how
+  // current they are, so a reader can tell a quiet mesh from a stale record.
+  rpc GetMeshDelivery(GetMeshDeliveryRequest) returns (MeshDelivery) {
+    option (google.api.http) = {get: "/api/v1/mesh/delivery"};
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      tags: "Mesh"
+      responses: {
+        key: "400"
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`, or `bucket` not one of hour, day, window."}
+      }
+      responses: {
+        key: "404"
+        value: {description: "NOT_FOUND: unknown `place`."}
+      }
+    };
+  }
+}
+
+// GetMeshDeliveryRequest selects a window, optionally a place, and the bucket
+// size.
+message GetMeshDeliveryRequest {
+  // Window start, RFC 3339, inclusive, moved back to the start of its hour.
+  // Default: 24 hours before `to`. At most 31 days before `to`.
+  google.protobuf.Timestamp from = 1;
+  // Window end, RFC 3339, exclusive. Default: now.
+  google.protobuf.Timestamp to = 2;
+  // Optional place slug or id. Keeps the receivers whose mesh node attaches
+  // to the place (as `GET /api/v1/events?layer=mesh&place=` does) and answers
+  // `places` with that place alone. `activity` stays network-wide. A town is
+  // a point and no node attaches to it: ask for the area or county.
+  string place = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"ebbetts-pass\""}];
+  // `hour`, `day` (UTC days) or `window` (one bucket for the whole window).
+  // Default: `hour` for a window of up to 72 hours, else `day`.
+  string bucket = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+    example: "\"hour\""
+    enum: ["hour", "day", "window"]
+  }];
+}
+
+// MeshDelivery is what SIERRA's gateway radios heard over a window.
+message MeshDelivery {
+  // Window start actually used (after defaults, clamping and alignment).
+  google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
+  // Window end actually used.
+  google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
+  // The bucket size used: `HOUR`, `DAY` or `WINDOW`.
+  string bucket = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+    example: "\"HOUR\""
+    enum: ["HOUR", "DAY", "WINDOW"]
+  }];
+  // An hour counts toward a share only when the receiver listened at least
+  // this long in it (1200: twenty minutes). A shorter hour is still in the
+  // bucket's counts.
+  int32 min_listening_seconds = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1200"}];
+  // One entry per receiving radio with at least one hour on record in the
+  // window, by id. A radio that never listened in the window is absent:
+  // unknown, not zero. Radios their operator retired or asked to be left out
+  // are never listed.
+  repeated MeshDeliveryReceiver receivers = 5;
+  // One entry per place a listed receiver attaches to (or the requested
+  // place alone, listed even with no receiver).
+  repeated MeshDeliveryPlace places = 6;
+  // The network's distinct messages per bucket: what all receivers heard
+  // together. A bucket in which no receiver listened is absent.
+  repeated MeshDeliveryActivity activity = 7;
+  // How current the record is.
+  MeshDeliveryStream stream = 8 [(google.api.field_behavior) = REQUIRED];
+  // `true` when the window held more hourly rows than one answer carries;
+  // the newest are missing. Ask for a shorter window.
+  bool truncated = 9;
+}
+
+// MeshDeliveryReceiver is one gateway radio and what it heard.
+message MeshDeliveryReceiver {
+  // The radio's mesh node id, `meshcore:{public key}`: fetch it at
+  // `GET /api/v1/events/{id}` when the Grid holds the node.
+  string id = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71\""}];
+  // The node's advertised name; empty when the Grid holds no event for it.
+  // Never a gateway's name.
+  string name = 2;
+  // Ids of the places the node attaches to; empty when it has no event or
+  // shares no position.
+  repeated string place_ids = 3;
+  // Buckets in which the radio has at least one hour on record, oldest
+  // first. A missing bucket is time it was not listening, or not known to be.
+  repeated MeshDeliveryBucket buckets = 4;
+}
+
+// MeshDeliveryBucket is one receiver's counts over one bucket: sums over the
+// hours it has on record there.
+message MeshDeliveryBucket {
+  // The bucket's start.
+  google.protobuf.Timestamp start = 1 [(google.api.field_behavior) = REQUIRED];
+  // Hours on record in the bucket (hours the radio listened in at all).
+  int32 hours = 2;
+  // Of those, hours it listened at least `minListeningSeconds`: the hours
+  // `shareHeard` is computed over.
+  int32 hours_counted = 3;
+  // Seconds it was listening.
+  int32 listening_seconds = 4;
+  // Packets received, every copy.
+  int32 packets = 5;
+  // Distinct packets received. Counted per hour and summed, so a packet
+  // heard on both sides of an hour boundary counts twice in a longer bucket.
+  int32 messages = 6;
+  // Distinct packets that arrived as a flood.
+  int32 flood_messages = 7;
+  // Distinct channel text messages.
+  int32 channel_messages = 8;
+  // Distinct direct text messages. A count only.
+  int32 direct_messages = 9;
+  // Packets the radio received that were not recorded (no room at the
+  // bridge, or unusable).
+  int32 lost = 10;
+  // Distinct flooded packets ANY receiver heard, summed over this radio's
+  // hours on record.
+  int32 network_messages = 11;
+  // Flooded messages this radio heard as a share (0 to 1) of what any
+  // receiver heard, over the counted hours only: the sum of its
+  // `floodMessages` there over the sum of the network's. `null` when no hour
+  // was counted or the network heard nothing in them: unknown, not zero.
+  google.protobuf.DoubleValue share_heard = 12 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.82"}];
+}
+
+// MeshDeliveryPlace is the share heard at one place.
+message MeshDeliveryPlace {
+  // The place's id.
+  string place_id = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"area:ebbetts-pass\""}];
+  // The place's slug.
+  string place = 2;
+  // The place's display name.
+  string place_name = 3;
+  // Buckets in which a receiver of the place has an hour on record, oldest
+  // first.
+  repeated MeshDeliveryPlaceBucket buckets = 4;
+}
+
+// MeshDeliveryPlaceBucket is one place's share over one bucket.
+//
+// Per hour the place is credited with its best-hearing counted receiver:
+// the most flooded messages any one of its receivers heard. The rollup
+// cannot say which messages two receivers of one place had in common, so
+// this is a floor on what the place heard between them, and exact for a
+// place with one receiver.
+message MeshDeliveryPlaceBucket {
+  // The bucket's start.
+  google.protobuf.Timestamp start = 1 [(google.api.field_behavior) = REQUIRED];
+  // Receivers of the place with an hour on record in the bucket.
+  int32 receivers = 2;
+  // Hours in which at least one of them listened `minListeningSeconds`.
+  int32 hours_counted = 3;
+  // Over those hours, the sum of the best receiver's flooded messages.
+  int32 flood_messages = 4;
+  // Over those hours, the sum of the network's flooded messages.
+  int32 network_messages = 5;
+  // `floodMessages` over `networkMessages`, 0 to 1. `null` when no hour was
+  // counted or the network heard nothing in them: unknown, not zero.
+  google.protobuf.DoubleValue share_heard = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.64"}];
+}
+
+// MeshDeliveryActivity is what all receivers heard together in one bucket.
+// Counted per hour and summed.
+message MeshDeliveryActivity {
+  // The bucket's start.
+  google.protobuf.Timestamp start = 1 [(google.api.field_behavior) = REQUIRED];
+  // Hours of the bucket in which at least one receiver listened.
+  int32 hours = 2;
+  // The most receivers listening in any one of those hours.
+  int32 receivers = 3;
+  // Distinct flooded packets, of any kind.
+  int32 flood_messages = 4;
+  // Distinct channel text messages.
+  int32 channel_messages = 5;
+  // Distinct direct text messages. A count only: nothing identifies their
+  // ends, and a direct message crosses few radios, so most are never heard.
+  int32 direct_messages = 6;
+}
+
+// MeshDeliveryStream says how current the heard record is.
+message MeshDeliveryStream {
+  // When the Grid last stored a stretch of listening from any receiver.
+  // `null` when it holds none from the last few days (the raw record's
+  // retention): nothing is reporting, or reporting is switched off.
+  google.protobuf.Timestamp last_received_at = 1;
+  // When the hourly figures were last recomputed. `null` when there are
+  // none. They trail `lastReceivedAt` by up to about an hour.
+  google.protobuf.Timestamp last_rollup_at = 2;
 }
 
 // GetRoadHistoryRequest selects a segment and a window.
@@ -2875,6 +3084,13 @@ message SummaryDomain {
   // Up to three counted items, most severe first (events before conditions on
   // ties). An item is an event OR a condition-layer feature; check `kind`.
   repeated SummaryDomainHeadline headlines = 5;
+  // `comms` only: the share (0 to 1) of flooded mesh messages heard by the
+  // place's gateway radios over the last 24 hours, of what all of SIERRA's
+  // receivers heard together (`GET /api/v1/mesh/delivery?place=`, one
+  // `window` bucket). `null` on every other domain, and when no receiver of
+  // the place listened long enough to say: unknown, never zero. It does not
+  // move `status`, `highestSeverity`, `activeCount` or the summary's `mode`.
+  google.protobuf.DoubleValue share_heard = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.64"}];
 }
 
 // SummaryDomainHeadline is one item in a domain's headline list: an event, or a
