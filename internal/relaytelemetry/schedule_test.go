@@ -33,6 +33,8 @@ type fakeReps struct {
 	reqs       []meshrelay.CheckRequest
 	subOutcome string
 	mv         int
+	// check, if set, answers a request itself when its last result is true.
+	check func(meshrelay.CheckRequest) (meshrelay.RepeaterCheck, error, bool)
 }
 
 type call struct {
@@ -63,6 +65,11 @@ func (f *fakeReps) SetRepeaterPollState(_ string, st meshrelay.RepeaterPollState
 func (f *fakeReps) CheckRepeater(_ context.Context, req meshrelay.CheckRequest) (meshrelay.RepeaterCheck, error) {
 	f.reqs = append(f.reqs, req)
 	f.calls = append(f.calls, call{gw: req.Gateway, at: f.now.Sub(t0), floodFirst: req.FloodFirst, addContact: !req.OnlyIfKnown})
+	if f.check != nil {
+		if res, err, ok := f.check(req); ok {
+			return res, err
+		}
+	}
 	q := f.script[req.Gateway]
 	if len(q) == 0 {
 		return meshrelay.RepeaterCheck{}, meshrelay.ErrNotKnown

@@ -142,6 +142,9 @@ type Poller struct {
 	alive  func(ctx context.Context, pubkey string, window time.Duration) (bool, error)
 	// tags is the repeater each subscription tag stands for (mu).
 	tags map[[4]byte]string
+	// gatewayUp says whether a gateway's node can be used right now,
+	// without sending it anything (relayGatewayUp).
+	gatewayUp func(gateway string) bool
 }
 
 type nodeState struct {
@@ -224,6 +227,7 @@ func New(cfg Config, relay Relay, gws Gateways, reps Repeaters) *Poller {
 	p := &Poller{cfg: cfg, relay: relay, gws: gws, reps: reps, nodes: map[string]*nodeState{},
 		repeaters: map[string]*nodeState{}, jobs: map[string]*repeaterJob{}, tags: map[[4]byte]string{}}
 	p.alive = p.gridAlive
+	p.gatewayUp = p.relayGatewayUp
 	return p
 }
 

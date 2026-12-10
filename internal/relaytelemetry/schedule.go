@@ -89,6 +89,9 @@ type savedReading struct {
 	Via string `json:"via,omitempty"`
 	// Push is the repeater's telemetry subscription.
 	Push *pushState `json:"push,omitempty"`
+	// How is how the last success came about when it wasn't a read
+	// (ReportEntry.How).
+	How string `json:"how,omitempty"`
 }
 
 // noteVia records that the radio read the repeater now, and drops radios that
@@ -178,6 +181,11 @@ func (p *Poller) RepeaterTick(ctx context.Context) {
 			delete(p.repeaters, pk)
 		}
 	}
+	for tag, pk := range p.tags {
+		if !current[pk] {
+			delete(p.tags, tag)
+		}
+	}
 	p.mu.Unlock()
 	for pk := range p.jobs {
 		if !current[pk] {
@@ -222,6 +230,15 @@ func (p *Poller) tickRepeater(ctx context.Context, c meshrelay.RepeaterCredentia
 		if now.Before(j.state.NextCycle) {
 			return
 		}
+		if p.idle(j, now) {
+			// Subscribed, and nothing is due: no cycle, nothing sent.
+			j.state.NextCycle = now.Add(p.cfg.RepeaterInterval)
+			if renew := j.push.Until.Add(-p.cfg.PushMargin); renew.Before(j.state.NextCycle) {
+				j.state.NextCycle = renew
+			}
+			p.reps.SetRepeaterPollState(c.Pubkey, j.state)
+			return
+		}
 		j.cycle = &repeaterCycle{start: now, nextAt: now, gateways: candidates(c, gateways),
 			retries: j.state.FailedCycles == 0 && j.state.HibernatingSince == nil, unanswered: map[string]bool{}}
 	}
@@ -251,8 +268,10 @@ func (p *Poller) step(ctx context.Context, j *repeaterJob, c meshrelay.RepeaterC
 		Priority: meshrelay.PriorityBackground, Pubkey: c.Pubkey, Password: c.Password,
 		OnlyIfKnown: !cy.fallback, FloodFirst: cy.unanswered[gw]}
 	p.plan(j, c, gw, &req)
-	held := j.push.held(gw, now)
 	res, err := p.reps.CheckRepeater(ctx, req)
+	if req.Subscribe != nil && !errors.Is(err, meshrelay.ErrNotKnown) && !skipErr(err) {
+		p.asked(j, gw) // it may have gone out, whatever came back
+	}
 	switch {
 	case err == nil:
 		cy.via, cy.lastErr = gw, nil
@@ -276,13 +295,18 @@ func (p *Poller) step(ctx context.Context, j *repeaterJob, c meshrelay.RepeaterC
 	if req.SkipLogin && errors.Is(err, meshops.ErrNoMeshReply) {
 		// The repeater may have restarted and forgotten the node: ask again
 		// with a login, at once. If that reads it, nothing was missed.
-		cy.needLogin, cy.unanswered[gw] = true, true
+		cy.needLogin = true
 		return
 	}
-	if held && !cy.doubted && errors.Is(err, meshops.ErrLoginFailed) {
-		// While a subscription is held, a push that arrives during the login
-		// is handed over as its reply. Don't stop polling on one refusal.
-		cy.doubted, cy.nextAt = true, now.Add(p.cfg.RepeaterRetries[0])
+	if j.push.mayBeLive(now) && !cy.doubted && errors.Is(err, meshops.ErrLoginFailed) {
+		// While the repeater may hold a subscription, a push that arrives
+		// during the login is handed over as its reply. Don't stop polling
+		// on one refusal.
+		wait := 30 * time.Second
+		if len(p.cfg.RepeaterRetries) > 0 {
+			wait = p.cfg.RepeaterRetries[0]
+		}
+		cy.doubted, cy.nextAt = true, now.Add(wait)
 		return
 	}
 	if errors.Is(err, meshops.ErrLoginFailed) {
@@ -315,22 +339,32 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		j.push.Gateway, j.push.Until = "", time.Time{}
 	}
 	next := p.nextCycle(j, cy.via, cy.start, now)
-	// What the report keeps: the new reading, or for a renewal alone (alive,
-	// nothing read) the one it has.
+	// A renewal alone reads nothing: it shows the repeater alive if the
+	// repeater answered it. One that asked nothing over the mesh is no
+	// result at all.
+	alive := res != nil && res.Status == nil
+	if alive && (res.Subscription == nil || res.Subscription.Outcome != meshrelay.SubscribeGranted &&
+		res.Subscription.Outcome != meshrelay.SubscribeNotGranted) {
+		res, alive = nil, false
+	}
+	// What the report keeps: the new reading, or for a renewal the one it has.
 	var sample *Sample
 	how := ""
 	if res != nil {
 		sample = sampleFromCheck(*res)
-		if res.Status == nil {
-			p.mu.Lock()
-			if ns := p.repeaters[c.Pubkey]; ns != nil && ns.sample != nil {
-				kept := *ns.sample
-				sample = &kept
+	}
+	p.mu.Lock()
+	if ns := p.repeaters[c.Pubkey]; alive {
+		how, sample = howAlive, &Sample{}
+		if ns != nil && ns.sample != nil {
+			kept := *ns.sample
+			sample = &kept
+			if ns.lastSuccess.After(cy.start) {
+				how = ns.how // a push came in during the cycle, and is newer
 			}
-			p.mu.Unlock()
-			how = howAlive
 		}
 	}
+	p.mu.Unlock()
 	outcome := outcomeSkipped // no gateway could try: says nothing about the repeater
 	switch {
 	case res != nil:
@@ -338,7 +372,7 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		st.Primary, st.FailedCycles, st.HibernatingSince = cy.via, 0, nil
 		j.lastVia = p.pinned[cy.via]
 		j.noteVia(j.lastVia, cy.start)
-		if b, err := json.Marshal(savedReading{Sample: *sample, ReadVia: j.via, Via: j.lastVia, Push: j.push}); err == nil {
+		if b, err := json.Marshal(savedReading{Sample: *sample, ReadVia: j.via, Via: j.lastVia, Push: j.push, How: how}); err == nil {
 			st.Reading = b
 		}
 	case errors.Is(cy.lastErr, meshops.ErrLoginFailed):
@@ -392,7 +426,17 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 	ns.name = c.Name
 	switch outcome {
 	case outcomeOK:
-		ns.lastAttempt, ns.lastSuccess, ns.sample, ns.how = cy.start, cy.start, sample, how
+		ns.lastAttempt = cy.start
+		switch {
+		case !alive:
+			ns.sample, ns.how = sample, ""
+			ns.lastSuccess = cy.start
+		case !ns.lastSuccess.After(cy.start):
+			ns.lastSuccess, ns.how = cy.start, howAlive
+			if ns.sample == nil {
+				ns.sample = sample
+			}
+		}
 		ns.readVia, ns.lastVia = j.viaList(), j.lastVia
 		if res.Name != "" {
 			ns.name = res.Name
@@ -425,7 +469,7 @@ func (p *Poller) restore(c meshrelay.RepeaterCredential, saved savedReading, via
 	if c.LastAttemptAt == nil {
 		return // never tried: not reported yet
 	}
-	ns := &nodeState{pubkey: c.Pubkey, name: c.Name, lastAttempt: *c.LastAttemptAt, outcome: outcomeFailed, readVia: via, lastVia: saved.Via}
+	ns := &nodeState{pubkey: c.Pubkey, name: c.Name, lastAttempt: *c.LastAttemptAt, outcome: outcomeFailed, readVia: via, lastVia: saved.Via, how: saved.How}
 	if c.LastOKAt != nil {
 		ns.lastSuccess = *c.LastOKAt
 		if c.LastError == "" {
