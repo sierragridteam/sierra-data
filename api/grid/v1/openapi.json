@@ -5537,13 +5537,13 @@
             "type": "string"
           },
           "seq": {
-            "description": "The message's number within the run.",
+            "description": "The message's number within the run. A number past the signed 64-bit range is skipped with a warning.",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
           },
           "to": {
-            "description": "End of the stretch, unix milliseconds: not before `from`, at most 24 hours after it, not in the future, and not more than 6 days old.",
+            "description": "End of the stretch, unix milliseconds: not before `from`, at most 7 days after it, and not more than 5 minutes in the future. A stretch that ended longer ago than the server keeps raw records, less a day (6 days by default), is skipped: it is judged by its end, not its start.",
             "format": "int64",
             "type": "integer"
           }
@@ -5560,7 +5560,7 @@
       "MeshHeardPacket": {
         "properties": {
           "at": {
-            "description": "When it was received, unix milliseconds, within the message's `from`..`to`.",
+            "description": "When it was received, unix milliseconds, within the message's `from`..`to`. Up to 1,000 ms outside is taken and moved to the nearer end; further out the record is skipped.",
             "format": "int64",
             "type": "integer"
           },
@@ -5632,7 +5632,7 @@
         "type": "object"
       },
       "MeshHeardReport": {
-        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It never carries a packet's payload:\nno text, and for a direct message no sender or recipient. A receiver\nis its radio's public key; no gateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). At most\n200 messages and 2,400 records a report, 64 records a message.\nRecords are staged durably and are not published by any route yet.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
+        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It never carries a packet's payload:\nno text, and for a direct message no sender or recipient. A receiver\nis its radio's public key; no gateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). At most\n200 messages and 2,400 records a report, 64 records a message; a\nreport over a limit is refused whole (400). This stream's rate\nlimit is one accepted report per 5 seconds, or the reporter's\nminimum interval if that is shorter.\nRecords are staged durably and are not published by any route yet.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
         "properties": {
           "generated_at": {
             "format": "date-time",

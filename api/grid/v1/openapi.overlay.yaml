@@ -1149,7 +1149,10 @@ spec:
           sending either again stores nothing new, so a retry is always safe.
           A bad message or record is skipped with a warning and the rest are
           stored (a skipped record is added to its message's `lost`). At most
-          200 messages and 2,400 records a report, 64 records a message.
+          200 messages and 2,400 records a report, 64 records a message; a
+          report over a limit is refused whole (400). This stream's rate
+          limit is one accepted report per 5 seconds, or the reporter's
+          minimum interval if that is shorter.
           Records are staged durably and are not published by any route yet.
           When the report could not be stored the answer is `503` with
           `Retry-After`: keep it and send it again.
@@ -1168,9 +1171,9 @@ spec:
         properties:
           receiver: {type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The hearing radio's full public key. A radio listed in `grid.meshcore.retired` is dropped."}
           boot: {type: string, maxLength: 64, pattern: "^[A-Za-z0-9._-]+$", description: "The run of the bridge that reported it."}
-          seq: {type: integer, format: int64, minimum: 1, description: "The message's number within the run."}
+          seq: {type: integer, format: int64, minimum: 1, description: "The message's number within the run. A number past the signed 64-bit range is skipped with a warning."}
           from: {type: integer, format: int64, description: "Start of the stretch, unix MILLISECONDS."}
-          to: {type: integer, format: int64, description: "End of the stretch, unix milliseconds: not before `from`, at most 24 hours after it, not in the future, and not more than 6 days old."}
+          to: {type: integer, format: int64, description: "End of the stretch, unix milliseconds: not before `from`, at most 7 days after it, and not more than 5 minutes in the future. A stretch that ended longer ago than the server keeps raw records, less a day (6 days by default), is skipped: it is judged by its end, not its start."}
           lost: {type: integer, minimum: 0, description: "Packets received in the stretch that are not in `packets`."}
           packets:
             type: array
@@ -1181,7 +1184,7 @@ spec:
         required: [idx, at, hash, route, kind, snr, rssi]
         properties:
           idx: {type: integer, minimum: 0, maximum: 4095, description: "The record's place in the bridge's message; unique within it."}
-          at: {type: integer, format: int64, description: "When it was received, unix milliseconds, within the message's `from`..`to`."}
+          at: {type: integer, format: int64, description: "When it was received, unix milliseconds, within the message's `from`..`to`. Up to 1,000 ms outside is taken and moved to the nearer end; further out the record is skipped."}
           hash: {type: string, pattern: "^[0-9a-fA-F]{16}$", description: "The firmware's packet hash: the same for every copy of a packet, at every receiver."}
           route: {type: integer, minimum: 0, maximum: 3, description: "MeshCore route type: 0 and 1 flood, 2 and 3 direct."}
           kind: {type: integer, minimum: 0, maximum: 15, description: "MeshCore payload type (2 direct text, 5 channel text)."}

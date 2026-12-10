@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 
 	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 )
 
 // streamHandler consumes one validated request body for one stream. Adding a
@@ -148,13 +149,20 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 
 	now := r.now()
 	r.mu.Lock()
-	rep.lastAttemptAt = now
+	if stream == MeshHeardStream {
+		rep.heardHealth.LastAttemptAt = now
+	} else {
+		rep.lastAttemptAt = now
+	}
 	// Rate limit against the last ACCEPTED report ON THIS STREAM, not the last
 	// attempt: limiting on attempts would let a client that is being rejected
 	// lock itself out indefinitely, since every retry would push the window
 	// forward. Per stream, because one reporter may run a telemetry monitor and
 	// a packet forwarder as two processes on two cadences.
 	minInterval := rep.cfg.MinIntervalOrDefault()
+	if stream == MeshHeardStream {
+		minInterval = min(minInterval, meshheard.MinInterval)
+	}
 	last := rep.lastAcceptedByStream[stream]
 	tooSoon := !last.IsZero() && now.Sub(last) < minInterval
 	retryAfter := time.Duration(0)
@@ -175,19 +183,19 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			r.recordFailure(rep, "body too large")
+			r.recordFailure(rep, stream, "body too large")
 			writeStatus(w, http.StatusRequestEntityTooLarge, codes.InvalidArgument,
 				fmt.Sprintf("body exceeds %d bytes", maxBody))
 			return
 		}
-		r.recordFailure(rep, "read error")
+		r.recordFailure(rep, stream, "read error")
 		writeStatus(w, http.StatusBadRequest, codes.InvalidArgument, "could not read request body")
 		return
 	}
 
 	accepted, warnings, err := handler(ctx, rep, body, r.cfg.MaxItemsOrDefault())
 	if err != nil {
-		r.recordFailure(rep, err.Error())
+		r.recordFailure(rep, stream, err.Error())
 		var unavailable unavailableError
 		if errors.As(err, &unavailable) {
 			// Our failure, not the report's: the reporter keeps it and
@@ -208,9 +216,12 @@ func (r *Registry) ServeStream(w http.ResponseWriter, req *http.Request, stream 
 		"reporter", rep.cfg.ID, "stream", stream,
 		"accepted", accepted, "warnings", len(warnings), "bytes", len(body))
 
-	// 202, not 200: the report has been accepted and validated, but it is not yet
-	// in the store — the scheduler's next tick merges it. Saying 200 would claim
-	// a durability this endpoint deliberately does not provide.
+	// 202, not 200. For the mesh streams the report has been accepted and
+	// validated but is not yet in the store: the scheduler's next tick merges
+	// it, and 200 would claim a durability they do not provide. burn.line
+	// and mesh.heard have staged their rows by now (their handlers fail the
+	// request otherwise); what is still to come for them is the processing
+	// that turns the rows into something served.
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusAccepted)
@@ -237,9 +248,17 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // into STALE — a monitor that is posting garbage is not a healthy monitor, and
 // /api/v1/sources should say so rather than showing a green light because
 // packets are arriving.
-func (r *Registry) recordFailure(rep *reporter, msg string) {
+//
+// A mesh.heard failure is kept with that stream (HeardHealth): the
+// reporter's row describes its telemetry, and "report could not be stored"
+// from this stream on that row would send an operator to the wrong place.
+func (r *Registry) recordFailure(rep *reporter, stream, msg string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if stream == MeshHeardStream {
+		rep.heardHealth.LastError, rep.heardHealth.LastErrorAt = msg, r.now()
+		return
+	}
 	rep.lastError = msg
 }
 

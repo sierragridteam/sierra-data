@@ -69,3 +69,45 @@ func TestMeshMaintenanceRollsUpAndPrunesHeardPackets(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, 2, rows[0].Messages)
 }
+
+// A radio retired after its records arrived: the tick removes what is held
+// about it and stops counting, for the others, what only it heard.
+func TestMeshMaintenancePurgesRetiredRadiosHeardPackets(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const keep = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	const gone = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := h.Add(90 * time.Minute)
+	win := func(rx, hash string) store.MeshHeardWindow {
+		return store.MeshHeardWindow{Receiver: rx, Boot: "b", Seq: 1, From: h, To: h.Add(10 * time.Minute),
+			ReceivedAt: now.Add(-time.Minute), Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: h.Add(time.Minute),
+				Hash: hash, Route: 1, Kind: 5, SNR: 5, RSSI: -90}}}
+	}
+	_, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(keep, "1111111111111111"), win(gone, "2222222222222222")})
+	require.NoError(t, err)
+	maint := MeshMaintenance{Interval: time.Hour, ObservationRetention: time.Hour, RollupRetention: time.Hour,
+		TelemetryRetention: time.Hour, HeardRetention: 24 * time.Hour}
+	s := NewScheduler(st, SchedulerConfig{MeshMaintenance: maint})
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx)
+	rows, _, err := st.MeshHeardHourly(ctx, "", h, h.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, 2, rows[0].NetworkMessages)
+
+	// The next term's config lists the radio as retired.
+	maint.HeardRetired = []string{gone}
+	s = NewScheduler(st, SchedulerConfig{MeshMaintenance: maint})
+	now = now.Add(time.Hour)
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx)
+	rows, _, err = st.MeshHeardHourly(ctx, "", h, h.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, keep, rows[0].Receiver)
+	assert.Equal(t, 1, rows[0].NetworkMessages)
+	nw, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(gone, "2222222222222222")})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, nw, "its raw rows were removed too")
+}

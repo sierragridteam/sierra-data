@@ -2,9 +2,12 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,4 +87,58 @@ func TestPushIngestIsForwardedToTheWriter(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 		assert.Equal(t, "2", resp.Header.Get("Retry-After"))
 	}
+}
+
+// A mesh.heard report that lands on a reader is forwarded to the writer,
+// which stages it in the store: the relay does not know which instance it
+// reached, and a reader cannot write.
+func TestHeardReportOnAReaderIsStagedByTheWriter(t *testing.T) {
+	blockOutbound(t)
+	dbURL := seededGridDB(t)
+	withRelay := func(app *gridApp) {
+		sum := sha256.Sum256([]byte(reporterToken))
+		app.cfg.Grid.Ingest.Reporters = []config.Reporter{{ID: "relay",
+			TokenSha256: hex.EncodeToString(sum[:]), Streams: []string{pushingest.MeshHeardStream}}}
+	}
+	a, portA := preparedGrid(t, dbURL)
+	withRelay(a)
+	runGrid(t, a)
+	preflight := func(port int) int {
+		req, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://127.0.0.1:%d/api/v1/ingest/%s?preflight=true", port, pushingest.MeshHeardStream), nil)
+		req.Header.Set("Authorization", "Bearer "+reporterToken)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	require.Eventually(t, func() bool { return preflight(portA) == http.StatusNoContent },
+		20*time.Second, 20*time.Millisecond, "a's writer term serves pushes")
+	b, portB := preparedGrid(t, dbURL)
+	withRelay(b)
+	hb := runGrid(t, b)
+	require.Eventually(t, func() bool { return hb.state() == "ACTIVE" }, 5*time.Second, 10*time.Millisecond)
+	require.False(t, b.DatabaseHeld(), "a holds the lease; b is a reader")
+
+	to := time.Now().Add(-time.Minute).UnixMilli()
+	body := fmt.Sprintf(`{"schema_version":1,"messages":[{"receiver":"%s","boot":"b1","seq":1,"from":%d,"to":%d,"lost":0,
+		"packets":[{"idx":0,"at":%d,"hash":"0123456789abcdef","route":1,"kind":5,"hops":0,"hash_size":0,"snr":5,"rssi":-90}]}]}`,
+		strings.Repeat("ab", 32), to-60000, to, to-1000)
+	req, _ := http.NewRequest(http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/api/v1/ingest/%s", portB, pushingest.MeshHeardStream), strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+reporterToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	require.Equal(t, http.StatusAccepted, resp.StatusCode, string(out))
+	assert.Contains(t, string(out), `"accepted":1`)
+
+	db, err := sql.Open("pgx", dbURL)
+	require.NoError(t, err)
+	defer db.Close()
+	var windows, packets int
+	require.NoError(t, db.QueryRow(`SELECT (SELECT count(*) FROM mesh_heard_windows), (SELECT count(*) FROM mesh_heard)`).Scan(&windows, &packets))
+	assert.Equal(t, 1, windows)
+	assert.Equal(t, 1, packets)
 }

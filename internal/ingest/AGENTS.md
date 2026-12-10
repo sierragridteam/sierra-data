@@ -1529,15 +1529,27 @@ same reason in another form: a bridge lets go of a message once the relay
 has acknowledged it, so a buffer lost in a restart is lost for good. It
 writes no event and has no poller. The mesh maintenance tick
 (`heardMaintenance` in `scheduler.go`) folds the raw rows into
-`mesh_heard_hourly` and then prunes them, hourly, with one cutoff for both
+`mesh_heard_hourly` and then prunes them, hourly, with one cutoff for both,
+after purging the rows of radios in `grid.meshcore.retired`
 (see "What gateway radios heard" in `internal/store/AGENTS.md`). Three
 things that differ from the other streams, on purpose:
 
 - A store failure answers **503 with `Retry-After`** (`unavailableError`),
-  not 400: the relay's forwarder drops a report the Grid calls wrong and
-  keeps one the Grid could not take.
-- An accepted report moves the stream's rate-limit clock and **not the
-  reporter's health**. The relay posts here twice a minute; counting those
-  would show a relay whose telemetry poller has stopped as healthy.
+  not 400: the relay's forwarder treats a 400 as "this report is wrong"
+  (it halves it to find the message at fault) and keeps a report the Grid
+  could not take.
+- The stream has **its own health and its own rate limit**. Its attempts,
+  errors and acceptances are kept in `Registry.HeardHealth()` and never
+  touch the reporter's row on `/sources`: the relay posts here every ten
+  seconds, so a success would vouch for a dead telemetry poller and a
+  failure would put this stream's error on the poller's row. The limit is
+  one report per 5 s (`meshheard.MinInterval`) whatever the reporter's
+  `minInterval`, so the relay can empty its queue when it stops.
+- The limits both ends must agree on are in `internal/meshheard`, a leaf
+  package the relay's forwarder reads too. Change a limit there, never in
+  one end. A record's `at` may fall up to a second outside its stretch (the
+  relay's rounding) and is moved to the nearer end. A stretch may be 7 days
+  long (the relay's cap) and is refused by when it ENDED, against the raw
+  retention less a day.
 - Storing is idempotent on `(receiver, boot, seq)` and `idx`, and `accepted`
   counts messages staged or already held, so a retried report reads the same.

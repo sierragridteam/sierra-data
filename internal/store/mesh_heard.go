@@ -91,6 +91,12 @@ const heardChunk = 1000
 // InsertMeshHeard stores windows and their packets, skipping any already
 // stored: the relay can hand a bridge's message over twice. It returns how
 // many windows and packets were new.
+//
+// A window is [From, To). A bridge ends a stretch on its last packet, so a
+// record stamped exactly at To (or later) is filed a millisecond before it:
+// otherwise a window that ends on the hour would put its last packet in an
+// hour it does not cover, and that hour would read as packets heard in no
+// listening time. A window of no length keeps its records where they are.
 func (s *Store) InsertMeshHeard(ctx context.Context, windows []MeshHeardWindow) (newWindows, newPackets int64, err error) {
 	valid := make([]MeshHeardWindow, 0, len(windows))
 	for _, w := range windows {
@@ -145,7 +151,11 @@ func (s *Store) InsertMeshHeard(ctx context.Context, windows []MeshHeardWindow) 
 					values.WriteString(", ")
 				}
 				values.WriteString("(" + params(i*16+1, 16) + ")")
-				args = append(args, r.w.Receiver, r.w.Boot, r.w.Seq, r.p.Idx, r.p.HeardAt.UnixMilli(), r.p.Hash,
+				at := r.p.HeardAt.UnixMilli()
+				if from, to := r.w.From.UnixMilli(), r.w.To.UnixMilli(); to > from && at >= to {
+					at = to - 1
+				}
+				args = append(args, r.w.Receiver, r.w.Boot, r.w.Seq, r.p.Idx, at, r.p.Hash,
 					r.p.Kind, r.p.Route, r.p.Hops, r.p.HashSize, r.p.Path, r.p.SNR, r.p.RSSI, r.p.Scoped, r.p.Channel,
 					r.w.ReceivedAt.Unix())
 			}
@@ -181,10 +191,13 @@ type heardAgg struct {
 // the same. A record that arrives late therefore updates its hour, as long
 // as the hour starts at or after floor.
 //
-// floor (truncated to the hour) must be the cutoff PruneMeshHeard runs
-// with: below it raw rows may be gone, and recomputing such an hour would
-// shrink a row that was right. Pass the zero time to since for everything
-// from floor on. It returns the hours recomputed.
+// floor (truncated to the hour) should be the cutoff PruneMeshHeard is
+// about to run with. An hour below it is not recomputed, and neither is an
+// hour below any cutoff the prune has EVER run with (mesh_heard_state): raw
+// rows of such an hour may be gone, and recomputing it would shrink a row
+// that was right. So a retention that is raised later, or a clock set back,
+// leaves the hours already pruned as they were. Pass the zero time to since
+// for everything from the floor on. It returns the hours recomputed.
 func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time) (int, error) {
 	floorHour := int64(0)
 	if !floor.IsZero() {
@@ -196,26 +209,47 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 	}
 	var recomputed int
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		pruned, err := heardPrunedBefore(ctx, tx)
+		if err != nil {
+			return err
+		}
+		floorHour := max(floorHour, pruned/3600)
 		touched, err := heardTouchedHours(ctx, tx, sinceSec, floorHour)
 		if err != nil {
 			return err
 		}
 		recomputed = len(touched)
-		// Consecutive hours are read together: one range scan for the usual
-		// case (the last hour or two) and for a first run over days.
-		for start := 0; start < len(touched); {
-			end := start
-			for end+1 < len(touched) && touched[end+1] == touched[end]+1 {
-				end++
-			}
-			if err := rollupHeardRun(ctx, tx, touched[start], touched[end], now); err != nil {
-				return err
-			}
-			start = end + 1
-		}
-		return nil
+		return rollupHeardHours(ctx, tx, touched, now)
 	})
 	return recomputed, err
+}
+
+// heardPrunedBefore is the greatest cutoff the prune has run with (unix
+// seconds, an hour's start); 0 before the first prune.
+func heardPrunedBefore(ctx context.Context, tx *sql.Tx) (int64, error) {
+	var v int64
+	err := tx.QueryRowContext(ctx, `SELECT pruned_before FROM mesh_heard_state WHERE id = 1`).Scan(&v)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("store: reading the heard prune floor: %w", err)
+	}
+	return v, nil
+}
+
+// rollupHeardHours recomputes the given hours (ascending). Consecutive
+// hours are read together: one range scan for the usual case (the last hour
+// or two) and for a first run over days.
+func rollupHeardHours(ctx context.Context, tx *sql.Tx, hours []int64, now time.Time) error {
+	for start := 0; start < len(hours); {
+		end := start
+		for end+1 < len(hours) && hours[end+1] == hours[end]+1 {
+			end++
+		}
+		if err := rollupHeardRun(ctx, tx, hours[start], hours[end], now); err != nil {
+			return err
+		}
+		start = end + 1
+	}
+	return nil
 }
 
 // heardTouchedHours lists, ascending, the hours at or after floorHour that
@@ -251,6 +285,11 @@ func heardTouchedHours(ctx context.Context, tx *sql.Tx, sinceSec, floorHour int6
 			rows.Close()
 			return nil, fmt.Errorf("store: scanning a heard window: %w", err)
 		}
+		if to <= from {
+			// No length: it covers no time. Its packets, if any, mark
+			// their hour above.
+			continue
+		}
 		first, last := windowHours(from, to)
 		for h := max(first, floorHour); h <= last; h++ {
 			set[h] = true
@@ -268,8 +307,8 @@ func heardTouchedHours(ctx context.Context, tx *sql.Tx, sinceSec, floorHour int6
 }
 
 // windowHours is the first and last hour a window [from, to) reaches. A
-// window that ends exactly on an hour does not reach into it; one of no
-// length belongs to the hour it sits in.
+// window that ends exactly on an hour does not reach into it. One of no
+// length is not asked about: it covers no time (see rollupHeardRun).
 func windowHours(fromMs, toMs int64) (first, last int64) {
 	first = fromMs / hourMs
 	last = first
@@ -281,6 +320,16 @@ func windowHours(fromMs, toMs int64) (first, last int64) {
 
 // rollupHeardRun recomputes every receiver's row for the hours
 // firstHour..lastHour.
+//
+// A receiver has a row for an hour when a window of some length reaches
+// into it, or when it has a packet row there. A window of no length is not
+// listening time, so by itself it makes no row: a bridge that reports
+// "from = to, nothing heard" has said nothing. If such a window carries a
+// packet (a stretch that is its one packet), the packet's hour gets a row
+// that counts it, with whatever listening time the receiver's other windows
+// give that hour, possibly none. Its lost count is added only to a row that
+// exists for another reason. A receiver whose row no longer has either
+// reason (its rows were purged) keeps no row for the hour.
 func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, now time.Time) error {
 	lo, hi := firstHour*hourMs, (lastHour+1)*hourMs
 	aggs := map[heardKey]*heardAgg{}
@@ -338,8 +387,11 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 		return fmt.Errorf("store: counting the network's heard messages: %w", err)
 	}
 
-	// to_at >= lo, not >: a window of no length sitting on the first hour's
-	// start still says the receiver was there.
+	type pending struct {
+		key  heardKey
+		lost int
+	}
+	var zeroLength []pending
 	rows, err = tx.QueryContext(ctx, `
 		SELECT receiver, from_at, to_at, lost FROM mesh_heard_windows
 		WHERE to_at >= $1 AND from_at < $2`, lo, hi)
@@ -354,6 +406,12 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 			rows.Close()
 			return fmt.Errorf("store: scanning a heard window: %w", err)
 		}
+		if to <= from {
+			if h := from / hourMs; lost > 0 && h >= firstHour && h <= lastHour {
+				zeroLength = append(zeroLength, pending{heardKey{receiver, h}, lost})
+			}
+			continue
+		}
 		first, last := windowHours(from, to)
 		for h := max(first, firstHour); h <= min(last, lastHour); h++ {
 			a := at(receiver, h)
@@ -367,6 +425,42 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("store: reading heard windows: %w", err)
+	}
+	for _, z := range zeroLength {
+		if a := aggs[z.key]; a != nil {
+			a.lost += z.lost
+		}
+	}
+	// Rows of these hours that nothing accounts for any more go: only a
+	// purge leaves such a row (the prune never reaches an hour the rollup
+	// still recomputes), and a purged receiver must not keep one.
+	// (Compared in Go with the keys just computed: asking the raw tables
+	// per hourly row would scan a receiver's rows once per hour.)
+	rows, err = tx.QueryContext(ctx, `SELECT receiver, hour FROM mesh_heard_hourly WHERE hour >= $1 AND hour < $2`,
+		firstHour*3600, (lastHour+1)*3600)
+	if err != nil {
+		return fmt.Errorf("store: reading stored heard hours: %w", err)
+	}
+	var orphans []heardKey
+	for rows.Next() {
+		var k heardKey
+		if err := rows.Scan(&k.receiver, &k.hour); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: scanning a stored heard hour: %w", err)
+		}
+		k.hour /= 3600
+		if aggs[k] == nil {
+			orphans = append(orphans, k)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: reading stored heard hours: %w", err)
+	}
+	for _, k := range orphans {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM mesh_heard_hourly WHERE receiver = $1 AND hour = $2`,
+			k.receiver, k.hour*3600); err != nil {
+			return fmt.Errorf("store: clearing a heard hour nothing accounts for: %w", err)
+		}
 	}
 
 	keys := make([]heardKey, 0, len(aggs))
@@ -473,10 +567,19 @@ func (s *Store) MeshHeardHourly(ctx context.Context, receiver string, from, to t
 // PruneMeshHeard deletes the raw rows of hours before cutoff's hour:
 // packets heard before it and windows that ended before it. It never
 // touches mesh_heard_hourly, which is the record that stays. Run
-// RollupMeshHeard first, with the same time as its floor.
+// RollupMeshHeard first, with the same time as its floor. The cutoff is
+// remembered (mesh_heard_state, the greatest ever used), in the same
+// transaction as the delete, and no later rollup recomputes an hour before
+// it.
 func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, windows int64, err error) {
 	ms := cutoff.Truncate(time.Hour).UnixMilli()
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO mesh_heard_state (id, pruned_before) VALUES (1, $1)
+			ON CONFLICT (id) DO UPDATE SET pruned_before = GREATEST(mesh_heard_state.pruned_before, excluded.pruned_before)`,
+			ms/1000); err != nil {
+			return fmt.Errorf("store: recording the heard prune floor: %w", err)
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM mesh_heard WHERE heard_at < $1`, ms)
 		if err != nil {
 			return fmt.Errorf("store: pruning heard packets: %w", err)
@@ -490,4 +593,78 @@ func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, 
 		return nil
 	})
 	return packets, windows, err
+}
+
+// PurgeMeshHeardReceivers removes everything held about the given radios
+// (full public keys): their raw rows and their hourly rows. It is for a
+// radio retired after its records arrived (grid.meshcore.retired); the
+// ingest already refuses a retired radio's new ones.
+//
+// The other receivers' network_messages is recomputed for the hours the
+// purged radios had raw rows in and that are still raw (at or after the
+// prune floor), so a packet only a purged radio heard no longer counts
+// there. Hours below the floor keep the network_messages they had: the
+// rows that could say what the purged radio contributed are gone. It
+// returns the raw and hourly rows deleted; with nothing to purge it writes
+// nothing.
+func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string, now time.Time) (raw, hourly int64, err error) {
+	if len(receivers) == 0 {
+		return 0, 0, nil
+	}
+	// Outside the write transaction, so an hourly tick with nothing to do
+	// takes no write lock. Safe under the single writer: nothing else
+	// deletes these rows, and a row arriving after the check is purged by
+	// the next tick.
+	var any bool
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM mesh_heard WHERE receiver = ANY($1))
+		    OR EXISTS (SELECT 1 FROM mesh_heard_windows WHERE receiver = ANY($1))
+		    OR EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE receiver = ANY($1))`, receivers).Scan(&any); err != nil {
+		return 0, 0, fmt.Errorf("store: looking for purged receivers' heard rows: %w", err)
+	}
+	if !any {
+		return 0, 0, nil
+	}
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		raw, hourly = 0, 0
+		pruned, err := heardPrunedBefore(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT DISTINCT heard_at / $3 FROM mesh_heard WHERE receiver = ANY($1) AND heard_at >= $2
+			ORDER BY 1`, receivers, pruned*1000, hourMs)
+		if err != nil {
+			return fmt.Errorf("store: finding purged receivers' heard hours: %w", err)
+		}
+		var hours []int64
+		for rows.Next() {
+			var h int64
+			if err := rows.Scan(&h); err != nil {
+				rows.Close()
+				return fmt.Errorf("store: scanning a purged heard hour: %w", err)
+			}
+			hours = append(hours, h)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("store: finding purged receivers' heard hours: %w", err)
+		}
+		for _, q := range []struct {
+			sql string
+			n   *int64
+		}{
+			{`DELETE FROM mesh_heard WHERE receiver = ANY($1)`, &raw},
+			{`DELETE FROM mesh_heard_windows WHERE receiver = ANY($1)`, &raw},
+			{`DELETE FROM mesh_heard_hourly WHERE receiver = ANY($1)`, &hourly},
+		} {
+			res, err := tx.ExecContext(ctx, q.sql, receivers)
+			if err != nil {
+				return fmt.Errorf("store: purging heard rows: %w", err)
+			}
+			n, _ := res.RowsAffected()
+			*q.n += n
+		}
+		return rollupHeardHours(ctx, tx, hours, now)
+	})
+	return raw, hourly, err
 }

@@ -67,6 +67,9 @@ type MeshMaintenance struct {
 	// HeardRetention is the age cap of the raw heard-packet rows; the tick
 	// also folds them into mesh_heard_hourly. 0 skips both.
 	HeardRetention time.Duration
+	// HeardRetired are the radios (full public keys) whose heard-packet
+	// rows the tick removes: grid.meshcore.retired.
+	HeardRetired []string
 }
 
 // RoadSampling archives each monitored road segment's status and travel time
@@ -529,11 +532,11 @@ func (s *Scheduler) safeMeshMaintenance(ctx context.Context) {
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning pushed readings failed", "error", err)
 	}
-	heardHours, prunedHeard, prunedWindows := s.heardMaintenance(ctx, now)
+	heardHours, prunedHeard, prunedWindows, purgedHeard := s.heardMaintenance(ctx, now)
 	logging.Infow(ctx, "Mesh maintenance tick", "compacted", compacted, "prunedPushed", prunedPushed,
 		"prunedObservations", prunedObs, "prunedRollup", prunedRollup,
 		"prunedTelemetry", prunedTelem, "heardHours", heardHours,
-		"prunedHeard", prunedHeard, "prunedHeardWindows", prunedWindows)
+		"prunedHeard", prunedHeard, "prunedHeardWindows", prunedWindows, "purgedHeard", purgedHeard)
 }
 
 // heardRollupOverlap is how far before the last rollup's start the next one
@@ -545,13 +548,22 @@ const heardRollupOverlap = 5 * time.Minute
 
 // heardMaintenance folds the raw heard-packet rows (store mesh_heard,
 // mesh_heard_windows) into mesh_heard_hourly, then prunes the raw rows past
-// their retention. The rollup runs first and both use the same cutoff: the
-// rollup never recomputes an hour the prune has started on, so a pruned hour
-// keeps the counts it had. The first run of a writer term recomputes every
-// hour still held raw.
-func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours int, packets, windows int64) {
+// their retention. The rollup runs first and both use the same cutoff, and
+// the store remembers the greatest cutoff a prune ever used: the rollup
+// never recomputes an hour a prune has reached, so a pruned hour keeps the
+// counts it had, also after the retention is raised. The first run of a
+// writer term recomputes every hour still held raw.
+//
+// Before either, the rows of radios retired since their records arrived
+// are removed (the ingest already refuses their new ones).
+func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours int, packets, windows, purged int64) {
 	if s.meshMaint.HeardRetention <= 0 {
-		return 0, 0, 0
+		return 0, 0, 0, 0
+	}
+	if raw, hourly, err := s.store.PurgeMeshHeardReceivers(ctx, s.meshMaint.HeardRetired, now); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: purging retired radios' heard packets failed", "error", err)
+	} else {
+		purged = raw + hourly
 	}
 	cutoff := now.Add(-s.meshMaint.HeardRetention)
 	since := s.heardRolledAt
@@ -563,14 +575,14 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 		// The watermark stays: the next tick covers this one's rows. The
 		// prune is skipped too, or it could delete rows never counted.
 		logging.Errorw(ctx, "Mesh maintenance: rolling up heard packets failed", "error", err)
-		return 0, 0, 0
+		return 0, 0, 0, purged
 	}
 	s.heardRolledAt = now
 	packets, windows, err = s.store.PruneMeshHeard(ctx, cutoff)
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning heard packets failed", "error", err)
 	}
-	return hours, packets, windows
+	return hours, packets, windows, purged
 }
 
 func (s *Scheduler) run(ctx context.Context, spec PollerSpec) {

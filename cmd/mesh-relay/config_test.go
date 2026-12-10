@@ -113,10 +113,12 @@ func TestListenerRoutesEachKind(t *testing.T) {
 	assert.Error(t, listener{}.Heard(meshrelay.Heard{}), "no forwarder: the bridge keeps its records")
 	assert.NotPanics(t, func() { listener{}.Push(meshrelay.Push{}) })
 
+	// The forwarder's own answer is the listener's: here it is not running,
+	// so the bridge keeps the message.
 	f := relayheard.New(relayheard.Config{GridURL: "http://127.0.0.1:1", IngestToken: "t"}, noGateways{})
-	l := listener{heard: f}
-	require.NoError(t, l.Heard(meshrelay.Heard{Gateway: "g", Pubkey: "aa11", Boot: "b", Seq: 1}))
-	assert.Equal(t, 1, f.Queued())
+	assert.ErrorIs(t, listener{heard: f}.Heard(meshrelay.Heard{Gateway: "g", Pubkey: "aa11", Boot: "b", Seq: 1}),
+		relayheard.ErrNotRunning)
+	assert.Zero(t, f.Queued())
 }
 
 type noGateways struct{}

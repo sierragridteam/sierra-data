@@ -12,6 +12,8 @@ import (
 const (
 	heardRxA = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
 	heardRxB = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	// heardRetiredRx has no rows anywhere.
+	heardRetiredRx = "dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44"
 )
 
 func heardPkt(idx int, at time.Time, hash string, route, kind int) MeshHeardPacket {
@@ -230,4 +232,159 @@ func TestCoveredSeconds(t *testing.T) {
 	assert.Equal(t, 30, coveredSeconds([][2]int64{{20000, 30000}, {0, 10000}, {5000, 25000}}))
 	assert.Equal(t, 20, coveredSeconds([][2]int64{{0, 10000}, {10000, 20000}}), "end to end")
 	assert.Equal(t, 15, coveredSeconds([][2]int64{{0, 10000}, {2000, 4000}, {60000, 65000}}), "one inside another")
+}
+
+// Raising grid.meshcore.heardRetention (or a clock set back) moves the
+// rollup's floor back over hours the prune already emptied. The floor the
+// prune last used is remembered, so such an hour keeps its counts.
+func TestMeshHeardRollupNeverGoesBelowAPrune(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rec := h12.Add(2 * time.Hour)
+	// A window 12:50-13:10 with a packet at 12:55 and one at 13:05.
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 1, h12.Add(50*time.Minute), h12.Add(70*time.Minute), rec, 0,
+		heardPkt(0, h12.Add(55*time.Minute), "1111111111111111", 1, 5), heardPkt(1, h12.Add(65*time.Minute), "2222222222222222", 1, 5))})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, rec.Add(-7*24*time.Hour), rec)
+	require.NoError(t, err)
+	before := heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))
+	require.Equal(t, 1, before["aa@12"].Packets)
+	require.Equal(t, 1, before["aa@13"].Packets)
+
+	// A week on: the 7-day cutoff is 13:01, so hour 12 is pruned.
+	now := h12.Add(7*24*time.Hour + 61*time.Minute)
+	packets, _, err := s.PruneMeshHeard(ctx, now.Add(-7*24*time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, packets)
+
+	// A deploy with heardRetention: 14 days. The first tick of the new term
+	// recomputes from its floor, a week further back.
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, now.Add(-14*24*time.Hour), now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "13:00 only; 12:00 is below the prune's floor")
+	after := heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))
+	assert.Equal(t, before["aa@12"], after["aa@12"])
+	assert.Equal(t, 1, after["aa@13"].Packets)
+
+	// A later prune with an EARLIER cutoff (the longer retention) does not
+	// lower the floor.
+	_, _, err = s.PruneMeshHeard(ctx, now.Add(-14*24*time.Hour))
+	require.NoError(t, err)
+	n, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, before["aa@12"], heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))["aa@12"])
+}
+
+// A bridge ends a stretch on its last packet. When that is on the hour the
+// record must stay in the hour the window covers, not open the next one
+// with a packet and no listening time.
+func TestMeshHeardPacketAtTheWindowsEndOnTheHour(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	h13 := h12.Add(time.Hour)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 1, h12.Add(50*time.Minute), h13, h13, 0,
+		heardPkt(0, h13, "1111111111111111", 1, 5))})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h13.Add(time.Minute))
+	require.NoError(t, err)
+	got := heardHours(t, s, heardRxA, h12, h12.Add(3*time.Hour))
+	require.Len(t, got, 1)
+	assert.Equal(t, 1, got["aa@12"].Packets)
+	assert.Equal(t, 600, got["aa@12"].ListeningSeconds)
+}
+
+// A window of no length is not listening time: with no packet it makes no
+// row; with one, the packet's hour has a row that counts it and says no
+// time was listened in.
+func TestMeshHeardZeroLengthWindows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h12 := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	rec := h12.Add(3 * time.Hour)
+	at := h12.Add(10 * time.Minute)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		heardWin(heardRxA, "b", 1, at, at, rec, 5),   // nothing heard, lost 5
+		heardWin(heardRxA, "b", 2, h12, h12, rec, 0), // on the hour
+		heardWin(heardRxB, "b", 1, at, at, rec, 2, heardPkt(0, at, "1111111111111111", 1, 5)),
+		heardWin(heardRxB, "b", 2, at.Add(time.Hour), at.Add(time.Hour), rec, 7), // 13:10: nothing else there
+	})
+	require.NoError(t, err)
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "only the packet's hour")
+	got := heardHours(t, s, "", h12.Add(-time.Hour), h12.Add(3*time.Hour))
+	require.Len(t, got, 1, "the radio that only sent windows of no length has no row")
+	b := got["bb@12"]
+	assert.Equal(t, 1, b.Packets)
+	assert.Zero(t, b.ListeningSeconds)
+	assert.Equal(t, 2, b.Lost)
+
+	// Once A has a real window in the hour, its zero-length window's lost
+	// count joins that row.
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 3, h12.Add(20*time.Minute), h12.Add(30*time.Minute), rec, 1)})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	a := heardHours(t, s, heardRxA, h12, h12.Add(time.Hour))["aa@12"]
+	assert.Equal(t, 600, a.ListeningSeconds)
+	assert.Equal(t, 6, a.Lost)
+}
+
+// A radio retired after its records arrived: its raw and hourly rows go,
+// and the hours still raw stop counting what only it heard. Hours already
+// pruned keep the network's count they had.
+func TestMeshHeardPurgeReceivers(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h10 := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	h12, h13 := h10.Add(2*time.Hour), h10.Add(3*time.Hour)
+	rec := h13.Add(time.Hour)
+	both := func(h time.Time) []MeshHeardWindow {
+		return []MeshHeardWindow{
+			heardWin(heardRxA, "b", h.Unix(), h, h.Add(30*time.Minute), rec, 0,
+				heardPkt(0, h.Add(time.Minute), "1111111111111111", 1, 5)),
+			heardWin(heardRxB, "b", h.Unix(), h, h.Add(30*time.Minute), rec, 0,
+				heardPkt(0, h.Add(time.Minute), "1111111111111111", 1, 5),
+				heardPkt(1, h.Add(2*time.Minute), "2222222222222222", 1, 5)),
+		}
+	}
+	_, _, err := s.InsertMeshHeard(ctx, append(both(h10), both(h12)...))
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
+	require.NoError(t, err)
+	_, _, err = s.PruneMeshHeard(ctx, h10.Add(time.Hour)) // 10:00 is no longer raw
+	require.NoError(t, err)
+	before := heardHours(t, s, "", h10, h13)
+	require.Len(t, before, 4)
+	require.Equal(t, 2, before["aa@12"].NetworkMessages)
+
+	// Nothing of this radio: nothing happens.
+	raw, hourly, err := s.PurgeMeshHeardReceivers(ctx, []string{heardRetiredRx}, rec)
+	require.NoError(t, err)
+	assert.Zero(t, raw+hourly)
+	raw, hourly, err = s.PurgeMeshHeardReceivers(ctx, nil, rec)
+	require.NoError(t, err)
+	assert.Zero(t, raw+hourly)
+
+	raw, hourly, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB, heardRetiredRx}, rec.Add(time.Minute))
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, raw, "12:00's window and two packets; 10:00's were pruned")
+	assert.EqualValues(t, 2, hourly)
+	after := heardHours(t, s, "", h10, h13)
+	require.Len(t, after, 2)
+	assert.Equal(t, 1, after["aa@12"].NetworkMessages, "what only the purged radio heard no longer counts")
+	assert.Equal(t, 1, after["aa@12"].FloodMessages)
+	assert.Equal(t, before["aa@10"], after["aa@10"], "a pruned hour keeps the count it had")
+
+	// A full rollup afterwards does not bring anything back, and a second
+	// purge finds nothing.
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec.Add(2*time.Minute))
+	require.NoError(t, err)
+	assert.Len(t, heardHours(t, s, "", h10, h13), 2)
+	raw, hourly, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxB}, rec)
+	require.NoError(t, err)
+	assert.Zero(t, raw+hourly)
 }

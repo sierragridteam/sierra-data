@@ -1,5 +1,5 @@
 -- Grid store schema version 10: mesh_heard, mesh_heard_windows,
--- mesh_heard_hourly.
+-- mesh_heard_hourly, mesh_heard_state.
 --
 -- What gateway radios heard while they listened (the mesh.heard ingest
 -- stream): which packet, how it travelled and how strong it was. Never a
@@ -9,7 +9,9 @@
 -- mesh_heard is one row per packet received, mesh_heard_windows one per
 -- stretch of listening a bridge reported: an hour a window covers with no
 -- packet row is "listened, heard nothing", and an hour no window covers is
--- "not listening", which is unknown and not zero. (receiver, boot, seq) names
+-- "not listening", which is unknown and not zero. A window is [from_at,
+-- to_at): one that ends on the hour does not reach into the next, and a
+-- record stamped at its window's end is filed a millisecond before it. (receiver, boot, seq) names
 -- a bridge's message for good and idx a record in it, so a message handed
 -- over twice is stored once.
 --
@@ -73,3 +75,14 @@ CREATE TABLE mesh_heard_hourly (
   PRIMARY KEY (receiver, hour)
 );
 CREATE INDEX mesh_heard_hourly_hour ON mesh_heard_hourly (hour);
+
+-- One row: the greatest cutoff the prune has ever run with (unix seconds,
+-- an hour's start). Raw rows of hours before it may be gone, so the rollup
+-- never recomputes such an hour, whatever retention it is later run with:
+-- raising grid.meshcore.heardRetention, or a clock set back, must not
+-- shrink an hour that was counted while its rows existed.
+CREATE TABLE mesh_heard_state (
+  id            integer PRIMARY KEY CHECK (id = 1),
+  pruned_before bigint NOT NULL DEFAULT 0
+);
+INSERT INTO mesh_heard_state (id, pruned_before) VALUES (1, 0);

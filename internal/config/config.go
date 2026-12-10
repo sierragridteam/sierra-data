@@ -760,8 +760,9 @@ type MeshcoreConfig struct {
 	// HeardRetention caps the age of the raw heard-packet rows (mesh_heard,
 	// mesh_heard_windows: what gateway radios received, from the mesh.heard
 	// stream). Defaults to 7 days. The hourly record made from them
-	// (mesh_heard_hourly) is never pruned. A record that arrives later than
-	// this after it was heard is not counted.
+	// (mesh_heard_hourly) is never pruned. A stretch that ended within a
+	// day of this is refused at ingest, and an hour the prune has reached
+	// is never recomputed, also after this is raised.
 	HeardRetention time.Duration `koanf:"heardRetention"`
 	// SilenceAfter is how long a connected broker may carry no message at all
 	// before the `meshcore` source is reported as failing (and its sweep held

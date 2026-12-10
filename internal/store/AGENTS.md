@@ -642,10 +642,20 @@ them: the bridge lets go of a message once the relay has it.
 
 - **Never content.** No payload, and for a direct message no sender or
   recipient. `receiver` is the radio's public key; no gateway name is stored.
-- **Unknown is not zero.** An hourly row exists for an hour a window touches.
-  A row with zero packets is "listened, heard nothing"; no row is "was not
-  listening". A reader must not fill missing hours with zeros, and a share
-  heard is only meaningful against `listening_seconds`.
+- **Unknown is not zero.** A receiver has an hourly row when a window of some
+  length reaches into the hour, or it has a packet row there. A row with
+  zero packets is "listened, heard nothing"; no row is "was not listening".
+  A reader must not fill missing hours with zeros, and a share heard is only
+  meaningful against `listening_seconds`.
+- **A window is `[from_at, to_at)`.** One that ends on the hour does not
+  reach into the next. A bridge ends a stretch on its last packet, so
+  `InsertMeshHeard` files a record stamped at (or past) its window's end a
+  millisecond before it; otherwise the last packet of a window ending on
+  the hour would open an hour with a packet and no listening time. A window
+  of no length is not listening time and by itself makes no row; if it
+  carries a packet, the packet's hour has a row that counts it, with
+  whatever listening time the receiver's other windows give (possibly 0).
+  Its `lost` joins a row only if one exists for another reason.
 - **Idempotent by key.** `(receiver, boot, seq)` names a bridge's message and
   `idx` a record in it; both inserts are `ON CONFLICT DO NOTHING`, since the
   relay can hand a message over twice. The first copy stands.
@@ -658,14 +668,30 @@ them: the bridge lets go of a message once the relay has it.
   idempotent, so the scheduler's watermark lives in memory and the first tick
   of a term redoes every hour still held raw. Listening time is the union of
   the windows clipped to the hour; a window's `lost` goes to the hour it
-  starts in.
-- **Rollup and prune share one cutoff, taken down to the hour**
-  (`heardMaintenance` in `internal/ingest/scheduler.go`). The rollup never
-  recomputes an hour below it and the prune deletes only below it, so an
-  hour is either whole in the raw tables or frozen in the hourly one. A
-  record that arrives more than the retention late is stored, not counted,
-  and pruned; the ingest refuses stretches older than 6 days for that reason.
-  The prune never deletes an hourly row.
+  starts in. An hourly row in a recomputed hour that nothing accounts for
+  any more is deleted (only a purge leaves one).
+- **The rollup never goes below a prune** (`mesh_heard_state.pruned_before`,
+  `heardMaintenance` in `internal/ingest/scheduler.go`). The prune deletes
+  raw rows of hours before its cutoff's hour and records the cutoff, in one
+  transaction, keeping the greatest it was ever given; the rollup skips
+  every hour below that. What is guaranteed: an hour the prune has reached
+  is never recomputed, so its row keeps the counts it had when last rolled
+  up, whatever the retention is later set to and whatever the clock does.
+  What is not: an hour is not necessarily complete when it is frozen. A
+  record that reaches the Grid after its hour was pruned is stored, never
+  counted, and pruned (the ingest refuses a stretch that ENDED more than
+  the retention less a day ago, but a long stretch's early hours can be
+  past it); and one that arrives between the tick that last rolled its hour
+  up and the tick that prunes it is counted only if that tick's rollup
+  succeeds. The prune never deletes an hourly row.
+- **A retired radio is purged** (`PurgeMeshHeardReceivers`, each tick, for
+  `grid.meshcore.retired`): its raw and hourly rows are deleted, and the
+  hours it had raw rows in that are still above the prune floor are
+  recomputed, so the other receivers' `network_messages` stops counting
+  what only it heard. Hours below the floor keep the `network_messages`
+  they had: the rows that could say what it contributed are gone. This is
+  the only way rows leave `mesh_heard_hourly`. Excluding a gateway on the
+  relay does not reach here; see the root AGENTS.md.
 - Nothing reads these tables through the API yet. `MeshHeardHourly` is the
   read the delivery endpoint will use.
 

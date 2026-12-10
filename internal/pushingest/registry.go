@@ -142,6 +142,9 @@ type reporter struct {
 	// run two processes (a telemetry monitor and a packet forwarder) on two
 	// cadences, and the one must not 429 the other.
 	lastAcceptedByStream map[string]time.Time
+	// heardHealth is the mesh.heard stream's own state: its attempts and
+	// errors never touch the fields above (see ingestHeard).
+	heardHealth StreamHealth
 }
 
 // Registry authenticates reporters and holds the buffered reports between the
@@ -175,6 +178,9 @@ type Registry struct {
 	// and heardRetired the radios whose records are dropped.
 	heard        HeardStore
 	heardRetired map[string]bool
+	// heardMaxAge is how long ago a stretch may have ended and still be
+	// taken (the raw retention less a day).
+	heardMaxAge time.Duration
 
 	// mesh holds the latest full set per reporter: reporterID -> nodeID -> report.
 	// A report REPLACES its reporter's map wholesale, because a report is that

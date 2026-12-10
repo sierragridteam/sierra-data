@@ -294,7 +294,16 @@ func meshMaintenanceConfig(cfg *config.Config) ingest.MeshMaintenance {
 	if heardRetention <= 0 {
 		heardRetention = 7 * 24 * time.Hour
 	}
+	// Checked at startup (LoadConfig); a retired radio's heard-packet rows
+	// are removed by the tick.
+	retired, _ := mc.RetiredKeys()
+	heardRetired := make([]string, 0, len(retired))
+	for key := range retired {
+		heardRetired = append(heardRetired, key)
+	}
+	sort.Strings(heardRetired)
 	return ingest.MeshMaintenance{
+		HeardRetired:         heardRetired,
 		HeardRetention:       heardRetention,
 		Interval:             interval,
 		ObservationRetention: obsRetention,

@@ -34,7 +34,9 @@ sends nothing until its own setting is turned on, which waits for gateway
 hosts to be told. The records are stored and counted by the hour; **no read
 route publishes them yet**, so no response changes. The request schema is
 `MeshHeardReport` in the OpenAPI spec. A report that could not be stored is
-answered `503` with `Retry-After` (this stream only).
+answered `503` with `Retry-After` (this stream only), and the stream has its
+own rate limit of one report per 5 seconds. Its reports do not change the
+`relay` row of `/api/v1/sources`, which stays about the relay's telemetry.
 
 ## 2026-12-10 (mesh telemetry: readings a repeater sends by itself)
 

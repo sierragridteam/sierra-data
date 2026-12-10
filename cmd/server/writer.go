@@ -411,7 +411,7 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 	pushRegistry, err := pushingest.NewRegistry(appConfig.Grid.Ingest,
 		pushingest.WithBurnLines(gridStore, burnLineIDs),
 		pushingest.WithBurnAccepted(wakeBurn),
-		pushingest.WithMeshHeard(gridStore, retiredRadios))
+		pushingest.WithMeshHeard(gridStore, retiredRadios, appConfig.Grid.Meshcore.HeardRetention))
 	if err != nil {
 		return nil, fmt.Errorf("invalid grid.ingest configuration: %w", err)
 	}

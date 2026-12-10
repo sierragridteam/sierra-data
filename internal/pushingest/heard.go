@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -26,27 +27,21 @@ import (
 // a bridge's message is acknowledged for good once the relay has it, so
 // nothing replays it. It writes no event; the scheduler's mesh maintenance
 // tick turns the rows into mesh_heard_hourly.
-const MeshHeardStream = "mesh.heard"
+const MeshHeardStream = meshheard.Stream
 
 // heardSchemaVersion is the payload contract this handler understands.
-const heardSchemaVersion = 1
+const heardSchemaVersion = meshheard.SchemaVersion
 
-// Limits of one report. A bridge's message holds at most 24 records
-// (meshproto.MaxHeardPackets); the relay sends up to 180 messages a report.
+// The limits both ends of the stream agree on live in internal/meshheard,
+// which the relay's forwarder reads too: a refused report is refused whole,
+// so the forwarder must never queue what this handler would not take.
 const (
-	maxHeardMessages          = 200
-	maxHeardPacketsPerMessage = 64
-	maxHeardPackets           = 2400
-	maxHeardWarnings          = 25
-	// maxHeardStretch is the longest stretch one message may claim, and
-	// maxHeardAge the oldest stretch taken: raw rows are kept a week, so
-	// anything older could only be dropped by the next prune.
-	maxHeardStretch = 24 * time.Hour
-	maxHeardAge     = 6 * 24 * time.Hour
+	maxHeardWarnings = 25
+	// defaultHeardRetention stands in when WithMeshHeard is given none.
+	defaultHeardRetention = 7 * 24 * time.Hour
 	// heardClockSlack is how far ahead of our clock a stretch may end: the
 	// relay's clock, not a radio's, so little.
 	heardClockSlack = 5 * time.Minute
-	maxHeardBoot    = 64
 	maxHeardPathHex = 128 // the firmware's MAX_PATH_SIZE, in hex
 )
 
@@ -57,14 +52,52 @@ type HeardStore interface {
 
 // WithMeshHeard enables the mesh.heard stream, staging rows in st. retired
 // is grid.meshcore.retired's keys: a retired radio's records are dropped.
+// retention is how long the raw rows are kept (grid.meshcore.heardRetention;
+// 0 for the default week): a stretch that ended within a day of it is
+// refused, since its rows would be pruned before they were ever counted.
 // Without the option the stream still routes and answers 400.
-func WithMeshHeard(st HeardStore, retired map[string]bool) Option {
+func WithMeshHeard(st HeardStore, retired map[string]bool, retention time.Duration) Option {
 	return func(r *Registry) {
 		if st == nil {
 			return
 		}
+		if retention <= 0 {
+			retention = defaultHeardRetention
+		}
 		r.heard, r.heardRetired = st, retired
+		r.heardMaxAge = max(retention-24*time.Hour, time.Hour)
 	}
+}
+
+// StreamHealth is what a reporter's posts to one stream last did. It is
+// kept apart from ReporterHealth (the /sources row), which for the relay
+// describes its telemetry reports.
+type StreamHealth struct {
+	ReporterID     string
+	LastAttemptAt  time.Time
+	LastAcceptedAt time.Time
+	LastError      string
+	LastErrorAt    time.Time
+	Reports        int64
+}
+
+// HeardHealth returns each granted reporter's mesh.heard state. In memory:
+// it starts empty with every writer term.
+func (r *Registry) HeardHealth() []StreamHealth {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []StreamHealth
+	for _, rep := range r.order {
+		if rep.streams[MeshHeardStream] {
+			h := rep.heardHealth
+			h.ReporterID = rep.cfg.ID
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // heardPayload is one report: bridges' messages, each a stretch of
@@ -81,7 +114,9 @@ type heardMessageIn struct {
 	// Boot and Seq name the bridge's message: (receiver, boot, seq) is
 	// stored once, however often it is sent.
 	Boot string `json:"boot"`
-	Seq  int64  `json:"seq"`
+	// Seq is decoded as unsigned, as the bridge counts it, so a number
+	// past meshheard.MaxSeq is a skipped message and not a rejected report.
+	Seq uint64 `json:"seq"`
 	// From and To bound the stretch, in unix MILLISECONDS (the bridge's
 	// unit, already moved onto the relay's clock).
 	From    int64           `json:"from"`
@@ -131,7 +166,7 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	if payload.SchemaVersion != heardSchemaVersion {
 		return 0, nil, fmt.Errorf("unsupported schema_version %d (want %d)", payload.SchemaVersion, heardSchemaVersion)
 	}
-	limit := min(maxItems, maxHeardMessages)
+	limit := min(maxItems, meshheard.MaxMessages)
 	if len(payload.Messages) == 0 {
 		return 0, nil, errors.New("report carries no messages")
 	}
@@ -140,13 +175,13 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	}
 	total := 0
 	for i, m := range payload.Messages {
-		if len(m.Packets) > maxHeardPacketsPerMessage {
-			return 0, nil, fmt.Errorf("messages[%d] carries %d packets, limit is %d", i, len(m.Packets), maxHeardPacketsPerMessage)
+		if len(m.Packets) > meshheard.MaxPacketsPerMessage {
+			return 0, nil, fmt.Errorf("messages[%d] carries %d packets, limit is %d", i, len(m.Packets), meshheard.MaxPacketsPerMessage)
 		}
 		total += len(m.Packets)
 	}
-	if total > maxHeardPackets {
-		return 0, nil, fmt.Errorf("report carries %d packets, limit is %d", total, maxHeardPackets)
+	if total > meshheard.MaxPackets {
+		return 0, nil, fmt.Errorf("report carries %d packets, limit is %d", total, meshheard.MaxPackets)
 	}
 
 	now := r.now()
@@ -160,14 +195,14 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	}
 	type msgKey struct {
 		receiver, boot string
-		seq            int64
+		seq            uint64
 	}
 	seen := map[msgKey]bool{}
 	windows := make([]store.MeshHeardWindow, 0, len(payload.Messages))
 	retired := 0
 	for i, m := range payload.Messages {
 		receiver := strings.ToLower(strings.TrimSpace(m.Receiver))
-		if !isHex(receiver, 64) {
+		if !meshheard.ValidReceiver(receiver) {
 			warn("messages[%d]: receiver must be the radio's full public key, 64 hex characters; skipped", i)
 			continue
 		}
@@ -175,7 +210,7 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 			retired++
 			continue
 		}
-		if msg := checkHeardMessage(m, now); msg != "" {
+		if msg := checkHeardMessage(m, now, r.heardMaxAge); msg != "" {
 			warn("messages[%d]: %s; skipped", i, msg)
 			continue
 		}
@@ -187,7 +222,7 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 			continue
 		}
 		seen[k] = true
-		w := store.MeshHeardWindow{Receiver: receiver, Boot: m.Boot, Seq: m.Seq,
+		w := store.MeshHeardWindow{Receiver: receiver, Boot: m.Boot, Seq: int64(m.Seq),
 			From: time.UnixMilli(m.From).UTC(), To: time.UnixMilli(m.To).UTC(), Lost: m.Lost, ReceivedAt: now}
 		idxSeen := map[int]bool{}
 		for j, p := range m.Packets {
@@ -220,49 +255,41 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 		return 0, warnings, unavailableError{fmt.Errorf("staging heard packets: %w", err)}
 	}
 
-	// Only the rate limit's clock moves. The reporter's health
-	// (lastAcceptedAt) stays with its telemetry reports: this stream posts
-	// twice a minute, and would otherwise show a relay whose poller has
-	// stopped as healthy.
+	// The rate limit's clock and the stream's own health move. The
+	// reporter's health (lastAcceptedAt, lastError: the /sources row) stays
+	// with its telemetry reports: this stream posts every few seconds, and
+	// would otherwise show a relay whose poller has stopped as healthy, or
+	// wipe the poller's last error.
 	r.mu.Lock()
 	rep.lastAcceptedByStream[MeshHeardStream] = now
+	rep.heardHealth.LastAcceptedAt = now
+	rep.heardHealth.LastError, rep.heardHealth.LastErrorAt = "", time.Time{}
+	rep.heardHealth.Reports++
 	r.mu.Unlock()
 	return accepted, warnings, nil
 }
 
 // checkHeardMessage returns what is wrong with a message's envelope, or "".
-func checkHeardMessage(m heardMessageIn, now time.Time) string {
+func checkHeardMessage(m heardMessageIn, now time.Time, maxAge time.Duration) string {
 	switch {
-	case m.Boot == "" || len(m.Boot) > maxHeardBoot || !bootClean(m.Boot):
-		return fmt.Sprintf("boot must be 1-%d characters of [A-Za-z0-9._-]", maxHeardBoot)
-	case m.Seq <= 0:
-		return "seq must be a positive number"
+	case !meshheard.ValidBoot(m.Boot):
+		return fmt.Sprintf("boot must be 1-%d characters of [A-Za-z0-9._-]", meshheard.MaxBoot)
+	case m.Seq == 0 || m.Seq > meshheard.MaxSeq:
+		return "seq must be 1 to 9223372036854775807"
 	case m.From <= 0 || m.To < m.From:
 		return "from and to must be unix milliseconds with from <= to"
-	case time.Duration(m.To-m.From)*time.Millisecond > maxHeardStretch:
-		return fmt.Sprintf("the stretch is longer than %s", maxHeardStretch)
+	case m.To-m.From > meshheard.MaxStretch.Milliseconds():
+		return fmt.Sprintf("the stretch is longer than %s", meshheard.MaxStretch)
 	case time.UnixMilli(m.To).After(now.Add(heardClockSlack)):
 		return "to is in the future"
-	case now.Sub(time.UnixMilli(m.From)) > maxHeardAge:
-		return fmt.Sprintf("the stretch began more than %s ago", maxHeardAge)
+	case now.Sub(time.UnixMilli(m.To)) > maxAge:
+		// By its end, not its start: a bridge that was away for days
+		// reports one long stretch, and its recent hours still count.
+		return fmt.Sprintf("the stretch ended more than %s ago", maxAge)
 	case m.Lost < 0 || m.Lost > 1_000_000:
 		return "lost must be 0 to 1000000"
 	}
 	return ""
-}
-
-func isBootChar(c rune) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'
-}
-
-// bootClean reports whether every character of s is a boot character.
-func bootClean(s string) bool {
-	for _, c := range s {
-		if !isBootChar(c) {
-			return false
-		}
-	}
-	return true
 }
 
 // checkHeardPacket turns one record into a row, or says what is wrong.
@@ -273,7 +300,7 @@ func checkHeardPacket(p heardPacketIn, m heardMessageIn) (store.MeshHeardPacket,
 	switch {
 	case p.Idx == nil || *p.Idx < 0 || *p.Idx >= 4096:
 		return store.MeshHeardPacket{}, "idx is required, 0 to 4095"
-	case p.At < m.From || p.At > m.To:
+	case p.At < m.From-meshheard.AtSlack.Milliseconds() || p.At > m.To+meshheard.AtSlack.Milliseconds():
 		return store.MeshHeardPacket{}, "at is outside the message's from..to"
 	case !isHex(hash, 16):
 		return store.MeshHeardPacket{}, "hash must be 16 hex characters"
@@ -294,7 +321,11 @@ func checkHeardPacket(p heardPacketIn, m heardMessageIn) (store.MeshHeardPacket,
 	case channel != "" && !isHex(channel, 2):
 		return store.MeshHeardPacket{}, "channel must be 2 hex characters"
 	}
-	return store.MeshHeardPacket{Idx: *p.Idx, HeardAt: time.UnixMilli(p.At).UTC(), Hash: hash,
+	// Within the slack: the record belongs to the stretch, so it is filed
+	// at the end it overshot. (The store files a record stamped exactly at
+	// the stretch's end a millisecond inside it; see InsertMeshHeard.)
+	at := min(max(p.At, m.From), m.To)
+	return store.MeshHeardPacket{Idx: *p.Idx, HeardAt: time.UnixMilli(at).UTC(), Hash: hash,
 		Kind: *p.Kind, Route: *p.Route, Hops: p.Hops, HashSize: p.HashSize, Path: path,
 		SNR: *p.SNR, RSSI: *p.RSSI, Scoped: p.Scoped, Channel: channel}, ""
 }
