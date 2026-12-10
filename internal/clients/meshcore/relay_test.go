@@ -604,3 +604,65 @@ func TestDrainObservationsResolvesByRelayRules(t *testing.T) {
 	require.Len(t, obs, 1)
 	assert.Equal(t, []string{keyA}, obs[0].PathNodes)
 }
+
+func TestRelayResolverIsRuleOne(t *testing.T) {
+	a := "aabb" + strings.Repeat("0", 60)
+	b := "aabc" + strings.Repeat("0", 60)
+	c := "ccdd" + strings.Repeat("0", 60)
+	twin := "ccdd" + strings.Repeat("1", 60)
+	companion := "eeff" + strings.Repeat("0", 60)
+	r := NewRelayResolver([]KnownNode{
+		{PubKey: a, Role: RoleRepeater}, {PubKey: b, Role: RoleRepeater},
+		{PubKey: c, Role: RoleRepeater}, {PubKey: twin, Role: RoleRepeater},
+		{PubKey: companion, Role: RoleCompanion},
+	})
+	for hop, want := range map[string]string{
+		"aabb": a,  // one node carries it
+		"AABC": b,  // case does not matter
+		"aa":   "", // a 1-byte hop never resolves on its prefix
+		"ccdd": "", // two nodes carry it
+		"eeff": "", // a companion does not relay
+		"1234": "", // nobody known
+	} {
+		if got := r.Hop(hop); got != want {
+			t.Errorf("Hop(%q) = %q, want %q", hop, got, want)
+		}
+	}
+}
+
+// The stored-packet form of RelayHops' test agrees with it for every route
+// and payload type.
+func TestPathIsRelayHopsIsRelayHops(t *testing.T) {
+	for route := 0; route < 4; route++ {
+		for kind := 0; kind < 16; kind++ {
+			h := FrameHeader{Path: []string{"ab"}}
+			h.RouteType, h.PayloadType = byte(route), byte(kind)
+			if got, want := PathIsRelayHops(route, kind), h.RelayHops() != nil; got != want {
+				t.Errorf("route %d kind %d: PathIsRelayHops %v, RelayHops %v", route, kind, got, want)
+			}
+		}
+	}
+	if PathIsRelayHops(1, payloadTypeTrace) || !PathIsRelayHops(0, 5) || PathIsRelayHops(2, 5) {
+		t.Error("a flood that is not a TRACE, and nothing else")
+	}
+}
+
+// Carriers counts what Hop chooses among, and a 1-byte hop is counted and
+// still never named.
+func TestRelayResolverCarriers(t *testing.T) {
+	key := func(prefix, fill string) string { return prefix + strings.Repeat(fill, 64-len(prefix)) }
+	r := NewRelayResolver([]KnownNode{
+		{PubKey: key("51e2", "1"), Role: RoleRepeater},
+		{PubKey: key("8822", "2"), Role: RoleRepeater},
+		{PubKey: key("8822", "3"), Role: RoleRepeater},
+		{PubKey: key("8822", "4"), Role: RoleCompanion}, // cannot relay: not a carrier
+	})
+	for hop, want := range map[string]int{"51e2": 1, "51E2": 1, "8822": 2, "51": 1, "88": 2, "07ab": 0} {
+		if got := r.Carriers(hop); got != want {
+			t.Errorf("Carriers(%q) = %d, want %d", hop, got, want)
+		}
+	}
+	if got := r.Hop("51"); got != "" {
+		t.Errorf("Hop(51) = %q: a 1-byte hop is never named, one carrier or not", got)
+	}
+}

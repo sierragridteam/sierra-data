@@ -482,3 +482,49 @@ func TestReadViaIsNormalizedAndBadEntriesWarn(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"de0715314cfa9b5e": "cc00aa11cc22dd33|cc00aa11cc22dd33", "aa00aa11cc22dd33": "|"}, got)
 }
+
+// how says what a success was when it was not a read, and read_at when the
+// values were read. Anything else is taken as a read, with a warning.
+func TestMeshReportHow(t *testing.T) {
+	r := testRegistry(t)
+	now := time.Now().Unix()
+	ls, ahead := now-60, now+12*60
+	w := post(r, testToken, MeshStream, fmt.Sprintf(`{"schema_version":1,"generated_at":"2026-09-15T00:23:32+00:00","repeaters":[
+	  {"id":"de0715314cfa9b5e","last_attempt":%[1]d,"last_success":%[1]d,"battery_voltage":3.9,"how":"push","read_at":%[2]d,
+	   "pushes":[{"at":%[3]d,"battery_voltage":3.9},{"at":%[4]d,"temperature_c":-2.5},{"battery_voltage":3.8},{"at":%[4]d},
+	             {"at":%[5]d,"battery_voltage":3.7},{"at":%[6]d,"battery_voltage":3.6}]},
+	  {"id":"aa00aa11cc22dd33","last_attempt":%[1]d,"last_success":%[1]d,"nb_sent":5,"how":"Alive"},
+	  {"id":"bb00aa11cc22dd33","last_attempt":%[1]d,"last_success":%[1]d,"nb_sent":5,"read_at":5},
+	  {"id":"cc00aa11cc22dd33","last_attempt":%[1]d,"last_success":%[1]d,"nb_sent":5,"how":"guess"},
+	  {"id":"dd00aa11cc22dd33","last_attempt":%[1]d,"last_success":%[1]d,"nb_sent":5,"how":"alive","read_at":%[5]d}
+	]}`, ls, ls-3000, ls-120, ls-90, ahead, now-2*86400))
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Contains(t, w.Body.String(), `how \"guess\"`)
+	assert.Contains(t, w.Body.String(), "4 pushes entries")
+	got := map[string]string{}
+	for _, nr := range r.MeshReports().Reports {
+		read := "unknown"
+		if at := nr.Telemetry.GetReadAt(); at != nil {
+			read = fmt.Sprint(at.AsTime().Unix() - ls)
+		}
+		got[nr.NodeID] = nr.Telemetry.GetHow() + " read " + read
+		if nr.NodeID != "de0715314cfa9b5e" {
+			assert.Empty(t, nr.Pushed)
+			continue
+		}
+		// One with a time ahead of ours waits for a later report: stored
+		// under a clamped time it would be stored again by each report.
+		require.Len(t, nr.Pushed, 2)
+		assert.Equal(t, ls-120, nr.Pushed[0].At.Unix())
+		assert.InDelta(t, 3.9, *nr.Pushed[0].BatteryVolts, 1e-9)
+		assert.Nil(t, nr.Pushed[1].BatteryVolts)
+		assert.InDelta(t, -2.5, *nr.Pushed[1].TemperatureC, 1e-9)
+	}
+	assert.Equal(t, map[string]string{
+		"de0715314cfa9b5e": "push read -3000",
+		"aa00aa11cc22dd33": "alive read unknown",
+		"bb00aa11cc22dd33": " read 0", // a read is read at last_success, whatever read_at says
+		"cc00aa11cc22dd33": " read 0",
+		"dd00aa11cc22dd33": "alive read 0", // not after the success it describes
+	}, got)
+}

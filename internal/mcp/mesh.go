@@ -112,6 +112,8 @@ func (s *Server) meshTools() []tool {
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"place slug/id or name, as grid_mesh_status. Default: ebbetts-pass"},"hours":{"type":"integer","description":"how far back. Default 24, max 168"},"radius_km":{"type":"number","description":"for a town, address or lat,lng. Default 15, max 60"}}}`),
 			Handler:     s.handleMeshChanges,
 		},
+		s.deliveryTool(),
+		s.packetsTool(),
 	}
 }
 

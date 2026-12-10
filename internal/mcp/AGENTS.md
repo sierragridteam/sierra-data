@@ -43,6 +43,8 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_path` | `/mesh/path` |
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
+| `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location); `view: "reach"` reads the same answer's `reach` |
+| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}` |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -92,6 +94,63 @@ its data that it is not one.
   The 12 h / 48 h marks and the monitor windows are the Grid explorer's
   (sierra-grid `src/lib/mesh-fleet.ts`, `mesh-monitors.ts`). Change them
   together or the two will disagree about a node.
+- **Delivery: unknown is never zero, and the share is relative.**
+  `grid_mesh_delivery` gives a null share with `share_unknown_because` for a
+  radio that was not listening long enough or had too little to compare
+  with (a lone receiver is unknown, not 100%; so is one whose others heard
+  under the API's `minComparedPackets`); 0 is only a radio that listened
+  and heard none of what the others did. A share is given to three decimals
+  with `share_heard_text`, which says "under 1%" and "over 99%" instead of
+  rounding to 0 or 100. A place gets best and worst, never one share.
+  `basis` says the share is of what the OTHER receivers heard while the
+  radio listened, in packets, not of what was sent; the answer's caveat is
+  worded from the API's `otherReceivers`, not from how many rows are
+  listed. The window shown is the API's `from`/`to`. `record.stale` is the
+  tool's own line (two hours, `deliveryStaleAfter`) over the API's `stream`
+  times, and says so. When the place asked for has no receiver in scope the
+  tool asks `/places:resolve` for the places at its centre and reads the
+  first area, county or corridor that has one (`containingPlaces`: at most
+  three of those are tried; towns, sites and evacuation zones use up no
+  try). Such a place includes the centre and may only overlap the place
+  asked for, so the wording is "includes its centre", never "contains it".
+  `location_widened`, `answer` and `scope` each name the place read and say
+  the figures are not the place asked for: any one of them may be quoted
+  alone. `mesh_delivery_route_test.go` runs the tool against
+  the real route (a store, the Grid server and the gateway mux in process):
+  keep it, the hand-written bodies in `mesh_test.go` go on passing after an
+  API field is renamed. The tool computes nothing but wording: every figure is the
+  API's `WINDOW` bucket.
+- **Origin: where a packet came in, never who sent it.**
+  `network_heard.flood_packets_by_where_they_came_in` is the API's
+  `activity[].origin` with keys that say what each count is (heard
+  first-hand by a receiver; first repeated by a node SIERRA monitors; by
+  another node; first repeater unknown), plus `not_classed`. When the API's
+  `origin` is `null` it is `known: false` with a note that starts
+  `UNKNOWN`, never a block of zeros. Its `note` must go on saying: an
+  inference that can be wrong either way; nothing names an author;
+  "monitors" is not exactly SIERRA's repeaters; a repeater can be misnamed;
+  unknown is not a kind of traffic and no share of local traffic follows;
+  `other` includes SIERRA's own monitoring requests. The route test asserts
+  those words and that "sent by", "understate" and "overstate" are absent.
+  The tool description, `not_published`, the `grid://reference` resource
+  and `landing/mcp.html` all describe the block: change them together.
+- **Reach: a missed check is one message.** `grid_mesh_delivery` with
+  `view: "reach"` lists the route's `reach` pairs (`mesh_reach.go`) and
+  drops the share-heard figures so the two cannot be confused. The `basis`
+  must go on saying: a check is one message on one path at one moment and
+  a miss is not a broken link; there are few a day; unknown (the receiver
+  was not listening) is never "not delivered"; a share is null under the
+  API's `minReachChecks`; direction matters; it is about two radios, not
+  their towns. No pairs is `UNKNOWN` (checks may be off), never "nothing
+  gets through". The route test asserts those words. A row with the API's
+  `senderEvidence` `EVIDENCE_NEVER` has no share and says its misses are
+  NOT evidence (nobody has ever recorded that sender, so "unheard" and "not
+  the packet looked for" cannot be told apart); the answer counts such
+  pairs apart. `EVIDENCE_STALE` keeps its share and gets a note: recorded
+  before, not in the last 30 days, which is what an outage looks like.
+  With a location, the reach view widens only when the place has neither a
+  receiver nor a pair: a place whose pair has one end there is answered as
+  asked.
 - A node is never named by its key alone: name plus `short_id` (the first 8
   hex), the full key only as `id` or in a `url`. A relay the catalogue does
   not hold is "uncatalogued node {short id}".
@@ -119,7 +178,20 @@ its data that it is not one.
 
 ## Tests
 
-`go test ./internal/mcp` needs no database: `fakeGrid` (mcp_test.go) and
-`meshGrid` (mesh_test.go) stand in for the gateway mux, and `Server.clock` pins
-now for the ages. The API routes the mesh tools call are tested where they
+`go test ./internal/mcp` needs no database but for one test: `fakeGrid`
+(mcp_test.go) and `meshGrid` (mesh_test.go) stand in for the gateway mux, and
+`Server.clock` pins now for the ages. `mesh_delivery_route_test.go` is the
+exception (it skips without `TEST_DATABASE_URL`). The API routes the mesh tools call are tested where they
 live (`internal/gridapi/mesh_path_test.go`).
+- **Packets: unknown is not missed, a path has no sender, a 404 says
+  nothing.** `grid_mesh_packets` keeps the API's three lists apart
+  (`received_by`, `listening_and_did_not_hear`, `unknown`) and repeats
+  beside `unknown` that it is not a miss. A `late` copy is said to be
+  received, a list cut by the API's scan limit is said not to be a
+  quiet mesh, and an entry the API marks `copiesCapped` is said to be
+  part of a hash's record (`partial`), not a whole packet. A hop the API did not name is
+  given as its prefix with the reason (1 byte, ambiguous, no known
+  repeater), never as a guess, and a named one says "inferred". The
+  not-found result says the hash may be a packet addressed to one node and
+  that the two cases are not told apart: it must never read as "no such
+  packet was sent".

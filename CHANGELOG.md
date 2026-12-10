@@ -21,6 +21,350 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later: single packets and how far each went)
+
+### Added: `GET /api/v1/mesh/packets` and `GET /api/v1/mesh/packets/{hash}`
+
+A diagnostic: pick one broadcast packet and see which gateway radios
+received it and through which repeaters. Additive: two new routes, nothing
+existing changes.
+
+- `GET /api/v1/mesh/packets` lists packets newest first: `hash`,
+  `firstHeardAt`, `kind` (`ADVERT`, `CHANNEL_TEXT`, `CHANNEL_DATA`,
+  `RADIO_CHECK`), `route` (`FLOOD`, `NOT_FLOODED`), `receivers` (how many
+  listed gateway radios recorded it), `maxHops` (`null` when not flooded)
+  and `check` (id, send time and sending radio) on one of SIERRA's radio
+  checks. Parameters: `from`, `to` (default the last 24 hours), `place`
+  and `radiusKm` as on `/mesh/delivery`, `kind`, `limit` (100, at most
+  500), `before`. When `truncated`, pass `nextBefore` back as `before`
+  (same other parameters): the order is `firstHeardAt` then `hash`, so
+  entries first heard in the same millisecond are neither repeated nor
+  skipped. One request reads a bounded number of records: a page can be
+  short or empty and still `truncated`, with `scanLimited` true; keep
+  following `nextBefore`. A read that takes over 5 seconds is a `504`.
+- `GET /api/v1/mesh/packets/{hash}` (`?at=` picks among reuses of a hash,
+  default the newest) adds `copies` (per receiving radio: `heardAt`,
+  `hops`, `path`, `snr`, `rssi`, `timesHeard`, `late`), `notHeard` (radios
+  with no copy in the 10 minutes from the first that were listening
+  through its first minute), `unknown` (radios that were not listening, or
+  whose record of the minute is incomplete; only radios with an hour on
+  record in the last 7 days) and `links` (the hops the recorded paths
+  show, `{from, to, toReceiver, copies, samePrefix}`).
+- **`unknown` is not missed.** Only `notHeard` says a radio was listening
+  and did not receive the packet.
+- **A packet addressed to one node is never listed and never returned**:
+  a direct message, a request or response, an acknowledgement, a returned
+  path, a trace, and any kind the server does not know. Its hash answers
+  with the same `404` as a hash nobody recorded.
+- **No content and no sender.** An entry is the header any radio in range
+  receives. A `path` starts at the first repeater, and `links` never start
+  at the sender. The exception is a radio check, whose sender is SIERRA's
+  own gateway radio (already published as `reach`).
+- A path hop is `{prefix, node, candidates}`: the 1 to 3 byte key prefix
+  the packet carries; `node` only when the prefix is at least 2 bytes and
+  exactly one known repeater carries it (an inference: an uncatalogued
+  repeater can share it), otherwise `null` with `candidates` saying how
+  many repeaters the Grid publishes share it. A 1-byte prefix is never
+  named. The candidates are the mesh nodes the events route serves, no
+  more and no fewer: a retired node (its event is resolved) is not
+  counted, and a radio whose own record as a receiver was removed at its
+  operator's request is, like any other catalogued repeater.
+- A broadcast sent again with the same hash within 10 minutes reads as one
+  packet with late copies, not two.
+- `copiesCapped` on an entry: the hash has more than 1,000 records (one
+  packet repeated over and over). It is then listed in ten-minute pieces
+  of the clock, each with at most its first 1,000 records, instead of
+  being read whole; its radio checks are not matched.
+- Both routes declare 504 (the read took longer than 5 seconds). A page
+  that reaches the end of the record never says `scanLimited` and never
+  gives a `nextBefore`.
+- This is the **raw** record, kept about 7 days: `keptSince` says from
+  when, `from` is moved up to it, and the newest entries can still gain
+  receivers as late records arrive. A packet is the copies of one hash
+  up to 10 minutes after the first (the bound `reach` uses for a check
+  being heard): a copy that comes minutes later is `late`, not another
+  packet and not a miss. A radio check is one entry, and its sending radio
+  is not one of its receivers.
+- Only listed radios are read (a mesh node the Grid holds, not retired,
+  not asked to be left out), as on `/mesh/delivery`.
+
+### Added: MCP tool `grid_mesh_packets`
+
+`grid_mesh_packets(location?, hours?, hash?, at?)`: the list, or with
+`hash` one packet's detail, as a view of the two routes above. 18 tools.
+
+## 2026-12-10 (later: where heard packets came in)
+
+### Added: `activity[].origin` on `GET /api/v1/mesh/delivery`
+
+Each `activity` bucket now splits its flooded packets by where they came
+into what the gateway radios hear. Additive: no existing field changes
+shape.
+
+```json
+"origin": {
+  "channel": {"firstHand": 41, "viaSierra": 212, "viaOther": 388, "unknown": 506},
+  "direct":  {"firstHand": 0,  "viaSierra": 3,   "viaOther": 9,   "unknown": 14},
+  "other":   {"firstHand": 77, "viaSierra": 420, "viaOther": 911, "unknown": 1340},
+  "notClassed": 0
+}
+```
+
+- The three kinds are channel text, direct text that was flooded (fewer
+  than `directPackets`, which also counts routed direct text), and
+  everything else. `other` includes adverts and the requests SIERRA's own
+  monitors send, so it does not measure people using the mesh.
+- The twelve class counts and `notClassed` add up to the bucket's
+  `floodPackets`.
+- **`origin` is `null` when no hour of the bucket has been classed**: the
+  classes are computed after the counts and can lag them. Show that as
+  unknown. `notClassed` counts the flooded packets of hours without classes
+  inside a bucket that has some; it is not `unknown`, which is a packet
+  that was looked at and could not be placed.
+- `firstHand`: a receiver heard the packet with no hops, so it started
+  within radio range of a gateway radio. `viaSierra`: the first repeater on
+  its path is a node SIERRA monitors or lists as its own. `viaOther`: the
+  first repeater is another known node. `unknown`: the first repeater could
+  not be named (a 1-byte path hash, an unknown node, a prefix several nodes
+  carry, a trace packet, or two receivers' copies within 2 seconds naming
+  repeaters of different classes).
+- **It is an inference that can be wrong either way, and never the
+  sender.** A flooded packet's path lists the repeaters that forwarded it;
+  nothing names who wrote it, and a direct text's two ends are stored
+  nowhere. Known ways it errs: "a node SIERRA monitors" is one an operator
+  monitor has read in the last 7 days (its event is ACTIVE with a recent
+  `mesh.telemetry.admin`) or one listed in the server's
+  `grid.meshcore.sierraNodes`, so a host's own repeater shared with SIERRA
+  counts as `viaSierra` while it is monitored, and a SIERRA repeater nobody
+  monitors or listed counts as `viaOther`; and a repeater the Grid has
+  never catalogued that shares its first 2 bytes with one it has is counted
+  as that one.
+- **`unknown` is not a class of traffic.** Much of the mesh uses 1-byte
+  path hashes, which several repeaters share, so `unknown` can be the
+  largest count. Those packets belong to the other three in unknown
+  proportion: do not present `viaSierra / floodPackets` as SIERRA's share,
+  or `firstHand` as local traffic.
+- A packet is the copies of it that receivers recorded within 60 seconds.
+  Any copy with no hops makes it `firstHand`; otherwise the earliest copy
+  whose first repeater can be named decides. One heard on both sides of an
+  hour's edge is counted in both hours, as `floodPackets` counts it, with
+  the same class.
+- **Classes can change while an hour's raw record is kept** (about 7 days):
+  a record that arrives late, or a node the Grid has learned or started or
+  stopped monitoring since, changes them the next time the hour is
+  computed. Once the raw record is pruned they are fixed.
+- MCP: `grid_mesh_delivery` shows the same counts under
+  `network_heard.flood_packets_by_where_they_came_in`, with the same
+  cautions in its `note`, and `known: false` when `origin` is `null`.
+
+### Changed: `activity[]` counts leave out SIERRA's radio checks
+
+`floodPackets`, `channelPackets` and `directPackets` on `activity[]` no
+longer count a packet whose hash is a radio check SIERRA's relay sent
+(`reach`): they are test messages, not use of the mesh. No effect today,
+checks being off. The per-receiver figures (`receivers[].buckets`) are
+unchanged: a check is a packet the others heard like any other, so a
+receiver's `floodPackets` can be higher than the `activity` bucket's for
+the same hour. A check the relay reports after its hour was computed stays
+counted until that hour is next computed (a later record for it, or a
+server restart, while its raw record is kept): an `activity` count can go
+down by an hour's checks after the fact.
+
+## 2026-12-10 (later: radio checks between gateway radios)
+
+### Added: `reach` on `GET /api/v1/mesh/delivery`
+
+`reach[]` and `minReachChecks` (3). Radio checks are short test messages a
+gateway radio sends on a hashtag channel a few times a day; `reach` says,
+per ordered pair of gateway radios, what the receiver recorded of the checks
+the sender sent in the window: `sender`, `senderName`, `receiver`,
+`receiverName`, `checks`, `heard`, `missed`, `unknown`, `shareDelivered`
+(`heard / (heard + missed)`, `null` under `minReachChecks` known outcomes),
+`medianHops`, `medianDelayMs` (both `null` when none was heard),
+`lastSentAt`, `senderInScope`, `receiverInScope`, `senderEvidence`. Not
+bucketed.
+
+- **`senderEvidence`** (`EVIDENCE_NEVER`, `EVIDENCE_STALE`,
+  `EVIDENCE_CURRENT`): whether any radio has recorded a check the sender
+  sent, its own radio included, as of the window's end (`to`), not of the
+  time of the request. A check is found by a packet hash the relay works
+  out; if a radio's firmware builds the packet differently, every receiver
+  reads as having missed everything, exactly as if nobody could hear it.
+  `EVIDENCE_NEVER`: none ever was, and `shareDelivered` is `null` from the
+  sender's first check on: show it as unknown, never as 0%.
+  `EVIDENCE_STALE`: some were, none sent in the 30 days up to `to`; the
+  share is given and the misses count (this is what a radio that stopped
+  being heard looks like), with the caution that a firmware change since
+  would read the same. `EVIDENCE_CURRENT`: one sent in those 30 days was.
+
+- **The list is empty today**: checks are off on SIERRA's relay until
+  gateway hosts have agreed to their radios transmitting.
+- A check is `missed` only when the receiver was listening from the send
+  until a minute after it and lost no record. Otherwise it is `unknown`,
+  which is never "not delivered".
+- A missed check is one message on one path at one moment, and there are
+  few a day. Do not present a pair's share as the state of a link, and do
+  not present it as reach between the places the radios are in.
+- With `place`, a pair is listed when either radio is in scope; the two
+  `InScope` fields say which. Radios are listed by the receivers' rules
+  (a mesh node, not retired, not asked to be left out).
+
+### Added: the `mesh.check` ingest stream
+
+`POST /api/v1/ingest/mesh.check` is the stream behind `reach`, for the mesh
+relay only (`MeshCheckReport` in the spec). `accepted` counts the checks
+stored or already held as reported; a check whose id is already used by
+another packet, or whose packet is already held under another id, is not
+taken and is named in `warnings`. The MCP tool
+`grid_mesh_delivery` takes `view: "reach"`.
+
+## 2026-12-10 (later: how well gateway radios hear the mesh)
+
+### Added: `GET /api/v1/mesh/delivery`
+
+What SIERRA's gateway radios heard over a window (default the last 24
+hours, at most 31 days), from the hourly record the `mesh.heard` stream
+feeds. These are packets, mostly adverts and routine traffic, not chat
+messages.
+
+Request: `?from=&to=`, `?place=`, `?bucket=HOUR|DAY|WINDOW` (an enum: the
+name in upper case or its number 1, 2, 3; `bucket=hour` is refused; `HOUR`
+for a requested window of up to 72 hours when omitted, else `DAY`; `HOUR` is
+refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
+
+- **Share heard.** `shareHeard` of a radio is `sharedPackets` over
+  `otherPackets`: of the distinct flooded packets some OTHER receiver heard
+  while this radio was listening, the part it heard too, over the hours it
+  listened at least `minListeningSeconds` (1200). A radio that listened part
+  of an hour is not measured against the whole hour, and a packet stamped
+  within two seconds of the start or end of its listening is left out. Its
+  own copy counts when it is in the same hour or within a minute of the
+  other's. It is not a share of what was sent, and a low share with few
+  others can mean they hear traffic this radio is not placed to hear, not a
+  fault.
+- **Unknown is never zero, and never one.** A radio that was not listening
+  has no bucket. `shareHeard` is `null` when the other receivers heard fewer
+  than `minComparedPackets` (20) packets while it listened in the bucket,
+  which includes a radio that listened alone. `otherReceivers` says how many
+  it was compared with (never 0 beside a share) and `hoursCompared` in how
+  many of its `hoursCounted` there was anything to compare.
+- `receivers[]`: per listed radio (`id` is its mesh node id, `name` its
+  advertised name, never a gateway's), `lastHeardHour` (its newest whole
+  hour on record before `stream.rolledUpThrough`, however long ago) and
+  buckets with `hours`, `hoursCounted`, `hoursCompared`, `packets`,
+  `distinctPackets`, `floodPackets`, `lost`, `otherPackets`,
+  `sharedPackets`, `otherReceivers`, `shareHeard`. How long a radio listened
+  and what kinds of packet it heard are not published per radio. A radio in
+  scope with nothing in the window is listed with no buckets.
+- `places[]`: no single share. Per bucket `receivers` (those with a share),
+  `shareHeardBest`, `shareHeardWorst`, `hoursCounted`, `hoursCompared`,
+  `otherReceivers` and `packetsCompared` (the fewest receivers and the
+  fewest packets any of the shares rests on); `hoursCompared` is likewise
+  the fewest hours any of them rests on.
+- The 20-packet minimum applies to each bucket by itself: on a quiet mesh
+  an hourly series can be all `null` while the day has a share. To combine
+  buckets, sum `sharedPackets` and `otherPackets` and divide.
+- `scope`: how `place` chose receivers. `ATTACHED` for an area, county or
+  highway (the radios whose mesh node attaches to it), `RADIUS` with
+  `radiusKm` for a town (the radios whose shared position is within it),
+  `ALL` without `place`. A radio that shares no position is in no place.
+- `activity[]`: what all receivers heard together per bucket, network-wide:
+  `hours`, `receivers`, `receiverHours`, `floodPackets`, `channelPackets`,
+  `directPackets`. Direct text is a count only.
+- `stream`: `lastReceivedAt` and `rolledUpThrough`. Only whole hours before
+  `rolledUpThrough` are ever answered, and never the hour in progress, so a
+  record that is behind reads as hours missing, not as hours in which little
+  was heard. `from` and `to` in the answer are the bounds it covers; when
+  `truncated`, `to` is the whole hour the answer stops at.
+- Never listed: a radio the Grid holds no mesh node for, one that is retired
+  and one in `grid.meshcore.heardForget`. What an unlisted radio heard still
+  counts in `activity` and in the others' `otherPackets`. A forgotten radio
+  leaves the counts of the hours still held raw (about a week); older hours
+  keep what it contributed to the others' figures.
+
+Whether a packet sent from one place reaches another, and whether traffic
+started in the area or passed through, are not published (`reach`, in the
+entry above, is about pairs of radios and a few test messages). Until
+`meshRelay.telemetry.heard` is switched on the lists are empty and both
+`stream` fields are `null`.
+
+### Added: `meshHeard` on the place summary's `comms` domain
+
+`GET /api/v1/places/{place}/summary`: every `domains[]` entry gains
+`meshHeard`, `null` except on `comms` when at least one gateway radio of the
+place has a share over the last 24 whole hours: `{best, worst, receivers,
+hoursCounted, hoursCompared, comparedWith, packetsCompared, asOf}`. A range,
+not one number: `best` and `worst` are the highest and lowest share among
+the place's radios, `comparedWith`, `packetsCompared` and `hoursCompared`
+the fewest other receivers, packets and hours any was measured against, `asOf` the end of the newest
+hour in which one of them was compared with another (a radio can go on
+listening after the others stop). A share is of what OTHER receivers heard:
+a low one with a small `comparedWith` can mean they hear traffic this radio
+is not placed to hear, not a fault. A town takes the radios within 10 km.
+It does not move `mode`, `status`, `activeCount` or the summary's counts,
+and may be up to a minute old. Additive.
+
+### Added: MCP tool `grid_mesh_delivery`
+
+A view of the route above (one `WINDOW` bucket): each gateway radio's share
+heard to three decimals with a wording that never rounds a small share to 0
+or a large one to 100, `null` with `share_unknown_because` when it is
+unknown, how many receivers it was compared with, each place's best and
+worst, the network's packet counts, and how current the record is (`stale`
+is the tool's own two-hour line over the API's `stream` times). When the
+place asked for has no gateway radio in scope, the tool reads the nearest
+place that contains it and has one, and `location_widened` says which.
+
+## 2026-12-10 (later: an ingest stream for what gateway radios hear)
+
+### Added: the `mesh.heard` ingest stream
+
+`POST /api/v1/ingest/mesh.heard` takes records of the packets the mesh
+relay's gateway radios receive while they listen: which packet (the
+firmware's packet hash), its route, hops and path, and its signal. Never a
+packet's content, and the receiver is named by its radio's public key, not
+by a gateway. Only the relay's reporter is granted the stream, and the relay
+sends nothing until its own setting is turned on, which waits for gateway
+hosts to be told. The records are stored and counted by the hour; **no read
+route publishes them yet**, so no response changes. The request schema is
+`MeshHeardReport` in the OpenAPI spec. A report is never refused because of
+a message in it: a bad message is skipped with a warning, and a well-formed
+report is answered `202` even when every message was skipped (`accepted: 0`),
+so a `400` here always means the envelope or the server. A report that could
+not be stored is answered `503` with `Retry-After` (this stream only), and
+the stream has its own rate limit of one report per 5 seconds. Its reports do not change the
+`relay` row of `/api/v1/sources`, which stays about the relay's telemetry.
+
+## 2026-12-10 (mesh telemetry: readings a repeater sends by itself)
+
+### Added: `how` on a mesh node's admin telemetry, and `pushed` on the telemetry archive
+
+MeshCore 1.19 repeaters can send their battery voltage and temperature when
+they change, instead of being asked. Nothing sends such readings yet (the
+relay's setting is off), so today's responses differ only by the new keys.
+
+- `mesh.telemetry.admin.how` on a mesh event, and `how` in the admin block of
+  the `mesh_node` map layer (there only when set): `""` when `lastSuccessAt`
+  was a read of the node's status, as until now; `"push"` when the node sent
+  telemetry by itself; `"alive"` when it answered the monitor without being
+  read. For `push` and `alive` the node was reached at `lastSuccessAt`, but
+  the values are the latest the monitor has, not a reading taken then: the
+  counters are from its last read, at the new `readAt` (equal to
+  `lastSuccessAt` for a read; `null` when a monitor does not say). When
+  several monitors report a node, the event shows the one whose read is
+  newest (it was the one whose last success was newest, which is the same
+  thing for monitors that only read). Archived samples always have
+  `how: ""`.
+- `GET /api/v1/mesh/telemetry` has two new keys. `pushed` lists what the node
+  sent by itself in the window: `{at, reporterId, batteryVolts, temperatureC,
+  receivedAt}`, either value `null` when that push did not carry it.
+  `pushedTruncated` says the list was cut at 20,000. `samples`, `coverage`,
+  `cadenceSeconds` and `reboots` are the monitor's reads, exactly as before,
+  so a client that computes rates from `samples` needs no change. Draw
+  `pushed` as extra points on a battery or temperature line.
+- `POST /api/v1/ingest/mesh.repeater` accepts two optional keys per repeater,
+  `how`, `read_at` and `pushes`; see the reporter guide.
+
 ## 2026-11-30 (mesh links are single radio hops; a node's neighbors are related to it)
 
 ### Changed: a mesh link is a hop the path pins down, never a 1-byte guess

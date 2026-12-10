@@ -86,6 +86,7 @@ func (g *GridServer) GetMeshTelemetry(ctx context.Context, req *gridv1.GetMeshTe
 		},
 		Reboots: rebootTimes(samples),
 		Samples: make([]*gridv1.MeshTelemetrySample, 0, len(samples)),
+		Pushed:  []*gridv1.MeshPushedReading{},
 	}
 	if c := medianCadence(samples); c > 0 {
 		out.CadenceSeconds = wrapperspb.Int64(c)
@@ -94,6 +95,17 @@ func (g *GridServer) GetMeshTelemetry(ctx context.Context, req *gridv1.GetMeshTe
 		out.Samples = append(out.Samples, &gridv1.MeshTelemetrySample{
 			ReceivedAt: tsOrNil(t.ReceivedAt),
 			Reading:    adminReading(t),
+		})
+	}
+	pushed, pushedTruncated, err := g.svc.Store.MeshPushed(ctx, node, from, to)
+	if err != nil {
+		return nil, internalErr(ctx, err)
+	}
+	out.PushedTruncated = pushedTruncated
+	for _, p := range pushed {
+		out.Pushed = append(out.Pushed, &gridv1.MeshPushedReading{
+			At: timestamppb.New(p.At), ReceivedAt: timestamppb.New(p.ReceivedAt), ReporterId: p.Reporter,
+			BatteryVolts: doubleOrNil(p.BatteryVolts), TemperatureC: doubleOrNil(p.TemperatureC),
 		})
 	}
 	return out, nil

@@ -27,12 +27,15 @@ import (
 	"runtime/debug"
 	"sync"
 	"time"
+	_ "time/tzdata" // the checks' quiet hours are read in a named zone; the image has no zoneinfo
 
 	"github.com/dpup/prefab"
 	"github.com/dpup/prefab/logging"
 
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/handoff"
+	"github.com/sierragridteam/sierra-data/internal/relaychecks"
+	"github.com/sierragridteam/sierra-data/internal/relayheard"
 	"github.com/sierragridteam/sierra-data/internal/relaytelemetry"
 
 	meshrelay "github.com/sierragridteam/sierra-meshrelay/relay"
@@ -245,6 +248,21 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 			return fmt.Errorf("meshRelay.telemetry.gridUrl %q must be an http(s) URL", t.GridURL)
 		}
 	}
+	if t.Checks.Enabled {
+		cc, err := checksConfigFrom(t)
+		if err == nil {
+			err = cc.Validate()
+		}
+		if err != nil {
+			return fmt.Errorf("meshRelay.telemetry.checks: %w", err)
+		}
+		if !t.Heard {
+			// Not a warning: it would transmit from hosts' radios, and
+			// write to them, to measure nothing.
+			return errors.New("meshRelay.telemetry.checks.enabled needs meshRelay.telemetry.heard: " +
+				"checks would be sent from hosts' radios and nothing would record whether they arrive")
+		}
+	}
 	if !t.Enabled() {
 		logging.Infow(ctx, "Relay telemetry poller off: no ingest token "+
 			"(PF__MESH_RELAY__TELEMETRY__INGEST_TOKEN) or gridUrl", "repeaters", t.Repeaters)
@@ -252,9 +270,89 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 	return nil
 }
 
+// checksConfigFrom maps meshRelay.telemetry.checks onto the scheduler's
+// settings: the quiet hours parsed, the time zone loaded.
+func checksConfigFrom(t config.MeshRelayTelemetryConfig) (relaychecks.Config, error) {
+	c := t.Checks
+	out := relaychecks.Config{Channel: c.Channel, KeepChannel: c.KeepChannel, Retry: c.Retry, PerDay: c.PerDay, ExcludeGateways: t.ExcludeGateways,
+		GatewayStaleAfter: t.GatewayStaleAfter, GridURL: t.GridURL, IngestToken: t.IngestToken}
+	zone := c.TimeZone
+	if zone == "" {
+		zone = "America/Los_Angeles"
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return out, fmt.Errorf("timeZone %q: %w", c.TimeZone, err)
+	}
+	out.Location = loc
+	if (c.QuietStart == "") != (c.QuietEnd == "") {
+		return out, errors.New("quietStart and quietEnd go together")
+	}
+	if c.QuietStart != "" {
+		for _, p := range []struct {
+			s   string
+			dst *int
+		}{{c.QuietStart, &out.QuietStart}, {c.QuietEnd, &out.QuietEnd}} {
+			at, err := time.Parse("15:04", p.s)
+			if err != nil {
+				return out, fmt.Errorf("quiet hour %q must be HH:MM", p.s)
+			}
+			*p.dst = at.Hour()*60 + at.Minute()
+		}
+	}
+	return out, nil
+}
+
+// buildChecks decides what runs for radio checks. On (and the telemetry
+// has somewhere to report to): the scheduler, which also pays the removals
+// owed. Otherwise NO scheduler exists, so nothing can transmit, and only a
+// remover is built: a check channel left on a host's radio by an earlier
+// run is still taken off at the next lease, whatever the settings now say.
+func buildChecks(t config.MeshRelayTelemetryConfig, relay relaychecks.Sender, st relaychecks.Store) (*relaychecks.Scheduler, *relaychecks.Remover) {
+	if t.Checks.Enabled && t.Enabled() {
+		// Validated at startup (checkTelemetry).
+		if cc, err := checksConfigFrom(t); err == nil && cc.Validate() == nil && t.Heard {
+			return relaychecks.New(cc, relay, st), nil
+		}
+	}
+	return nil, relaychecks.NewRemover(relay, st, nil)
+}
+
+// startRemover pays the check-channel removals owed, for a relay that runs
+// no checks scheduler. It returns at once when nothing is owed.
+func (a *relayApp) startRemover(rem *relaychecks.Remover) (stop context.CancelFunc, done chan struct{}) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	d := make(chan struct{})
+	go func() {
+		defer close(d)
+		defer func() {
+			if r := recover(); r != nil {
+				logging.Errorw(a.ctx, "Relay check-channel remover panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
+		rem.Run(ctx)
+	}()
+	return cancel, d
+}
+
+// checkStore is the relay's store as the telemetry workers use it.
+type checkStore interface {
+	relaytelemetry.Gateways
+	relaychecks.Store
+}
+
 // startTelemetry starts the poller when it is configured.
-func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gateways) {
+func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st checkStore) {
 	if !a.telemetry.Enabled() {
+		// No poller; a check channel still owed a removal is taken off all
+		// the same. It reads relay.db and leases gateways, so it is stopped
+		// where the poller would be.
+		if _, rem := buildChecks(a.telemetry, relay, st); rem != nil {
+			stop, done := a.startRemover(rem)
+			a.mu.Lock()
+			a.pollStop, a.pollDone = stop, done
+			a.mu.Unlock()
+		}
 		return
 	}
 	var reps relaytelemetry.Repeaters
@@ -268,15 +366,73 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 	p := relaytelemetry.New(relaytelemetry.Config{ExcludeGateways: a.telemetry.ExcludeGateways,
 		GatewayStaleAfter: a.telemetry.GatewayStaleAfter, Interval: a.telemetry.Interval,
 		RepeaterInterval: a.telemetry.RepeaterInterval, HibernateAfter: a.telemetry.RepeaterHibernateAfter,
+		Push:        a.telemetry.RepeaterPush && reps != nil,
 		GridURL:     a.telemetry.GridURL,
 		IngestToken: a.telemetry.IngestToken}, relay, st, reps)
+	l := listener{}
+	if a.telemetry.RepeaterPush && reps != nil {
+		l.push = p
+	}
+	if a.telemetry.Heard {
+		l.heard = relayheard.New(relayheard.Config{GridURL: a.telemetry.GridURL,
+			IngestToken: a.telemetry.IngestToken, ExcludeGateways: a.telemetry.ExcludeGateways}, st)
+	}
+	if l.push != nil || l.heard != nil {
+		relay.SetListener(l)
+	}
+	checks, remover := buildChecks(a.telemetry, relay, st)
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
 	a.pollStop, a.pollDone = cancel, done
 	a.mu.Unlock()
+	// The forwarder reads relay.db (the gateway list) like the poller, so
+	// it shares the poller's stop: done closes when both have returned.
+	var workers sync.WaitGroup
+	if l.heard != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					// Run restarts its own loop after a panic; this is
+					// for one outside it.
+					logging.Errorw(a.ctx, "Relay heard-packet forwarder panicked outside its loop; stopped", "panic", r,
+						"stack", string(debug.Stack()))
+				}
+			}()
+			l.heard.Run(ctx)
+		}()
+	}
+	if remover != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logging.Errorw(a.ctx, "Relay check-channel remover panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			remover.Run(ctx)
+		}()
+	}
+	if checks != nil {
+		// It reads relay.db and leases gateways like the poller, so it
+		// stops with it.
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logging.Errorw(a.ctx, "Relay radio checks panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			checks.Run(ctx)
+		}()
+	}
 	go func() {
 		defer close(done)
+		defer workers.Wait()
 		defer func() {
 			// A poller bug must not take the relay down with it.
 			if r := recover(); r != nil {
@@ -286,6 +442,30 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 		}()
 		p.Run(ctx, telemetryFirstPoll)
 	}()
+}
+
+// listener is the relay's one Listener: what a gateway's node sends on its
+// own goes to the poller, what its radio hears to the forwarder. Either may
+// be nil (its setting is off).
+type listener struct {
+	push  *relaytelemetry.Poller
+	heard *relayheard.Forwarder
+}
+
+func (l listener) Push(p meshrelay.Push) {
+	if l.push != nil {
+		l.push.Push(p)
+	}
+}
+
+// Heard hands a bridge's records to the forwarder. With none (the relay
+// then doesn't ask for them either) it refuses, which keeps the records
+// with the bridge.
+func (l listener) Heard(h meshrelay.Heard) error {
+	if l.heard == nil {
+		return errors.New("heard packets are not taken")
+	}
+	return l.heard.Heard(h)
 }
 
 // Quiesce releases relay.db: stop admitting, close every session (leases end

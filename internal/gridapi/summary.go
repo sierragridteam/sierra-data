@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dpup/prefab/logging"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -304,9 +305,19 @@ func (s *Service) buildPlaceSummary(ctx context.Context, hb hazardsBuilder, plac
 	// comms (MeshCore mesh presence) is only reported when the source is enabled:
 	// a deliberately-off source must not surface as a dark/UNAVAILABLE domain.
 	if s.Cfg.Grid.Meshcore.Enabled {
-		out.Domains = append(out.Domains, buildDomain("comms",
+		comms := buildDomain("comms",
 			[]string{eventLayerStatus(hazards.LayerMesh)},
-			eventItems(byLayer[gridv1.Layer_MESH])))
+			eventItems(byLayer[gridv1.Layer_MESH]))
+		// How the place's gateway radios heard the mesh over the last day,
+		// against the other receivers. Beside the domain, never in it: it moves no
+		// status, count or mode, and a failed read or a place nobody
+		// listens in leaves it nil, which is unknown and not zero.
+		if mh, err := s.placeMeshHeard(ctx, place, s.Now()); err != nil {
+			logging.Warnw(logging.EnsureLogger(ctx), "gridapi: summary: reading how the place's mesh receivers heard failed", "place", place.GetId(), "error", err)
+		} else {
+			comms.MeshHeard = mh
+		}
+		out.Domains = append(out.Domains, comms)
 	}
 
 	// --- mode --- (event layers use the same served/degraded statuses the

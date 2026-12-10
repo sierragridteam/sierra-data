@@ -122,6 +122,10 @@ type PollResult struct {
 	// arrives, so the insert is keyed on the monitor's own timestamp and ignores
 	// duplicates — see store.InsertMeshTelemetry.
 	MeshTelemetry []store.MeshTelemetrySample
+	// MeshPushed is what monitored nodes sent their monitors by themselves
+	// (store.InsertMeshPushed): offered on every tick while a report carries
+	// them, stored once.
+	MeshPushed []store.MeshPushedReading
 	// MeshTelemetryRenames moves a node's archived samples from a provisional
 	// prefix-derived key onto its full public key, applied BEFORE the insert.
 	// Paired with Superseded: the same promotion retires the provisional event.

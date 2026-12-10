@@ -18,6 +18,11 @@ this guide is about the first:
 
 A token can be authorized for either or both.
 
+(Two more streams are the SIERRA mesh relay's own, and no operator token is
+granted either: `mesh.heard`, a record of each packet its gateways' radios
+receive, and `mesh.check`, the short test messages those radios send when
+radio checks are on.)
+
 **What your reports add.** The Grid otherwise learns about mesh nodes from
 community MQTT bridges, which only ever see what a node broadcasts. Your monitor
 logs into the node, so it can report things nothing broadcasts — battery,
@@ -146,6 +151,9 @@ and could not reach. Everything it could not read is `null`, including
 | `last_success` | unix seconds \| `null` | When you last *succeeded*. `null` means never. |
 | `read_via` | array of hex strings | Optional. If your monitor listens through more than one radio, the ids (public keys or prefixes, like `id`) of your radios that have read this node. The Grid uses it to relate a repeater to the gateways it is read through. Leave it out if you read everything from one place. At most 16. |
 | `via` | hex string | Optional. The one of your radios that took *this* reading (the read at `last_success`). The Grid archives it with the reading, which is how a change of path shows up in a node's history. |
+| `how` | string | Optional. Leave it out when `last_success` was a read of the node's status. `"push"`: the node sent telemetry by itself (MeshCore 1.19 telemetry push). `"alive"`: the node answered you and nothing was read. Either way `last_success` moves, so the node reads as reachable, and the entry's other values are the latest you have. Any other value is taken as a read, with a warning. |
+| `read_at` | integer | With `how`: unix seconds of the read the entry's values come from. The Grid archives that read once, and when several monitors report a node it shows the one whose read is newest. Without it an entry with `how` is never archived as a sample. |
+| `pushes` | array of objects | Optional. What the node sent you by itself lately: `{"at": <unix seconds, when you received it>, "battery_voltage": 3.97, "temperature_c": 13.5}`, at least one of the two values. The Grid archives each once, by node, time and reporter, so repeat your recent ones in every report (the relay repeats an hour's worth): a report that does not get through is then made up for by the next. One with an `at` ahead of the Grid's clock is ignored until that time has passed, and one over a day old is ignored. At most 32. The Grid must know the node by its full public key (an `id` prefix that resolves to one is fine). If your clock runs ahead of the Grid's by more than you keep repeating a push for, that push is never stored: keep the clock right. |
 
 **Gauges** — current readings. Send `null` for anything the node did not report.
 

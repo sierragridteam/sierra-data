@@ -106,13 +106,21 @@ func DecodeFrameHeader(raw []byte) (FrameHeader, error) {
 // signed advert already established (Config.RelayPresence); it can never
 // introduce one, or say where it is or what it is called.
 func (h FrameHeader) RelayHops() []string {
-	if h.RouteType != routeFlood && h.RouteType != routeTransportFlood {
-		return nil
-	}
-	if h.PayloadType == payloadTypeTrace {
+	if !PathIsRelayHops(int(h.RouteType), int(h.PayloadType)) {
 		return nil
 	}
 	return h.Path
+}
+
+// PathIsRelayHops says whether the path of a packet with this route and
+// payload type lists the repeaters that forwarded it: a flood that is not a
+// TRACE. It is RelayHops' own test, for a caller that holds a stored
+// packet's header fields and no frame (the heard-packet rollup).
+func PathIsRelayHops(routeType, payloadType int) bool {
+	if routeType != routeFlood && routeType != routeTransportFlood {
+		return false
+	}
+	return payloadType != payloadTypeTrace
 }
 
 // RouteHops returns a DIRECT-routed frame's remaining source route: the

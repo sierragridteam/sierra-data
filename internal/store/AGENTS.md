@@ -608,12 +608,435 @@ Two details that look optional and are not:
   the provisional event, and without the rename the samples are orphaned under a
   key nothing refers to any more: silently, once per node, with no way to notice.
 
+- **Pushed readings are not rows here.** What a node sends its monitor by
+  itself (MeshCore 1.19 telemetry push: battery and temperature, no uptime,
+  no counters) lives in `mesh_pushed_readings` (migration 0009,
+  `mesh_pushed.go`), keyed `(pubkey, at, reporter)` with `at` the monitor's
+  receive time. Putting them in this table with a marker column was tried
+  and rejected in review: every reader here compares consecutive rows (the
+  cached-reading check, reboots, cadence, read-path changes), the previous
+  release's readers and writer would have taken a pushed row for a read
+  with its counters at zero, and the 20,000-row window limit would have
+  been shared. A report whose last success was not a read (`how`) adds no
+  row to either table by itself.
+
 - **`via`** (migration 0005) — the gateway node the read was taken through,
   `''` when the monitor states none. It is the only history of a node's read
   path: the event's `telemetry.readVia` is hash-excluded on purpose (a
   failover would mint a revision), so `MeshReadPathChanges` derives the moves
   from consecutive rows per reporter (rows without a gateway are skipped, not
   counted as a move) and the event timeline lists them.
+
+### What gateway radios heard (`mesh_heard*`, migration 0010, `mesh_heard.go`)
+
+Records of the packets the relay's gateway radios received, from the
+`mesh.heard` ingest stream. Like `burn_readings`, an HTTP request writes
+them (through `inTx`, so the single writer holds), because nothing replays
+them: the bridge lets go of a message once the relay has it.
+
+| table | holds | kept |
+| --- | --- | --- |
+| `mesh_heard` | one row per packet received: hash, route, kind, hops, path, signal | `grid.meshcore.heardRetention` (7 days) |
+| `mesh_heard_windows` | one row per stretch a radio listened | the same |
+| `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, the network's distinct flood, channel-text and direct-text messages (the same on every row of the hour), and the comparison: `others_packets`, `shared_packets`, `other_receivers` | for good |
+
+- **Never content.** No payload, and for a direct message no sender or
+  recipient. `receiver` is the radio's public key; no gateway name is stored.
+- **Unknown is not zero.** A receiver has an hourly row when a window of some
+  length reaches into the hour, or it has a packet row there. A row with
+  zero packets is "listened, heard nothing"; no row is "was not listening".
+  A reader must not fill missing hours with zeros.
+- **A receiver is compared with the others while it listened.**
+  `others_packets` is the distinct flood hashes another receiver heard
+  inside this one's listening: its windows joined where they touch, then
+  NARROWED by two seconds at each end, so a packet stamped just outside
+  listening is never a miss (widening them, the first version, held
+  against a radio what arrived after it stopped). `shared_packets` is
+  those of them this one has a copy of in the same hour or within 60 s of
+  the other's copy, whichever hours the two fall in. `other_receivers` is
+  the other receivers that contributed a packet to `others_packets` or
+  had a window overlapping this one's in the hour: one set for both
+  numbers, so `others_packets > 0` implies `other_receivers > 0` (a radio
+  whose packets came in a window of no length has no listening time to
+  overlap, and is counted by its packet). The share heard is shared over
+  others; the API gives none under 20 others in a bucket, which is unknown
+  and not 1. `network_messages` is NOT the denominator: against the
+  network's whole hour a radio that listened twenty minutes and missed
+  nothing read a third. `compareHeard` reads the floods by `heard_at`
+  (`mesh_heard_heard_at`, the range the counts read), six hours at a time,
+  and holds them in memory: about one small struct per flood copy.
+- **The rollup commits a day of hours at a time** (`heardRollupChunk`). The
+  first tick of a term redoes every hour still held raw; at 9 receivers,
+  3,000 flood copies an hour each and a week of hours (4.6 M rows, 120
+  windows per receiver-hour) that is about 8 s, which one transaction held
+  the store's write lock for. Each hour is recomputed whole from the raw
+  rows, so the chunks need not be one unit; `rolled_up_through` moves with
+  the last one only.
+- **`mesh_heard_state.rolled_up_through`** is the start of the hour the last
+  rollup ran in, and never moves back (`GREATEST`), whatever the clock
+  does. Every hour before it is computed from what had arrived;
+  readers leave out the hours from it on, so a rollup that is behind reads
+  as hours missing, not as hours in which little was heard.
+- **A window is `[from_at, to_at)`.** One that ends on the hour does not
+  reach into the next. A bridge ends a stretch on its last packet, so
+  `InsertMeshHeard` files a record stamped at (or past) its window's end a
+  millisecond before it; otherwise the last packet of a window ending on
+  the hour would open an hour with a packet and no listening time. A window
+  of no length is not listening time and by itself makes no row; if it
+  carries a packet, the packet's hour has a row that counts it, with
+  whatever listening time the receiver's other windows give (possibly 0).
+  Its `lost` joins a row only if one exists for another reason.
+- **Idempotent by key.** `(receiver, boot, seq)` names a bridge's message and
+  `idx` a record in it; both inserts are `ON CONFLICT DO NOTHING`, since the
+  relay can hand a message over twice. The first copy stands.
+- **`heard_at`, `from_at`, `to_at` are unix milliseconds**, the one exception
+  to "bigint unix seconds": copies of one packet at two receivers are compared
+  at that grain. `received_at` and `hour` are seconds.
+- **The rollup recomputes whole hours** (`RollupMeshHeard`): every hour
+  touched by a row stored since the watermark (`received_at`), for every
+  receiver, because `network_messages` is shared by the hour's rows and
+  each receiver's comparison depends on the others'. It is
+  idempotent, so the scheduler's watermark lives in memory and the first tick
+  of a term redoes every hour still held raw. Listening time is the union of
+  the windows clipped to the hour; a window's `lost` goes to the hour it
+  starts in. An hourly row in a recomputed hour that nothing accounts for
+  any more is deleted (only a forgotten radio's purge leaves one).
+- **The rollup never goes below a prune** (`mesh_heard_state.pruned_before`,
+  `heardMaintenance` in `internal/ingest/scheduler.go`). The prune deletes
+  raw rows of hours before its cutoff's hour and records the cutoff, in one
+  transaction, keeping the greatest it was ever given; the rollup skips
+  every hour below that. What is guaranteed: an hour the prune has reached
+  is never recomputed, so its row keeps the counts it had when last rolled
+  up, whatever the retention is later set to and whatever the clock does.
+  What is not: an hour is not necessarily complete when it is frozen. A
+  record that reaches the Grid after its hour was pruned is stored, never
+  counted, and pruned (the ingest refuses a stretch that ENDED more than
+  the retention less a day ago, but a long stretch's early hours can be
+  past it); and one that arrives between the tick that last rolled its hour
+  up and the tick that prunes it is counted only if that tick's rollup
+  succeeds. The prune never deletes an hourly row.
+- **The hour AT the floor is frozen too, once it has been computed whole**
+  (`heardFrozenBelow`). It still has its own raw rows but not its
+  neighbour's, and a share counts a receiver's copy of a packet up to 60 s
+  into the next or the previous hour: recomputed without the pruned hour's
+  last minute, a packet heard at 08:59:55 here and 09:00:10 there turned
+  into a miss at 09:00. So the first hour above a prune is left as it was
+  last computed while the hour before it was raw (every tick rolls up
+  before it prunes). "Whole" means a row written by a rollup that began
+  after the hour ended (`updated_at >= hour end`). A prune that ran ahead
+  of the rollup (a wrong clock) leaves the floor at the hour in progress,
+  whose row, if any, holds only its first minutes: freezing on "has a row"
+  kept those partial figures for good. Such an hour goes on being
+  recomputed from what is left until a rollup after its end has written
+  it, and is frozen from then on; a neighbour's last minute missing is the
+  lesser error. A record that arrives for it after that is not counted.
+- **The floor cannot run far ahead, and nothing lowers it.** A prune given a
+  cutoff past all the data (one tick with the clock weeks ahead) deletes the
+  data, which is accepted, but caps the cutoff at an hour past the newest
+  raw row (`PruneMeshHeard` returns the cutoff it used; with no raw rows it
+  does nothing). Uncapped, the floor went wherever the wrong clock pointed
+  and nothing was counted until real time caught up. A floor can still be
+  ahead of the clock by up to that hour, or more if rows stamped in the
+  future were stored (the ingest allows `to` 5 minutes ahead): while it is,
+  `heardMaintenance` logs an ERROR every tick naming the floor
+  (`MeshHeardFloor`). Lowering it is a deliberate act, by hand:
+  `UPDATE mesh_heard_state SET pruned_before = <unix seconds, an hour's start>`.
+  Hours between the new and the old floor are then recomputed from whatever
+  raw rows are left, which can shrink an hour that was pruned: that is why
+  no code does it.
+- **The rollup's floor is the stored one, and the 7-day limit on raw rows
+  depends on the rollup.** `heardMaintenance` gives the rollup no floor of
+  its own (every hour at or above `pruned_before` still has all its raw
+  rows, so recomputing it is always right), which means every row a tick's
+  prune deletes was offered to that tick's rollup first, also on a tick
+  whose clock is ahead. Still not counted: a row stored between a tick's
+  rollup and its prune for an hour that prune reaches, and a row for an
+  hour pruned earlier (above). And the prune only runs after a rollup that
+  succeeded: **while the rollup fails, nothing is pruned** and the raw rows
+  stay past `heardRetention`, growing until it is fixed. That is logged as
+  an error every tick ("raw rows are not pruned until it succeeds");
+  nothing else bounds it.
+- **A retired radio keeps its history.** `grid.meshcore.retired` only stops
+  its new records at the ingest, like the rest of a retired node's record.
+- **A forgotten radio is purged** (`PurgeMeshHeardReceivers`, each tick, for
+  `grid.meshcore.heardForget`: a host asked for their radio's record to be
+  removed): its raw and hourly rows are deleted, and the
+  hours it had raw rows in that are still above the prune floor are
+  recomputed, so the other receivers' `network_messages`, `others_packets`
+  and `other_receivers` stop counting it. Hours below the floor keep the
+  counts they had: the rows that could say what it contributed are gone. This is
+  the only way rows leave `mesh_heard_hourly`. Excluding a gateway on the
+  relay does not reach here; see the root AGENTS.md.
+- `GET /api/v1/mesh/delivery` (`internal/gridapi/mesh_delivery.go`) reads
+  `mesh_heard_hourly` through `MeshHeardHourly` (over its row limit it
+  cuts on an hour's edge, never mid-hour), `MeshHeardStream` for how
+  current the record is (newest stored stretch, `rolled_up_through`),
+  `MeshHeardReceivers` for every receiver's newest hour before the mark (a
+  walk of the primary key, one probe per receiver; an hour in progress is
+  never named) and `EventsByID` for their mesh
+  events in one read. It relies on the rule above: a missing row is
+  unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
+
+### Where heard packets came in (`mesh_heard_origin_hourly`, migration 0014, `mesh_heard_origin.go`)
+
+One kept row per hour, network-wide: the hour's distinct flood packets in
+four classes (first-hand, via SIERRA, via another known node, unknown) by
+three kinds (channel text, flooded direct text, other). It is the
+`activity[].origin` of `GET /api/v1/mesh/delivery`.
+
+- **It is where a packet was first repeated or heard, never its sender,
+  and it can be wrong either way.** A flood path's first hop is the first
+  repeater that forwarded it. Keep that wording in every comment,
+  description and tool text; "sent by", "from SIERRA users" and "never
+  overstates" are all wrong.
+- **A packet is the copies of a hash within 60 s of the first**
+  (`heardCopyWindow`, the comparison's rule), whichever hours they fall in.
+  Any copy with no hops makes it first-hand; otherwise the EARLIEST copy
+  whose first hop can be named decides, unless another nameable copy within
+  2 s of it (`heardOriginTolerance`, the receivers' clocks) is of the other
+  class: then unknown. A copy that cannot be named never decides.
+- **Counted per hour as `network_messages` counts**: `count(DISTINCT
+  hash)` puts a packet heard at 12:59:59 and 13:00:00 in both hours, so
+  the origin row of each counts it too, with the same class in both when
+  they are computed in one pass. A late record for one of the two hours
+  alone can leave them differing until the other is recomputed. An hour
+  counts a hash once, by the first packet it has of it.
+- **Radio checks are in neither** the classes nor `network_messages`,
+  `network_channel_messages`, `network_direct_messages`
+  (`heardCheckHashes`: the hashes of `mesh_checks` sent around the hours,
+  one list for both so they agree). A receiver's own counts and the
+  comparison keep them, so a receiver's `flood_messages` can exceed the
+  hour's `network_messages`. A check reported after its hour was computed
+  stays counted until the hour is next recomputed: a later record for it,
+  or the first tick of a writer term, which redoes every raw hour. So the
+  published count can drop by an hour's checks after a restart, and never
+  once the hour is frozen. A forgotten sender's checks are deleted, so its
+  check packets in others' records count as traffic again.
+- **A kind whose path is not repeaters is counted and never classed**
+  (TRACE: SNR samples). The store asks the namer (`PathIsHops`), which is
+  `meshcore.PathIsRelayHops`, `RelayHops`' own test.
+- **The store names no hop.** `rollupHeardOrigins` calls the
+  `MeshHeardOriginNamer` set with `Store.SetMeshHeardOrigin`; the scheduler
+  sets it each maintenance tick from the stored mesh events
+  (`internal/ingest/heard_origin.go`). Do not write a resolver here, and
+  do not import `internal/clients/meshcore` from the store.
+- **No namer, nothing written and nothing removed.** With none set
+  `rollupHeardOrigins` returns at once. An hour first counted then has no
+  origin row; an hour recounted then (a late record, a purge) keeps the row
+  it had, which no longer adds up to its `network_messages`. Both read as
+  not classed (`origin: null`, or `notClassed`), never as zeros or
+  unknowns. `heardOriginMissing` finds them once a namer is set: flood
+  packets counted, raw rows held, and no row or one that does not add up;
+  plus an origin row with no hourly row at all (a purge that did not get to
+  recompute). It looks from the hour the prune floor stands at, which still
+  has its raw rows: above the frozen mark the hour is recomputed whole, at
+  the floor only its classes are redone (its counts are frozen). Deleting
+  the row with no namer was tried first and lost the floor hour's classes
+  for good when a forget purge ran on the first tick of a term
+  (`TestMeshHeardOriginPurgeWithoutANamerAtTheFloor`).
+- **The purge and the floor hour.** `PurgeMeshHeardReceivers` recomputes
+  the hour at the floor inside the delete transaction (a rollup from the
+  start would never reach it), the rest a day to a transaction. A failure
+  midway leaves later hours stale; the scheduler then starts the rollup
+  over, which redoes every hour above the floor and removes orphan origin
+  rows.
+- **It rides the heard rollup**: `rollupHeardHours` calls it for the same
+  runs of hours in the same transaction as `rollupHeardRun`, so it is
+  idempotent, takes late records, and is frozen below the prune floor with
+  everything else. The prune deletes no origin row.
+- **Forgetting a radio does not reach below the floor.**
+  `PurgeMeshHeardReceivers` recomputes the hours still raw (the radio's
+  copies stop counting, and an hour only it heard loses its origin row).
+  An hour already frozen keeps the origin counts the radio contributed to,
+  as it keeps `network_messages` on the other receivers' rows: both are
+  network-wide, name no radio, and the rows that could say what its part
+  was are gone. So an hour only the forgotten radio heard, once frozen,
+  has an origin row and no hourly row. Say "everything that names the radio
+  is removed", not "everything it contributed to".
+- **Classes are as of when the hour was last computed.** While the hour is
+  raw they can change: a late record, a node catalogued, monitored or
+  listed since (only when the hour is recomputed: new raw rows for it, a
+  purge, or a first tick of a writer term, which redoes every raw hour).
+  Below the floor they are fixed. Hours computed in one tick use one namer.
+- **The reader takes both tables in one snapshot**
+  (`MeshHeardHourlyWithOrigins`, a read-only repeatable-read transaction):
+  two separate reads could pair one rollup's count with another's classes.
+  The API uses an hour's classes only when they add up to its
+  `network_messages`, and logs an error when a row exists and does not.
+- Cost, measured at 9 receivers x 3,000 flood copies an hour on the local
+  Docker PostgreSQL: 14 ms for one hour (27k rows) beside 56 ms for the
+  rest of the rollup; 0.33 s for a day's chunk (648k rows) beside 1.0 s.
+  Leaving the checks out (about 50 hashes a day) costs nothing measurable.
+  It holds every flood copy of the chunk in memory, 16 bytes each: about
+  10 MB for a day at that rate.
+
+### Single packets (`mesh_packets.go`, migration 0015)
+
+`MeshPackets` and `MeshPacketByHash` are the only reads that return raw
+`mesh_heard` rows to a public route (`GET /api/v1/mesh/packets`).
+
+- **Broadcast kinds only, in the SQL.** Every read filters on
+  `meshBroadcastKinds` (advert 4, channel text 5, channel data 6): an
+  allowlist, so a payload type nobody has classed is private. A kind a
+  caller passes that is not on it is dropped, not honoured. Do not add a
+  read of single raw rows that lacks the filter, and do not widen the list
+  without the user: see the privacy note in the root `AGENTS.md`.
+- **Only the receivers the caller names**: the API passes the listed
+  radios, so a retired or forgotten radio's rows are not read at all.
+- **One definition of a packet: `groupPackets`.** The copies of a hash
+  from the first to `MeshPacketLate` after it (10 minutes, which IS
+  `meshCheckLate`: one constant). Not the 60 s of the hourly figures:
+  this answers "did this radio get it", which reach answers with ten
+  minutes, and with 60 s a copy at +61 s made a second packet and put the
+  late radio in `notHeard` of the first (reproduced in review, as was a
+  check listed twice). A radio check is one packet by reach's own bounds
+  (2 s before the send to 10 min after), less its sender's records: a
+  radio is not a receiver of its own check. The list and the detail both
+  load EVERY record of a hash and call this, so they cannot cut a hash
+  differently and an `at` from the list always opens.
+- **Unless the hash has more than `MeshPacketHashCap` (1,000) records.**
+  One hash recorded 300,000 times was reloaded whole by every page and
+  by its detail (409 MB, reproduced in review). `loadPackets` reads at
+  most the newest 1,001 rows per hash (`mesh_heard_hash_heard_at`, a
+  LATERAL per hash); a hash over the cap is not grouped but shown in
+  PIECES (`loadPiece`): the ten minutes of the clock a record falls in,
+  its first 1,000 records, marked `Capped`. A piece depends on nothing
+  but the hash and the time, so it is the same from any page and from
+  the detail: that is what keeps paging exact (a cut from "the newest N
+  as seen from here" repeated and lost entries). Its checks are not
+  matched. Do not load a hash without a row limit.
+- **The scan limit never cuts a finished walk.** `ScanLimited` and the
+  cursor are only set while a stream is left
+  (`TestMeshPacketsScanLimitOnTheLastRead`).
+- **Every filter is an index walk; nothing reads a window to pick from
+  it.** The first version filtered in Go after reading: a place whose
+  listed radio was silent for 7 days read 4.5M rows (4.6 s, 5.2 GB
+  allocated), and `kind=RADIO_CHECK` read every channel text (1.5 s,
+  1.8 GB). Now a list is a merge of streams, newest first: one per kind
+  (`mesh_heard_kind_heard_at`), or with a place one per radio and kind
+  (`mesh_heard_receiver_kind_heard_at`), or the checks by send time. Each
+  new hash a stream yields is loaded whole by `mesh_heard_hash`. A packet
+  is settled once every stream is read past it (`slack`: a check's packet
+  starts after its send, so the check stream settles ten minutes behind
+  its cursor).
+- **Bounded.** A request reads at most `MeshPacketScanLimit` records
+  (60,000: rows walked plus the packets' records), checked once the walk
+  has passed the first ten minutes so every page moves on; it then returns
+  what is settled with `ScanLimited` and a cursor at the walk's position.
+  The page cursor is `(first heard ms, hash)`: a tie in the millisecond
+  is ordered by hash, and following it gives every packet once
+  (`TestMeshPacketsPagingIsLossless`, with chunks, pages and the scan
+  limit cut small). The API adds a 5 s deadline.
+- Measured, 9 receivers x 3,000 copies an hour, 7 days held (4.5M rows),
+  the whole 7 days asked, local Docker PostgreSQL, time and bytes
+  allocated per request: no filter 3.6 ms / 1.9 MB for 100 and 13 ms /
+  6.9 MB for 500; a place whose one radio is silent 0.6 ms / under
+  0.1 MB (24 h and 7 d alike); a place with one active radio 14 ms /
+  10 MB; `RADIO_CHECK` with 252 checks none heard 0.6 ms / 0.1 MB;
+  channel text 2.4 ms / 1.3 MB; a kind with no rows 0.3 ms. The most one
+  request can do is the scan limit: 87 ms / 67 MB allocated in all
+  (asked through the store for 100,000 packets; the API's limit is 500).
+  Detail by hash 0.5 ms.
+- `MeshPacketListening` is the test `ComputeMeshCheckResults` applies
+  before it calls a check missed, on the same constant
+  (`meshCheckListen`), from the packet's first copy instead of a send
+  time: covered whole by joined stretches, none that lost a record
+  overlapping. Absent or false is unknown.
+- **0015 ships with 0009 to 0014, in one deploy.** Its three indexes are
+  plain `CREATE INDEX` in the migration's transaction, which blocks a
+  table's writers while it builds. That is acceptable only because the
+  tables are empty then: `mesh_heard` (0010) and `mesh_checks` (0011) are
+  new, no release has run without 0015, and `heard`/`checks` are off. If
+  0010 ever ran alone with `heard` on, build the indexes by hand with
+  `CREATE INDEX CONCURRENTLY` first; the file's `IF NOT EXISTS` then
+  finds them. The runner applies each file in a transaction, so it cannot
+  run CONCURRENTLY itself.
+
+### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 to 0013, `mesh_checks.go`)
+
+A check is a test message a gateway radio sent (the `mesh.check` ingest
+stream stages it, like `mesh.heard`): id, sending radio's key, send time
+(unix ms, the relay's clock), the packet's hash and the channel's name. The
+text is never sent to the Grid. Both tables are kept for good: a few rows a
+day per radio.
+
+- **`ComputeMeshCheckResults` writes one result per check and receiver**,
+  on the maintenance tick, after the rollup and BEFORE the prune (a failure
+  skips the prune, like a failed rollup). Receivers are the radios with a
+  stretch of listening still held raw, never the check's sender (a radio
+  can hear a repeat of its own packet; that says nothing of a path).
+- **Unknown is not missed.** HEARD: the receiver has a `mesh_heard` row
+  with the hash from 2 s before the send to 10 minutes after (the first
+  copy gives hops, signal and delay). MISSED: no such row, AND its windows,
+  joined, cover the send through 60 s after it, AND no window of it
+  overlapping that minute reports lost records. Anything else is UNKNOWN:
+  not listening, a stretch that ended too soon, an incomplete record, or a
+  record that has not arrived. The API never counts unknown as undelivered.
+- **An outcome only moves up** (`outcome`: 0 unknown, 1 missed, 2 heard;
+  the upsert's `WHERE excluded.outcome > stored`). A stretch or record that
+  arrives late raises a result on a later tick; nothing lowers one. That,
+  and computing only checks sent at least a minute above the prune floor,
+  is why results stay as they were once the raw rows are gone. The cost: a
+  result written as MISSED stays MISSED if a later stretch shows the
+  receiver lost records then.
+- **Idempotent, and a packet is held once**: `InsertMeshChecks` is
+  `ON CONFLICT DO NOTHING` over the id AND the unique
+  `(sender, hash, sent_at)`, and says what each refused check was
+  (`MeshCheckInsert`): the same check again (`Same`), an id already held
+  for another sender or hash (`IDConflicts`), or a packet already held
+  under another id (`Replays`, a report replayed with new ids). The ingest
+  counts only new and same as accepted and warns of the other two. What is
+  held is never changed.
+- **The compute is a fixed number of statements a tick** and writes only
+  results that are new or raised: one read of the unsettled checks, one of
+  the windows, one join for every check's copies (`mesh_heard_hash`), one
+  of the results held, two batched upserts. It was one query and one upsert
+  per check and receiver: 14 s a tick at 30 radios and 24 a day (5,040
+  checks), now about 50 ms with nothing new and under a second for the
+  first run.
+- **`settled`**: a settled check is skipped. That is one sent less than a
+  minute above the prune floor (its raw record is no longer whole), or
+  more than 24 hours ago (`meshCheckSettleAfter`), settled in the run that
+  has just computed it. **Never settle on "every receiver heard it"**: the
+  receivers known at one tick are not all of them, and a bridge that hands
+  its record over a tick late then never got an outcome. The unsettled
+  list is a day of checks (perDay x radios), so the tick stays cheap. A
+  record that arrives more than a day late is not counted for the check:
+  it still goes into the hourly heard figures (the rollup takes late
+  records while the raw rows exist), so the two can differ for that hour.
+- **`echoed`: the sender's own radio recorded a repeat of its packet.**
+  Never a result and never published as reach (it says nothing of a path),
+  but kept: it is evidence that the hash the relay worked out is the hash
+  of the packet that went out.
+- **`heard_any`** (0013): another radio recorded the check. Set by the
+  compute, with `echoed` it is what the evidence query reads, so the API
+  does not search the results on every request.
+- **A sender nobody has ever heard has no share, from its first check**
+  (`MeshCheckSenderEvidence`). The check is looked for by a hash the relay
+  computes from what the firmware should build; a firmware that builds the
+  packet differently reads as every receiver missing every check, exactly
+  like a radio nobody can hear. Evidence is a check of the sender that was
+  heard by another radio or echoed, read **as of the asked window's end**,
+  not the server's clock (so a window that ended before the sender was
+  first recorded stays without a share however it is asked later; left so
+  on purpose): NEVER (none ever: no share, the MCP says the
+  misses are not evidence), STALE (some, none sent in the 30 days before:
+  the share IS given, because a link that worked and stopped is the outage
+  case and must read as missed), CURRENT. There is no minimum number of
+  checks for NEVER; the 8 of `MeshCheckSenderMinChecks` is only when the
+  maintenance tick starts warning (`MeshCheckUnheardSenders`,
+  `logUnverifiedCheckSenders`).
+- **`mesh_heard (hash)` is indexed in 0010**, with the table, not in 0012:
+  0010 to 0013 ship together, and an index built later would block on a
+  populated table.
+- **A forgotten radio's checks go with its record**
+  (`PurgeMeshHeardReceivers`): the checks it sent with every receiver's
+  result of them, and its own results as a receiver. A retired radio keeps
+  them, and the ingest takes no new check from either.
+- `GET /api/v1/mesh/delivery` reads them for `reach`
+  (`internal/gridapi/mesh_reach.go`): `MeshChecksBetween` for what each
+  sender sent, `MeshCheckResultsBetween` for the outcomes. A check with no
+  result row for a receiver counts as unknown there.
 
 No Tier 1 rollup here yet, deliberately: ~864 rows/day for nine nodes is 315k
 rows a year. `mesh_link_rollup` exists because the advert firehose is orders of
@@ -692,12 +1115,14 @@ either again; do not drop them (additive-only schema).
 `ErrNotFound` from point lookups (`GetEvent`, `GetPlace`) maps to HTTP 404 at the
 API layer — return it, don't invent a sentinel.
 
-## `burn_readings` — the one table an HTTP request writes
+## `burn_readings` — the first table an HTTP request writes
 
-Every other table here is written by the ingest scheduler. `burn_readings`
+Every other table here is written by the ingest scheduler (except the raw
+heard-packet tables, which follow the same staging pattern; see "What
+gateway radios heard"). `burn_readings`
 is written by the `burn.line` stream of the push-ingest endpoint
 (`internal/pushingest`), and it is the landing spot for a pushed burn-day
-reading. It is the only table an HTTP request writes: the sibling `mesh.repeater`
+reading. The sibling `mesh.repeater`
 stream buffers in memory instead, because it reports every few minutes whereas a
 burn line is called once a day and must survive a restart.
 

@@ -142,6 +142,9 @@ type reporter struct {
 	// run two processes (a telemetry monitor and a packet forwarder) on two
 	// cadences, and the one must not 429 the other.
 	lastAcceptedByStream map[string]time.Time
+	// heardHealth is the mesh.heard stream's own state: its attempts and
+	// errors never touch the fields above (see ingestHeard).
+	heardHealth StreamHealth
 }
 
 // Registry authenticates reporters and holds the buffered reports between the
@@ -171,6 +174,17 @@ type Registry struct {
 	// WithBurnAccepted). Must not block.
 	burnAccepted func()
 
+	// heard is the store the mesh.heard stream stages rows in (WithMeshHeard)
+	// and heardRetired the radios whose records are dropped.
+	heard        HeardStore
+	heardRetired map[string]bool
+	// heardMaxAge is how long ago a stretch may have ended and still be
+	// taken (the raw retention less a day).
+	heardMaxAge time.Duration
+	// checks is the store the mesh.check stream stages rows in
+	// (WithMeshChecks).
+	checks CheckStore
+
 	// mesh holds the latest full set per reporter: reporterID -> nodeID -> report.
 	// A report REPLACES its reporter's map wholesale, because a report is that
 	// reporter's complete current set — the same contract PollResult.Events has
@@ -192,6 +206,12 @@ type Registry struct {
 // Option configures a Registry at construction. Variadic so a stream that needs
 // a collaborator can be wired without changing every call site.
 type Option func(*Registry)
+
+// WithClock replaces the registry's clock (the rate limits, the stamps on
+// what it stages). For tests that drive time.
+func WithClock(now func() time.Time) Option {
+	return func(r *Registry) { r.now = now }
+}
 
 // WithBurnLines enables the burn.line stream, staging readings in st and
 // accepting only the given line ids. Without it the stream still routes (so a

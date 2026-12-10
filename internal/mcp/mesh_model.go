@@ -194,7 +194,11 @@ func (n meshNode) monitorReadNote(now time.Time) string {
 		return ""
 	}
 	read := parseTime(n.Admin["lastSuccessAt"])
-	return fmt.Sprintf(" A monitor read it %s ago, so it is powered and answering; this is about what reaches the Grid.", ageText(now.Sub(read)))
+	verb := "read"
+	if how, _ := n.Admin["how"].(string); how != "" {
+		verb = "reached"
+	}
+	return fmt.Sprintf(" A monitor %s it %s ago, so it is powered and answering; this is about what reaches the Grid.", verb, ageText(now.Sub(read)))
 }
 
 func (n meshNode) activityState(now time.Time) string {
@@ -303,6 +307,13 @@ func (n meshNode) battery() (volts float64, at time.Time, ok bool) {
 		return 0, time.Time{}, false
 	}
 	at = parseTime(n.Admin["lastSuccessAt"])
+	if how, _ := n.Admin["how"].(string); how == "alive" {
+		// The node answered then and nothing was read: the voltage is at
+		// least as old as the last read.
+		// With no read time stated, its age is not known: not current.
+		at = parseTime(n.Admin["readAt"])
+		return v, at, !at.IsZero()
+	}
 	if at.IsZero() {
 		at = parseTime(n.Admin["reportedAt"])
 	}
@@ -360,7 +371,16 @@ func (n meshNode) monitor(now time.Time, names func(key string) string) map[stri
 	if r, _ := n.Admin["reporterId"].(string); r != "" {
 		m["by"] = r
 	}
-	if read := parseTime(n.Admin["lastSuccessAt"]); !read.IsZero() {
+	read := parseTime(n.Admin["lastSuccessAt"])
+	if how, _ := n.Admin["how"].(string); how != "" {
+		// The monitor reached the node then without reading its status.
+		if !read.IsZero() {
+			m["last_reached_at"] = stamp(read)
+			m["last_reached_ago"] = ageText(now.Sub(read))
+		}
+		read = parseTime(n.Admin["readAt"])
+	}
+	if !read.IsZero() {
 		m["last_read_at"] = stamp(read)
 		m["last_read_ago"] = ageText(now.Sub(read))
 	} else {
@@ -393,7 +413,27 @@ func (n meshNode) reading(now time.Time) map[string]interface{} {
 	if at.IsZero() {
 		at = parseTime(n.Admin["reportedAt"])
 	}
-	if !at.IsZero() {
+	how, _ := n.Admin["how"].(string)
+	switch {
+	case at.IsZero():
+	case how != "":
+		// The monitor reached the node then without reading its status: the
+		// values below are older, by an amount the Grid does not know.
+		out["reached_at"] = stamp(at)
+		out["reached_ago"] = ageText(now.Sub(at))
+		out["is_current"] = false
+		note := "The monitor last reached the node " + ageText(now.Sub(at)) + " ago without reading its status " +
+			"(the node " + map[string]string{"push": "sent telemetry by itself", "alive": "answered a request"}[how] + "). "
+		if read := parseTime(n.Admin["readAt"]); !read.IsZero() {
+			out["read_at"] = stamp(read)
+			out["read_ago"] = ageText(now.Sub(read))
+			note += "The counters and radio values are from its last full read, " + ageText(now.Sub(read)) +
+				" ago; the battery and temperature are from that read or from something the node sent since."
+		} else {
+			note += "The values are from an earlier read; when is not known here."
+		}
+		out["note"] = note
+	default:
 		out["read_at"] = stamp(at)
 		out["read_ago"] = ageText(now.Sub(at))
 		out["is_current"] = now.Sub(at) <= readingCurrentWithin

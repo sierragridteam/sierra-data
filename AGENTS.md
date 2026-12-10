@@ -203,9 +203,11 @@ curl -s http://localhost:8181/api/v1/events?layer=road_incident | jq .
 - **One write endpoint, and only one**: `POST /api/v1/ingest/{stream}`
   (`internal/pushingest`) — the sole authenticated route (bearer token per
   reporter, hash-only in config). Streams today: `mesh.repeater` (operator
-  repeater telemetry) and `burn.line` (county burn-day readings). Neither writes
-  events: mesh buffers in memory, burn stages a store row, and the ingest
-  scheduler remains the only writer of events. It stays browser-unreachable
+  repeater telemetry), `mesh.packet` (forwarded adverts), `burn.line` (county
+  burn-day readings), `mesh.heard` (what the relay's gateway radios
+  received) and `mesh.check` (the radio checks those radios sent). None
+  writes events: mesh buffers in memory, burn and heard stage
+  store rows, and the ingest scheduler remains the only writer of events. It stays browser-unreachable
   cross-origin because `corsAllowMethods: [GET]` denies the POST preflight.
   Do not add POST to that list.
 - **CORS is open**: `corsOrigins: ["*"]` in `prefab.yaml` emits a literal
@@ -737,7 +739,11 @@ gateway's `EmitUnpopulated` marshaler.
   one-fetch place rollup — `mode` (QUIET/WATCH/ACTIVE), a cross-layer `summary`,
   per-`domains[]` status (`fire`/`evacuation`/`weather`/`roads`/`seismic`/`power`,
   plus `comms` when the MeshCore source is enabled), `topEvents`, and a `sources[]`
-  health sidecar. Mesh-node presence (`MESH`) is ambient `INFO` state: it is
+  health sidecar. The `comms` domain also carries `meshHeard`, the best and
+  worst share heard among the place's gateway radios over the last 24 whole
+  hours (`null` when unknown; it moves nothing else; cached 60 s per place
+  in the `Service`'s `heard`, by the injected clock, and not cleared when
+  `heardForget` changes: a minute is shorter than the purge's own tick). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
   excluded from `totalActive`/`severityCounts`/`topEvents`/`mode` (like baseline
   conditions) and appears only in the `comms` domain.
 - `GET /api/v1/places/{place}/map/{layer}.geojson` - hand-built, one RFC 7946
@@ -757,6 +763,34 @@ gateway's `EmitUnpopulated` marshaler.
   See `docs/design/hazard-aggregation-design.md` and `internal/hazards/AGENTS.md`.
   Two more layers are served by `gridapi` itself: `mesh_link` (relay topology,
   `internal/gridapi/mesh.go`; the same links as the hand-built JSON routes
+  `GET /api/v1/mesh/delivery` (proto RPC `GetMeshDelivery`,
+  `internal/gridapi/mesh_delivery.go`: from `mesh_heard_hourly`, the share
+  each gateway radio heard of what the OTHER receivers heard while it was
+  listening, and per place the best and worst of its radios, never one
+  number; a radio that was not listening has no bucket, one with nobody to
+  compare with (under 20 packets from the others, `minComparedPackets`) a
+  null share, never a zero or a one; `activity[].origin` splits each
+  bucket's flood packets by where they were first repeated or heard, an
+  inference that can be wrong either way and is never the sender, with
+  `unknown` explicit and `null` while a bucket is not classed
+  (`mesh_heard_origin_hourly`; "via SIERRA" is a node a monitor read in
+  the last 7 days or one in `grid.meshcore.sierraNodes`; SIERRA's radio
+  checks are left out of the activity counts); only whole hours the rollup has passed
+  are answered or named; a town is scoped by radius, and a radio
+  with no mesh event is never listed),
+  `GET /api/v1/mesh/packets` and `/mesh/packets/{hash}` (proto RPCs
+  `ListMeshPackets`, `GetMeshPacket`, `internal/gridapi/mesh_packets.go`:
+  single BROADCAST packets out of the raw `mesh_heard` rows, so only the
+  raw retention, and for one packet each listed radio's copy, its path by
+  key prefix, the radios that were listening and have no copy and the
+  ones nothing can be said about; a packet is the copies of a hash up to
+  ten minutes after the first, reach's bound; every filter is an index
+  walk, a request reads at most `store.MeshPacketScanLimit` records and
+  runs under a 5 s deadline, the list pages by `nextBefore`, and a hash
+  with more than `store.MeshPacketHashCap` records is shown in ten-minute
+  pieces marked `copiesCapped`, never read whole; a packet addressed to one node is never
+  listed or returned and its hash gets the 404 of an unknown one; no
+  content, no sender),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
   nodes, `internal/gridapi/mesh_path.go`) and `camera` (Caltrans traffic cameras,
@@ -916,6 +950,287 @@ readings until its next cycle (a node missing from a report loses its
 telemetry on the Grid). The relay records every check
 (`meshbridge admin repeaters` shows each gateway's last 24h). Outcomes go back to the registry
 (`RecordRepeaterPoll`) so hosts and admins see the last read and problem.
+With `meshRelay.telemetry.repeaterPush` (off; `push.go`) a repeater shared
+with a read-only or admin password on firmware 1.19 is asked to send its
+voltage and temperature changes by itself, and is then polled less: a
+renewal every 55 minutes with no login, the status with every second one,
+and every 30 minutes only a check that the subscribing gateway is still
+there (`Relay.GatewayUsable`, nothing sent). Anything else is polled as
+before. The report says what each success was (`how`: a read, `push`,
+`alive`) and lists the last hour's pushes (`pushes`), which the Grid
+archives once each in `mesh_pushed_readings` (`internal/store/AGENTS.md`). The setting also makes the relay keep
+what gateways' radios hear while unleased (`Listen: ["pushes"]`), which is
+how a push arrives.
+**Heard packets** (`internal/relayheard`, `meshRelay.telemetry.heard`, off
+until hosts have been told): the relay asks bridges for a record of every
+packet their radio receives while nobody uses the gateway (`Listen:
+["heard"]`) and forwards the records to the Grid's `mesh.heard` stream with
+the same ingest token. A record is which packet, its route, hops, path and
+signal; never a payload. The rules:
+
+- **Excluded hosts never leave the relay.** An excluded gateway's records,
+  and those of any gateway pinning the same radio (`relaytelemetry.Excluded`,
+  the poller's own sets), are acknowledged and dropped. Which radios the
+  excluded gateways pin comes from the gateway list, re-read before every
+  post, and it **fails closed**: before the first read nothing is taken
+  (except from a gateway excluded by name, which is dropped from the config
+  alone), and while a read fails or hangs (bounded, 5 s) nothing is posted;
+  the queue fills and `Heard` refuses. A report is only posted on a list
+  whose read BEGAN in that step: a read that timed out and answers later
+  tells who was excluded when it began, so its answer is thrown away and the
+  list read again. A read that never returns is parked after three timeouts
+  and a fresh one started; only one is ever parked, so two stuck reads stop
+  posting (logged at every step) until one returns. Excluding a gateway
+  later does not reach records the Grid already holds: add the radio's key
+  to `grid.meshcore.heardForget` on the Grid, which deletes its raw and
+  hourly rows and drops what still arrives. Without that the raw rows age
+  out (7 days) and the hourly counts stay, and stay PUBLISHED: the radio is
+  still listed by `GET /api/v1/mesh/delivery` with every hour it has on
+  record. Excluding a gateway on the relay unpublishes nothing; only
+  `heardForget` does. Even then, hours older than the raw retention keep
+  what the radio contributed to the OTHER receivers' comparison counts
+  (`others_packets`, `other_receivers`) and to the network-wide counts
+  (`network_messages`, and the origin classes in
+  `mesh_heard_origin_hourly`), which name nobody. `grid.meshcore.retired` is NOT
+  the tool: it stops new records and keeps the history, like everything
+  else about a retired node.
+- **Single packets are published, broadcasts only
+  (`GET /api/v1/mesh/packets`).** What is shown of a packet is what any
+  radio in range receives without a key: its hash, its kind, the key
+  prefixes of the repeaters on its path, and when and how strongly each
+  listed gateway radio received it. Never its payload (not held), never a
+  sender (not held; a path starts at the first repeater, and the code
+  never infers one), with one exception: a radio check's sender is
+  SIERRA's own gateway radio. **A packet addressed to one node is never
+  shown one by one**, by list or by hash: direct text, request, response,
+  ack, returned path, trace, and every payload type not on the allowlist
+  `store.MeshKindIsBroadcast` (advert, channel text, channel data). The
+  filter is in the SQL of both store reads, and the 404 for such a hash is
+  the 404 for an unknown one (`TestGetMeshPacketNeverReturnsADirectPacket`):
+  a timed list of when two radios exchanged packets is a record of who
+  talks to whom, and "this hash exists but is private" would confirm one.
+  Adding a kind to the allowlist is a privacy decision for the user, not
+  a code cleanup. A hop is named from what the public events route serves,
+  no more and no fewer (decided in review, 2026-12-10, reversing an
+  earlier exclusion the same day): the meshcore events that are ACTIVE or
+  EXPIRED. A node whose event is resolved (what retiring one does) or
+  unreadable is not a candidate, so a prefix only it carries reads as one
+  nobody carries (`candidates: 0`). `heardForget` is NOT a reason to leave
+  a node out of naming: it removes a radio's record as a RECEIVER, and on
+  other radios' paths the node is a catalogued repeater like any other,
+  named and counted, so the counts never contradict public data
+  (`TestMeshPacketHopsAreNamedFromServedEvents`). A hosts' note: each copy also says that gateway radio
+  was on and idle at that second, which the hourly buckets already said
+  by the hour.
+- **What the public route says about a host's gateway, which hosts must
+  be told before `heard` is turned on.** `GET /api/v1/mesh/delivery` lists
+  each gateway radio by its node (name, key, and its position if it shares
+  one) with a bucket for every hour it was listening. A record is only
+  kept while nobody is using the gateway, so those hours are also the
+  hours the gateway was powered, online and idle, and the gaps are when it
+  was off, offline or in use: a daily pattern of someone's house. With one
+  gateway radio listening in an hour, that hour's `firstHand` counts
+  (`activity[].origin`) are the packets sent within radio range of that
+  one radio, hour by hour, split into channel text, direct text and the
+  rest: how much is transmitted near that house, though never by whom.
+  Neither is hidden or coarsened today (no minimum number of receivers per
+  hour, no daily-only publication); that is a product decision still open.
+  Excluding a gateway on the relay stops new records, and
+  `grid.meshcore.heardForget` removes the radio's own rows, but not the
+  network-wide counts of hours already frozen.
+- The receiver is its radio's key; no gateway name is sent or logged. Logs
+  carry counts only.
+- `Listener.Heard` runs on the bridge socket's goroutine, so it only queues
+  (2,000 messages). A full queue returns an error, the relay does not
+  acknowledge and the bridge resends: that is the back-pressure. `Heard`
+  also returns an error whenever the forwarder is not running (before
+  `Run`, once it is told to stop, after it returns, and while its loop is
+  down after a panic: `Run` logs the panic and starts the loop again after
+  5 s, doubling to 5 min, with the queue as it was), so nothing is
+  acknowledged that nobody will post.
+- A message the Grid could never take (the limits in `internal/meshheard`,
+  which both ends read: seq past int64, boot, records a message, stretch,
+  lost) is acknowledged and dropped at the door, counted.
+- **A refusal never drops a message.** The Grid does not refuse a
+  `mesh.heard` report because of a message in it: it skips a bad one with a
+  warning and answers 202, also when every message was skipped, and a 202
+  settles the whole report. So a 400 or 422 means the envelope or the
+  server (a schema version the two disagree on, a Grid without the stream,
+  a proxy), and the forwarder keeps the report whole, backs off (to 10 min)
+  and logs the Grid's reason and the counts. It halved such a report once,
+  to find "the bad message", and a wrong schema version emptied a full
+  queue one message at a time. Only a 413 halves: the Grid answers it for a
+  report over a count or size limit (too many messages or records, a body
+  too large), and its own limit can be below the forwarder's report size
+  (`grid.ingest.maxItems` under 180), which as a 400 would hold the queue
+  for good. A report of ONE message answered 413 is kept when the message
+  is within the shared size rules (its records, and
+  `meshheard.MaxMessageBytes` encoded): then the 413 is not about the
+  message (a proxy, a body limit below one message) and the next would be
+  answered the same. Only a lone message over those rules is dropped, which
+  the check at the door rules out.
+  Anything else (429, 5xx, 401/403/404, no answer) keeps the report too.
+- It posts every 10 s; the Grid limits this stream to one report per 5 s
+  whatever the reporter's `minInterval` (`meshheard.MinInterval`).
+- **What can still be lost:** the queue is memory. On a stop the forwarder
+  has ONE deadline of 8 s from the stop signal itself, for the gateway read
+  and the posting together: a step that is reading the gateway list when
+  the signal comes gives up on the read at once (it is left pending, and
+  waited for inside the deadline), so `Run` returns within those 8 s
+  whatever it was doing, inside the 10 s the relay waits for its workers. It waits out the Grid's 5 s limit when the wait
+  fits, so it sends one report of up to 180 messages (ten seconds' worth,
+  normally everything), two at most; it does not empty a long queue. Any
+  answer but a 202 or a rate limit ends it at once.
+  Whatever is still queued when the process ends was acknowledged to its
+  bridge and is gone: everything queued on a crash or kill, and on a clean
+  stop whatever did not fit in those seconds, which after a Grid outage is
+  most of a full queue.
+
+**Radio checks** (`internal/relaychecks`, `meshRelay.telemetry.checks`,
+**off, and it stays off until hosts have agreed to their radios
+transmitting for SIERRA**): each paired gateway's radio sends a short
+message on a hashtag channel (`#sierra-test`) `perDay` times a day (4 a day
+while we verify it; 1 a day is the intended baseline), and
+the relay reports each one sent to the Grid's `mesh.check` stream: check id,
+sending radio's key, time, packet hash, never the text. The Grid matches the
+hash with what the other radios recorded (`mesh.heard`, so checks without
+`heard` measure nothing) and publishes `reach` on `GET /api/v1/mesh/delivery`.
+This is the one thing the relay does that transmits from a host's radio on
+a schedule and writes to a host's node (a channel slot, for the moment of
+the send). Enabled without `heard` is a startup error. The rules:
+
+- **Background priority, and no catching up.** `Relay.SendChannelCheck`
+  takes a background lease: a gateway in use is `ErrBusy`, a paused or
+  offline one an `UnavailableError`, and that send is skipped. A send is
+  tried once, within a minute of when it is due; one due before the
+  scheduler first saw the radio (a restart, a gateway just paired) or that
+  the loop reached late is skipped too. So a restart, an outage or a long
+  lease never ends in a burst.
+- **Exclusions are the poller's** (`relaytelemetry.Excluded`): an excluded
+  gateway never sends, through any gateway pinning its radio, and a check
+  its radio sent before it was excluded is dropped before the next report.
+  The gateway list is read every step; if it cannot be read nothing is sent
+  or reported.
+- **A radio's minute comes from its key alone** (`Offset`): a whole number
+  of 2-minute places into the cycle (24 h / `perDay`), the same whoever
+  else is paired. It used to depend on the set of radios, and a gateway
+  paired mid-cycle shifted another radio's place past the clock again: one
+  radio sent twice in a period. Two radios whose keys give the same place
+  **take turns** (`turn`, by cycle number), each sending half as often;
+  nothing is shifted. About one deployment in four has such a pair at 10
+  radios and 4 a day. And whatever the schedule says, a radio asked to send
+  less than half a period ago is skipped (the last send is in the saved
+  state, so a restart or a changed `perDay` cannot double up).
+- **The text names nobody**: `sierra check <16 hex>` (the id is 64 random
+  bits). The node puts its own advertised name in front, as on any channel
+  message; the hashtag channel's key derives from its name, so anyone can
+  read it.
+- **What is left on a host's radio is a setting, `checks.keepChannel`, and
+  both answers cost the host something.** Under the one lease the channel
+  is found (a host that has it, by key, is used and never written) or
+  written to an EMPTY slot, and the message is sent. A slot in use is never
+  written; a node with no empty slot sends no checks (logged once). Then:
+  `false` (transient, the default) writes the slot back to empty: two
+  channel writes per check, and the firmware answers every
+  `CMD_SET_CHANNEL` by deleting and rewriting the node's whole channel file
+  (`saveChannels`), so a reset mid-write can lose the host's channels.
+  `true` (resident) leaves it: one rewrite for the write and one the day
+  it is removed, but the firmware then
+  decrypts every other gateway's check into the host's 16-entry offline
+  queue ((N-1) x perDay a day, evicting the host's own unread channel
+  messages when full) and pushes `MSG_WAITING` to their app. Which is the
+  lesser harm is the user's call; do not change the default without it.
+  `prefab.yaml` states both costs.
+- **A channel we put on a radio is owed a removal, never forgotten**
+  (`Remover`, `remover.go`). The debt (radio, gateway, slot, whether the
+  write was answered, whether it was kept on purpose) is saved in relay.db
+  (settings key `sierra_checks`) BEFORE the channel is written, via
+  `ChannelCheckRequest.WillAdd`; if it cannot be saved nothing is written
+  or sent. Rules the tests hold:
+  - **Memory is the truth, the disk follows.** A debt leaves memory only
+    on a clear the node answered or a read showing the slot does not hold
+    the channel. A debt is updated in place, never dropped and re-added. A
+    failed save keeps memory as it is and is retried every pass
+    (`TestOwedRemovalSurvivesAnyOneFailedWrite` fails each write in turn).
+  - A debt that is not a kept channel is paid before anything else on every
+    step, retried every minute, on whichever gateway has that radio now
+    (`RemoveChannel` refuses another node), and the radio sends nothing
+    meanwhile. A kept channel's debt stays, and is paid when it stops
+    applying: `keepChannel` false, the gateway excluded, another channel,
+    or checks off. **Turning checks off or excluding the gateway cancels
+    sends, never a removal**: with checks off `cmd/mesh-relay` builds no
+    scheduler (`buildChecks`) and runs only the `Remover`, which returns
+    once nothing is owed and the disk says so.
+  - **Confirmed is saved when the node answers the write, before the
+    send** (`ChannelCheckRequest.DidAdd`, `Remover.confirm`): a process
+    that dies mid-send comes back knowing the channel is ours. If that
+    save fails the channel is taken off and nothing is sent.
+  - **A write the node never answered is only read, never cleared.** If the
+    slot then holds the channel, nothing tells our write from one the host
+    made since: it is left, the debt is dropped, and a warning says to tell
+    the host. Only the node's "no such slot" answer counts as "not there".
+  - **A confirmed debt is cleared on trust for one period only**
+    (`TrustUntil`: the write, or a keepChannel send that found the channel
+    in its slot, plus a period). Past it the removal only reads, as for an
+    unconfirmed write. The window that stays open: a host who deletes ours
+    and adds the same hashtag channel in the same slot within a period has
+    theirs cleared; nothing on the node tells them apart.
+  - **A host who deletes a kept channel has said no** (`Declined` in the
+    saved state): found when a keepChannel send would have to write the
+    channel while a confirmed kept debt exists. Nothing is written, the
+    debt is dropped, the radio sends no checks, until its gateway is named
+    in `checks.retry` (the mark is removed once at start). In transient
+    mode a channel that vanished is just a paid debt.
+  - A pass of removals has ONE budget for all of them (`removeBudget` 20
+    s; a removal gets what is left, at most 15 s; least recently tried
+    first) so the sends after it keep inside `sendGrace`. Any debt whose
+    channel was not seen in place for 30 days is dropped with an error
+    log, tried or not (a kept channel on a radio that stopped sending is
+    never tried).
+- **Radios on one place take turns by send and by day** (`turn`): the
+  send's number within its UTC day plus the day number, so quiet hours over
+  fixed hours cannot silence one radio for good.
+- **Only a send the node answered is reported.** The packet hash is worked
+  out by the relay (the node answers a send with OK only) from the node
+  name's RAW bytes (`SelfInfo.RawName`; the cleaned-up name gave a hash no
+  receiver reports when the firmware had cut the name mid-character), and
+  the time is read by the relay just before the send command. It is empty
+  on every error. A send whose command went out and whose answer never came
+  (`MaybeSent`: a timeout, a lease taken after it) is NOT reported: had it
+  not gone out, every listening receiver would get a miss that never
+  happened, while leaving a check out costs one sample and biases nothing.
+  It is logged as "may have been sent" with its id, and counts as
+  a send for the half-period rule.
+- **A log line names a gateway or a radio, never both, and never a packet
+  hash.** Published telemetry can tie a radio's key to a place; the
+  gateway's name is the host's. A line that concerns a gateway says the
+  gateway's name only, as the relay's own logs do; a line with no gateway
+  to name gives the first 8 hex of the radio's key. A check's hash would
+  let anyone holding the logs find the packet in every receiver's record.
+- **A wrong hash would read as 0% delivered, so the Grid watches for it.**
+  Every reach row has `senderEvidence`: a sender none of whose checks any
+  radio has ever recorded, its own included, has no share from its first
+  check, and the maintenance tick warns about one with 8 such checks (see
+  `internal/store/AGENTS.md`).
+- **Airtime** (from the LoRa formula, not measured): about 55 bytes with a
+  short node name (up to 85 with a 31-byte one), 0.2 s
+  at SF7/62.5 kHz to 0.6 s at SF11/250 kHz, so 1 to 2.5 s a day per
+  gateway radio at 4 a day; each repeater that carries the flood sends it
+  once more. `prefab.yaml` has the sum for the whole mesh.
+- Reports wait in memory (200 at most, 5 days) and are posted each minute
+  until a 202; a stop makes one last attempt. Lost on a crash: the checks
+  sent and not yet reported, which then count for nothing.
+- **Not tried on a radio.** The packet hash and the hashtag key are derived
+  from the MeshCore source (`companion-v1.19.0`) and its documented test
+  vector, in sierra-meshrelay (`meshproto/grouptext.go`). If a firmware
+  builds the packet differently, every check reads as missed or unknown
+  for every receiver: look for that before believing a mesh-wide miss.
+
+The relay has ONE listener (`listener` in `cmd/mesh-relay/main.go`) routing
+pushes to the poller and heard records to the forwarder; the forwarder
+stops with the poller. On the Grid: `internal/pushingest/heard.go` and
+"What gateway radios heard" in `internal/store/AGENTS.md`.
+
 The key must stay stable across deploys: a new one makes every stored
 password unreadable. Each check also exports the repeater's last signed advert
 from the gateway's node; the poller forwards new ones on `mesh.packet` (no

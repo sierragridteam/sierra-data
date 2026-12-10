@@ -70,6 +70,18 @@ type MeshNodeReport struct {
 	// ReadVia is the gateway nodes (lowercased hex keys or prefixes) the
 	// monitor says it has read this node through. Empty when it states none.
 	ReadVia []string
+
+	// Pushed is what the node sent the monitor by itself lately (the report
+	// repeats them for a while; the archive stores each once).
+	Pushed []PushedReading
+}
+
+// PushedReading is one telemetry push from a node, as its monitor received
+// it. A value is nil when that push did not carry it.
+type PushedReading struct {
+	At           time.Time
+	BatteryVolts *float64
+	TemperatureC *float64
 }
 
 // MeshSnapshot is what the normalizer reads each tick.
@@ -164,7 +176,34 @@ type meshRepeaterIn struct {
 	// Via is the one of them that took THIS reading (the read at
 	// last_success). Optional, like read_via.
 	Via string `json:"via"`
+	// How says what last_success was when it was not a read of the node's
+	// status: "push", the node sent telemetry by itself, or "alive", the
+	// node answered the monitor without being read. Either way the entry's
+	// values are the latest the monitor has, not a read at last_success.
+	// Optional; absent or empty is a read.
+	How string `json:"how"`
+	// ReadAt is when the status the entry's values come from was read, for
+	// an entry whose how says last_success was something else (unix
+	// seconds). Optional; without it such an entry's values have no known
+	// time and are never preferred over, or archived as, a read.
+	ReadAt *int64 `json:"read_at"`
+	// Pushes is what the node sent by itself lately. Optional. Repeating one
+	// in later reports is harmless and expected: the next report may be the
+	// first to get through.
+	Pushes []meshPushIn `json:"pushes"`
 }
+
+type meshPushIn struct {
+	At             *int64   `json:"at"`
+	BatteryVoltage *float64 `json:"battery_voltage"`
+	TemperatureC   *float64 `json:"temperature_c"`
+}
+
+// maxPushes bounds the pushed readings one entry may carry.
+const maxPushes = 32
+
+// maxPushAge is how old a pushed reading may be when it is reported.
+const maxPushAge = 24 * time.Hour
 
 // ingestMesh parses, validates and buffers one mesh.repeater report. It returns
 // the number of accepted and rejected nodes plus per-node warnings; a malformed
@@ -226,6 +265,36 @@ func (r *Registry) ingestMesh(_ context.Context, rep *reporter, body []byte, max
 		if !nr.LastSuccess.IsZero() && hasAnyMetric(in) {
 			nr.Telemetry = adminProto(in, nr)
 			nr.Telemetry.Via = last
+			switch how := strings.ToLower(strings.TrimSpace(in.How)); how {
+			case "":
+				nr.Telemetry.ReadAt = nr.Telemetry.LastSuccessAt
+			case HowPush, HowAlive:
+				nr.Telemetry.How = how
+				if at := clampPast(unixOrZero(in.ReadAt), nr.LastSuccess); !at.IsZero() {
+					nr.Telemetry.ReadAt = timestamppb.New(at)
+				}
+			default:
+				nr.Telemetry.ReadAt = nr.Telemetry.LastSuccessAt
+				warnings = append(warnings, fmt.Sprintf("repeaters[%d]: how %q is not \"push\" or \"alive\"; taken as a read", i, in.How))
+			}
+		}
+		badPushes := 0
+		for _, pi := range in.Pushes {
+			// A time ahead of ours is left for a later report, when it has
+			// passed: clamping it to now would store the push again under
+			// each report's time. One older than a day is not recent.
+			at := unixOrZero(pi.At)
+			if at.IsZero() || at.After(now) || now.Sub(at) > maxPushAge ||
+				(pi.BatteryVoltage == nil && pi.TemperatureC == nil) || len(nr.Pushed) >= maxPushes {
+				badPushes++
+				continue
+			}
+			nr.Pushed = append(nr.Pushed, PushedReading{At: at, BatteryVolts: pi.BatteryVoltage, TemperatureC: pi.TemperatureC})
+		}
+		if badPushes > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"repeaters[%d]: %d pushes entries have no at, an at ahead of this server's clock or over a day old, no value, or exceed the limit of %d; ignored",
+				i, badPushes, maxPushes))
 		}
 		all := in.ReadVia
 		if last != "" {
@@ -368,6 +437,12 @@ func int32Value(v *int32) *wrapperspb.Int32Value {
 	}
 	return wrapperspb.Int32(*v)
 }
+
+// What a report's how may say (MeshAdminTelemetry.how).
+const (
+	HowPush  = "push"
+	HowAlive = "alive"
+)
 
 // maxReadVia bounds the gateways one node's report may name.
 const maxReadVia = 16

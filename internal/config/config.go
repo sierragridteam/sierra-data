@@ -167,6 +167,59 @@ type MeshRelayTelemetryConfig struct {
 	// RepeaterHibernateAfter is how many cycles a repeater can go unread,
 	// with nothing else reporting it alive, before it's polled daily.
 	RepeaterHibernateAfter int `koanf:"repeaterHibernateAfter"`
+	// RepeaterPush asks shared repeaters that allow it (a read-only or
+	// admin password, firmware 1.19) to report voltage and temperature
+	// changes by themselves, and polls those less. It makes the relay ask
+	// bridges for what their node sends while nobody is using the gateway.
+	RepeaterPush bool `koanf:"repeaterPush"`
+	// Heard asks bridges for a record of every packet their radio receives
+	// while nobody is using the gateway, and forwards the records to the
+	// Grid's mesh.heard stream (internal/relayheard): which packet, hops,
+	// path and signal, never content, the receiver named by its radio only,
+	// ExcludeGateways left out. Off until hosts have been told.
+	Heard bool `koanf:"heard"`
+	// Checks has each gateway's radio send a few short test messages a day
+	// (internal/relaychecks). Off by default, and it stays off until hosts
+	// have agreed to their radios transmitting for SIERRA.
+	Checks MeshRelayChecksConfig `koanf:"checks"`
+}
+
+// MeshRelayChecksConfig is meshRelay.telemetry.checks: radio checks, the
+// one thing here that TRANSMITS from a host's radio on a schedule. Each
+// paired, non-excluded gateway's radio sends PerDay short messages a day
+// on a hashtag channel, at background priority (a gateway in use, paused
+// or offline skips that send), and the relay tells the Grid each one sent
+// (the mesh.check stream) so it can say which other gateway radios
+// received it. Needs Heard on to be of any use: the receivers' records are
+// what a check is matched with.
+type MeshRelayChecksConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// Channel is the hashtag channel, "#" included ("#sierra-test" when
+	// empty). Its key derives from its name, so anyone can read it; the
+	// message is a fixed prefix and a random id. It is added to a node
+	// only into a free channel slot.
+	Channel string `koanf:"channel"`
+	// KeepChannel chooses what happens to the channel on a node that did
+	// not have it. false (transient): written for each send and taken off
+	// again, two rewrites of the node's channel file per check. true
+	// (resident): written once and left, and the node then takes in every
+	// other gateway's checks as channel messages. Either way it is removed
+	// when checks stop for that radio. prefab.yaml has both costs.
+	KeepChannel bool `koanf:"keepChannel"`
+	// Retry names gateways whose radio is tried again after its host
+	// deleted a kept channel: the relay's saved "declined" mark for it is
+	// removed once when the relay starts.
+	Retry []string `koanf:"retry"`
+	// PerDay is how many checks each radio sends a day (4 when 0; at most 24).
+	// 4 a day while we verify it; 1 a day is the intended baseline.
+	PerDay int `koanf:"perDay"`
+	// QuietStart and QuietEnd ("HH:MM", in TimeZone) bound a daily stretch
+	// in which nothing is sent; it may cross midnight. Both empty: none.
+	QuietStart string `koanf:"quietStart"`
+	QuietEnd   string `koanf:"quietEnd"`
+	// TimeZone is the IANA zone the quiet hours are read in
+	// ("America/Los_Angeles" when empty).
+	TimeZone string `koanf:"timeZone"`
 }
 
 // Enabled reports whether the poller has everything it needs to run.
@@ -746,6 +799,14 @@ type MeshcoreConfig struct {
 	// for nine nodes a year costs tens of megabytes, which is why the default is
 	// generous.
 	TelemetryRetention time.Duration `koanf:"telemetryRetention"`
+	// HeardRetention caps the age of the raw heard-packet rows (mesh_heard,
+	// mesh_heard_windows: what gateway radios received, from the mesh.heard
+	// stream). Defaults to 7 days. The hourly record made from them
+	// (mesh_heard_hourly) is never pruned. A stretch that ended within a
+	// day of this is refused at ingest, and an hour the prune has reached
+	// is never recomputed, also after this is raised. Under 48 hours is a
+	// startup error (HeardRetentionChecked).
+	HeardRetention time.Duration `koanf:"heardRetention"`
 	// SilenceAfter is how long a connected broker may carry no message at all
 	// before the `meshcore` source is reported as failing (and its sweep held
 	// off). The subscription is the global firehose — several messages a second
@@ -784,6 +845,45 @@ type MeshcoreConfig struct {
 	// brings it back until the entry is removed. See "Retired nodes" in
 	// internal/ingest/AGENTS.md.
 	Retired []MeshcoreRetiredNode `koanf:"retired"`
+	// HeardForget lists radios (full public keys) whose heard-packet record
+	// is removed and no longer taken: a gateway host who asks for what their
+	// radio heard to be deleted. The mesh maintenance tick deletes the
+	// radio's raw and hourly rows (store PurgeMeshHeardReceivers) and the
+	// mesh.heard stream drops its new records. Unlike Retired it deletes
+	// history, and it is about the radio as a RECEIVER only: its node event
+	// is untouched. Empty by default. The relay should exclude the gateway
+	// too (meshRelay.telemetry.excludeGateways): otherwise it keeps sending
+	// the radio's records, which are dropped here, and logs a warning for
+	// every report that carried one.
+	HeardForget []string `koanf:"heardForget"`
+	// SierraNodes lists nodes (full public keys) to count as SIERRA's in the
+	// heard packets' origin split (/api/v1/mesh/delivery, activity[].origin)
+	// besides the ones a monitor reads. A flooded packet is "via SIERRA"
+	// when the first repeater on its path is listed here or is an ACTIVE
+	// node an operator monitor read in the last 7 days; any other known
+	// node is "via another". Monitored is not owned: a host's repeater
+	// shared with the relay counts, a SIERRA repeater nobody monitors does
+	// not until it is listed. The split is an inference and can be wrong
+	// both ways. A malformed key stops the server.
+	SierraNodes []string `koanf:"sierraNodes"`
+}
+
+// HeardForgetKeys returns grid.meshcore.heardForget's keys, lowercased, or
+// an error naming the first entry that is not a full key (a skipped entry
+// would leave a record the config says is removed).
+func (m MeshcoreConfig) HeardForgetKeys() (map[string]bool, error) {
+	if len(m.HeardForget) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]bool, len(m.HeardForget))
+	for i, k := range m.HeardForget {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("grid.meshcore.heardForget[%d]: must be the radio's full public key, 64 hex characters, got %q", i, k)
+		}
+		out[key] = true
+	}
+	return out, nil
 }
 
 // MeshcoreRetiredNode is one grid.meshcore.retired entry. Only Key acts; the
@@ -796,6 +896,40 @@ type MeshcoreRetiredNode struct {
 	Name  string `koanf:"name"`
 	Since string `koanf:"since"`
 	Note  string `koanf:"note"`
+}
+
+// MinHeardRetention is the least grid.meshcore.heardRetention the server
+// starts with. The ingest refuses a stretch that ended within a day of the
+// retention (it would be pruned before it was counted), bridges hand over
+// records hours late, and a radio check is matched for a day after it was
+// sent: under two days the raw rows are gone before those have run.
+const MinHeardRetention = 48 * time.Hour
+
+// HeardRetentionChecked returns an error for a grid.meshcore.heardRetention
+// that is set and under MinHeardRetention. Unset (0) is the 7-day default.
+func (m MeshcoreConfig) HeardRetentionChecked() error {
+	if m.HeardRetention > 0 && m.HeardRetention < MinHeardRetention {
+		return fmt.Errorf("grid.meshcore.heardRetention is %s: it must be at least %s (records arrive late and radio checks are matched for a day), or unset for the 7-day default",
+			m.HeardRetention, MinHeardRetention)
+	}
+	return nil
+}
+
+// SierraNodeKeys returns grid.meshcore.sierraNodes' keys, lowercased, or an
+// error naming the first entry that is not a full key.
+func (m MeshcoreConfig) SierraNodeKeys() (map[string]bool, error) {
+	if len(m.SierraNodes) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]bool, len(m.SierraNodes))
+	for i, k := range m.SierraNodes {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if len(key) != 64 || strings.Trim(key, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("grid.meshcore.sierraNodes[%d]: must be a node's full public key, 64 hex characters, got %q", i, k)
+		}
+		out[key] = true
+	}
+	return out, nil
 }
 
 // RetiredKeys returns the retired nodes' public keys, lowercased, or an error
@@ -1243,6 +1377,15 @@ func LoadConfig() *Config {
 		log.Fatalf("Failed to unmarshal grid section: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.RetiredKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.HeardForgetKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.SierraNodeKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if err := appConfig.Grid.Meshcore.HeardRetentionChecked(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	return appConfig

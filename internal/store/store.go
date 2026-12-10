@@ -67,6 +67,10 @@ type Store struct {
 	placesGeoValid bool
 	placesGeoEpoch int64
 
+	// heardOrigin names a flood path's first hop for the heard-packet
+	// rollup (mesh_heard_origin.go); nil until the scheduler sets it.
+	heardOrigin atomic.Pointer[MeshHeardOriginNamer]
+
 	// versions caches the validator counters for readers (versions.go).
 	versions  versionCache
 	watchStop context.CancelFunc

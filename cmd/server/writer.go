@@ -405,9 +405,12 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 	// An accepted burn reading wakes the burn poller, so the event shows it
 	// right away instead of on the next hourly tick.
 	burnWake, wakeBurn := ingest.NewWake()
+	retiredRadios := heardDroppedRadios(appConfig.Grid.Meshcore)
 	pushRegistry, err := pushingest.NewRegistry(appConfig.Grid.Ingest,
 		pushingest.WithBurnLines(gridStore, burnLineIDs),
-		pushingest.WithBurnAccepted(wakeBurn))
+		pushingest.WithBurnAccepted(wakeBurn),
+		pushingest.WithMeshHeard(gridStore, retiredRadios, appConfig.Grid.Meshcore.HeardRetention),
+		pushingest.WithMeshChecks(gridStore))
 	if err != nil {
 		return nil, fmt.Errorf("invalid grid.ingest configuration: %w", err)
 	}
@@ -513,13 +516,15 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 
 	// The scheduler (and its per-poller reconcile memory) is built per term:
 	// what it remembers is only valid while this process is the writer.
+	meshMaint := meshMaintenanceConfig(appConfig)
+	meshMaint.HeardHealth = pushRegistry.HeardHealth
 	scheduler := ingest.NewScheduler(gridStore, ingest.SchedulerConfig{
 		Pollers:         pollers,
 		Tuning:          appConfig.Grid.Sources,
 		Enhancer:        a.nwsEnhancer,
 		EnhancerModel:   a.model,
 		BudgetPerTick:   appConfig.Grid.Enhancement.BudgetPerTick,
-		MeshMaintenance: meshMaintenanceConfig(appConfig),
+		MeshMaintenance: meshMaint,
 		RoadSampling:    roadSamplingConfig(a.roadsService),
 		WeatherSampling: weatherSamplingConfig(appConfig, a.weatherService),
 	})

@@ -562,6 +562,66 @@ func (s *Store) EventsBySourceAndStatus(ctx context.Context, sourceID string, st
 	return out, rows.Err()
 }
 
+// EventsBySourceReadable is EventsBySourceAndStatus for a caller that can
+// do with part of the set: an event whose stored blob does not unmarshal is
+// left out and its id returned in the second list, where the other read
+// fails whole on the first one.
+func (s *Store) EventsBySourceReadable(ctx context.Context, sourceID string, statuses ...gridv1.EventStatus) ([]*gridv1.Event, []string, error) {
+	if len(statuses) == 0 {
+		return nil, nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, proto FROM events
+		WHERE source_id = $1 AND status = ANY($2)
+		ORDER BY id`, sourceID, enumInts(statuses))
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: events by source %s: %w", sourceID, err)
+	}
+	defer rows.Close()
+	var out []*gridv1.Event
+	var unreadable []string
+	for rows.Next() {
+		var id string
+		var blob []byte
+		if err := rows.Scan(&id, &blob); err != nil {
+			return nil, nil, fmt.Errorf("store: scan event: %w", err)
+		}
+		ev := &gridv1.Event{}
+		if err := proto.Unmarshal(blob, ev); err != nil {
+			unreadable = append(unreadable, id)
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out, unreadable, rows.Err()
+}
+
+// EventsByID returns the current revision of each of the given events that
+// exists, by id, in one read.
+func (s *Store) EventsByID(ctx context.Context, ids []string) (map[string]*gridv1.Event, error) {
+	out := map[string]*gridv1.Event{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT proto FROM events WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("store: get %d events: %w", len(ids), err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var blob []byte
+		if err := rows.Scan(&blob); err != nil {
+			return nil, fmt.Errorf("store: scanning an event: %w", err)
+		}
+		ev := &gridv1.Event{}
+		if err := proto.Unmarshal(blob, ev); err != nil {
+			return nil, fmt.Errorf("store: unmarshal event: %w", err)
+		}
+		out[ev.GetId()] = ev
+	}
+	return out, rows.Err()
+}
+
 // GetEvent returns the current revision of an event, or ErrNotFound.
 func (s *Store) GetEvent(ctx context.Context, id string) (*gridv1.Event, error) {
 	var blob []byte

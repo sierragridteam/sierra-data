@@ -1520,3 +1520,164 @@ The same cadence drives two more settings worth not "tidying":
   everything after the first.
 - **A bad reading in a report is a WARNING, not a rejection.** The next attempt
   is tomorrow, so one malformed line must not discard the ones that were read.
+
+### A third persistence: `mesh.heard` stages rows too (2026-12-10)
+
+`mesh.heard` (what the relay's gateway radios received;
+`internal/pushingest/heard.go`) stages in the store like burn.line, for the
+same reason in another form: a bridge lets go of a message once the relay
+has acknowledged it, so a buffer lost in a restart is lost for good. It
+writes no event and has no poller. The mesh maintenance tick
+(`heardMaintenance` in `scheduler.go`) folds the raw rows into
+`mesh_heard_hourly` and then prunes them, hourly, with one cutoff for both,
+after purging the rows of radios in `grid.meshcore.heardForget`
+(see "What gateway radios heard" in `internal/store/AGENTS.md`). A radio in
+`grid.meshcore.retired` is NOT purged: its new records are dropped at the
+ingest and its hourly history stays, as a retired node's history does.
+Things that differ from the other streams, on purpose:
+
+- **A report is never refused because of its messages.** A bad message is
+  skipped with a warning, and a well-formed report is answered 202 even
+  when every message was skipped (`accepted: 0`); the other streams answer
+  400 "no usable entries" there. The relay's forwarder depends on it: a 202
+  settles every message of the report, and a 400 means the envelope or the
+  server, so it keeps the report and never drops a message over one. Do not
+  add a per-message reason to refuse a report.
+- **A report over a count limit is a 413** (`tooLargeError`: too many
+  messages, too many records, too many records in one message), where the
+  other streams answer 400. The forwarder halves a report only for a 413,
+  and `grid.ingest.maxItems` can be set below the size it builds reports
+  to: as a 400 that report would be kept whole and resent for ever.
+- A store failure answers **503 with `Retry-After`** (`unavailableError`),
+  not 400: it is ours, and says when to come back.
+- The stream has **its own health and its own rate limit**. Its attempts,
+  errors and acceptances are kept in `Registry.HeardHealth()` and never
+  touch the reporter's row on `/sources`: the relay posts here every ten
+  seconds, so a success would vouch for a dead telemetry poller and a
+  failure would put this stream's error on the poller's row. The limit is
+  one report per 5 s (`meshheard.MinInterval`) whatever the reporter's
+  `minInterval`, so the relay can send a report, or two, in the 8 s it has
+  when it stops (under 30 s it could send none).
+- **Its health shows in one place only, for now: the maintenance tick's
+  log** (`logHeardStream` in `scheduler.go`, fed by `HeardHealth` through
+  `MeshMaintenance.HeardHealth`). Each tick logs what was accepted since the
+  last one (reports, messages, records, skipped messages) when anything
+  was, and a WARNING while the stream's last attempt failed and nothing has
+  been accepted for 15 minutes: the reason, the failures, since when. Two
+  more warnings cover what leaves no error: reports arrived since the last
+  tick and EVERY message in them was skipped for a fault (the relay is
+  answered 202 and sees success; messages from retired or `heardForget`
+  radios are counted apart, `NotTaken`, and are not a fault), and the
+  stream accepted reports earlier in this writer term and none for an hour
+  (a relay that is down or was turned off). That last one is said ONCE,
+  when the stream goes quiet, and again only after it has accepted a report
+  and gone quiet anew: a relay stopped on purpose stays stopped. No
+  route, no `/sources` row and no alarm carries any of it; the delivery API
+  will publish it. Until then a relay whose reports are all refused is
+  visible only there and in the relay's own log.
+  **Not covered, on purpose: a relay answered 401.** A wrong or missing
+  token is refused before the request belongs to a reporter, so there is
+  no stream health to write it on, and a 401 is deliberately silent. If the
+  stream accepted reports earlier in the term, the "none for an hour"
+  warning catches it; a relay that has had a wrong token since the writer
+  term began shows only in the relay's own log ("the Grid did not take the
+  report", status 401) and in the Grid's request log.
+- The limits both ends must agree on are in `internal/meshheard`, a leaf
+  package the relay's forwarder reads too. Change a limit there, never in
+  one end. Rules only the Grid can judge (too old, in the future, a single
+  record's fields, a retired or forgotten radio) are not shared: they end
+  as a skipped message in a 202. `MaxStretch` is a copy of the relay
+  library's unexported cap, kept in step by hand. A record's `at` may fall up to a second outside its stretch (the
+  relay's rounding) and is moved to the nearer end. A stretch may be 7 days
+  long (the relay's cap) and is refused by when it ENDED, against the raw
+  retention less a day.
+- Storing is idempotent on `(receiver, boot, seq)` and `idx`, and `accepted`
+  counts messages staged or already held, so a retried report reads the same.
+
+### Whose repeater a heard packet came through (`heard_origin.go`, 2026-12-10)
+
+The heard rollup splits flood packets by their first repeater
+("Where heard packets came in" in `internal/store/AGENTS.md`). The store
+asks this package which paths are hops, which node a first hop is, and
+whether it is SIERRA's; `heardMaintenance` builds the answer
+(`setHeardOriginNamer`) from the stored `meshcore` events, ACTIVE and
+EXPIRED.
+
+- **The tick's order, and what may hold what.** First, only if any raw
+  heard row is held (`Store.MeshHeardHasRaw`), the namer is built; with
+  none held the store's namer is CLEARED, so a Grid nobody reports to
+  reads no mesh events here and keeps no namer from an earlier tick. Then
+  the `heardForget` purge, unconditionally: a host asked for it, and it
+  runs whether or not the namer could be built (built first only so the
+  hours it recomputes are classed with this tick's nodes). Then the rollup,
+  the check matching and the prune, as before. **The namer can fail and
+  nothing waits for it**: if the events cannot be listed the store gets no
+  namer, the hours counted this tick keep or lack their origin row as it
+  was (published as not classed), and a later tick computes them. Until
+  0f5a152's review this returned early instead, and one unreadable stored
+  event stopped the purge, the rollup, the checks and the prune on every
+  tick (`TestMeshMaintenanceSurvivesAnUnreadableMeshEvent`).
+- **A stored event that does not unmarshal is skipped, counted and
+  logged** (`Store.EventsBySourceReadable`), and the namer is built from
+  the rest. Its key stays a candidate with no role, so it keeps a prefix
+  ambiguous, and a hop that names it alone is unknown: the node is there,
+  whose it is cannot be said.
+- **Naming a hop is rule 1 of relay attribution, through the same code**
+  (`meshcore.RelayResolver` wraps `relayIndex` and `resolveByPrefix`;
+  `meshcore.PathIsRelayHops` is `RelayHops`' test, so a TRACE is never
+  read as hops): a hop of 2+ bytes that exactly one known relay-capable
+  node carries. A 1-byte hop is never named. Rule 2 (the neighbour graph)
+  is not used: it is the registry's memory, anchored at an MQTT observer,
+  and a gateway radio's record has none. So a large `unknown` is expected
+  wherever 1-byte paths are common; do not "fix" it with a second resolver.
+- **A SIERRA node is one listed, or one a monitor reads now.** Listed:
+  its full key is in `grid.meshcore.sierraNodes`. Read now: its event is
+  ACTIVE and its `mesh.telemetry.admin.readAt` (or `lastSuccessAt` on a
+  reading stored without one) is within 7 days (`heardOriginMonitored`).
+  The read time, not `reportedAt`: a repeater a monitor lists and cannot
+  reach ages out. A reading carried forward while a monitor is
+  silent keeps its old time and ages out; an EXPIRED node is never SIERRA's
+  on a reading (it still makes a prefix ambiguous, and a hop that names it
+  is "another's"); `readVia` alone is not a reading. Never a name match:
+  anyone can name a node "SIERRA ...".
+- **It errs both ways; never write that it only understates.** Monitored
+  is not owned: a host's own repeater shared with the relay is `viaSierra`
+  while it is monitored, and a SIERRA repeater nobody monitors or listed is
+  `viaOther`. And an uncatalogued repeater that shares 2 bytes with a known
+  one is counted as the known one. A retired node's event is RESOLVED and
+  is not in the catalog: its prefix names nobody.
+
+### And a fourth: `mesh.check` (2026-12-10)
+
+`mesh.check` (`internal/pushingest/check.go`) is the relay telling the Grid
+that a gateway's radio sent a radio check: id, sending radio, time, packet
+hash, channel name, never the text. It stages rows in `mesh_checks`, writes
+no event and has no poller; `heardMaintenance` matches each check with the
+raw heard rows (`ComputeMeshCheckResults`) between the rollup and the
+prune, and a failure there skips the prune as a failed rollup does.
+
+- **Its own stream, not a list on the `mesh.heard` report.** That stream's
+  contract is built for a firehose that must never be refused over one
+  message and is drained from a queue under back-pressure; four checks a
+  day per radio need none of it, and a `checks` list would have meant
+  reports with no messages and a second queue inside the forwarder. Same
+  reporter and token; the grant is `mesh.check` on the `relay` reporter.
+- It follows `mesh.heard` where the relay depends on it: a bad check is
+  skipped with a warning, a well-formed report is a 202 even with nothing
+  taken, too many checks is a 413, a store failure a 503 with
+  `Retry-After`, and storing is idempotent on the check id.
+- **Two things are refused, warned about and not counted in `accepted`**:
+  an id already held (or given earlier in the report) for another sender or
+  hash, and a packet (sender, hash, send time) already held under another
+  id. The first used to be counted as accepted while the second check was
+  silently lost; the second let a replayed report count every check twice.
+- The maintenance tick names, as a warning, every sender none of whose
+  checks any radio has recorded (`logUnverifiedCheckSenders`): the only
+  sign that the relay's worked-out hash does not match what a firmware
+  transmits.
+- It uses `WithMeshHeard`'s radios and age limit: nothing is taken from a
+  retired or forgotten radio, and a check sent longer ago than the raw
+  rows are kept (less a day) is refused, since nothing could match it.
+- It touches no health: not the reporter's `/sources` row, not the heard
+  stream's. A refused report shows in the request log and the relay's log.
+- The contract both ends read is `internal/meshcheck`.

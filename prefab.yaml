@@ -803,10 +803,17 @@ grid:
       # ("shadow" nodes at sensitive sites, published without geometry) or
       # lies outside the geofence. Passively heard locationless adverts are
       # still dropped.
+      # mesh.heard is the relay's alone: a record of each packet its
+      # gateways' radios receive (never content), staged in mesh_heard. The
+      # relay sends none until meshRelay.telemetry.heard is on.
+      # mesh.check is the relay's too: the radio checks its gateways' radios
+      # sent (id, sending radio, time, packet hash; never the text), staged
+      # in mesh_checks. None is sent until meshRelay.telemetry.checks.enabled
+      # is on, and it is off.
       - id: relay
         name: "SIERRA Mesh Relay"
         tokenSuppliedAtDeploy: true
-        streams: ["mesh.repeater", "mesh.packet"]
+        streams: ["mesh.repeater", "mesh.packet", "mesh.heard", "mesh.check"]
         staleAfter: "30m"
         minInterval: "30s"
         priority: 20
@@ -892,6 +899,29 @@ grid:
         name: "SIERRA Eagle One"
         since: "2026-11-20"
         note: "Decommissioned, not expected back. A monitor last reached it on 2026-10-22."
+    # Radios whose heard-packet record is REMOVED and no longer taken: full
+    # 64-character public keys. For a gateway host who asks for what their
+    # radio heard to be deleted from the Grid. The next mesh maintenance
+    # tick deletes the radio's rows (raw and hourly) and the mesh.heard
+    # stream drops its new records. It deletes history, unlike `retired`,
+    # and touches nothing but the heard-packet record. Excluding the gateway
+    # on the relay (meshRelay.telemetry.excludeGateways) stops new records
+    # at the source; this removes what already arrived. Do BOTH: with the
+    # key only here the relay keeps sending the radio's records, the Grid
+    # drops them, and the relay logs a warning for every report that
+    # carried one.
+    heardForget: []
+    # Nodes to count as SIERRA's in the origin split of
+    # /api/v1/mesh/delivery (activity[].origin), by full public key (64
+    # hex), besides the ones a monitor reads. A flooded packet counts as
+    # "via SIERRA" when the first repeater on its path is listed here, or is
+    # an ACTIVE node an operator monitor read in the last 7 days
+    # (alanpi's repeaters, the relay's shared repeaters). That second set is
+    # "what SIERRA monitors", not "what SIERRA owns": a host's own repeater
+    # shared with the relay is in it, and a SIERRA repeater nobody monitors
+    # is not, until it is listed here. The split is an inference and can be
+    # wrong in both directions. A key with no stored mesh node names nothing.
+    sierraNodes: []
     # Relay-topology store (docs/design/mesh-topology-design.md). Every received advert is
     # kept as an append-only observation (Tier 0); a maintenance tick folds those
     # into a per-link-per-day rollup (Tier 1) and prunes. spamFloor caps the raw
@@ -1034,4 +1064,107 @@ meshRelay:
     repeaters: true
     repeaterInterval: "30m"
     repeaterHibernateAfter: 6
+    # Ask repeaters shared with a read-only or admin password (firmware
+    # 1.19) to report voltage and temperature changes by themselves, and
+    # poll those less: a renewal an hour and a status read every two,
+    # instead of a login and two reads every repeaterInterval. Everything
+    # else is polled as before (internal/relaytelemetry/push.go). The Grid
+    # archives what a repeater sends in mesh_pushed_readings.
+    # Off until it has been tried against a 1.19 repeater.
+    repeaterPush: false
+    # Ask bridges for a record of every packet their gateway's radio
+    # receives while nobody is using the gateway, and forward the records
+    # to the Grid's mesh.heard stream (internal/relayheard): which packet,
+    # its hops, path and signal. Never a packet's content; the receiver is
+    # named by its radio's key, not the gateway; excludeGateways' hosts are
+    # left out before anything leaves the relay.
+    # STAYS OFF until gateway hosts have been told what is reported and how
+    # to opt out.
+    heard: false
+    # Radio checks (internal/relaychecks): each paired gateway's radio sends
+    # a short test message on a hashtag channel a few times a day, and the
+    # relay tells the Grid each one sent (the mesh.check stream), so the
+    # Grid can say which other gateway radios received it.
+    # STAYS OFF: this TRANSMITS from hosts' radios and WRITES to their
+    # nodes, and hosts have not agreed to either. Turn it on only after they
+    # have. It needs `heard` on (the receivers' records are what a check is
+    # matched with): enabled without it is a startup error.
+    # What it does when on: background priority, so a gateway in use,
+    # paused or offline skips that send, and a skipped send is never made
+    # up; excludeGateways never send (through any gateway pinning their
+    # radio) and are never reported; each radio has its own minute of the
+    # cycle, from its key alone (two radios whose keys give the same minute
+    # take turns), and is never asked twice within half a period; the text
+    # is "sierra check" and a random id, nothing naming a host (the node
+    # puts its own advertised name in front, as on every channel message).
+    # What is written to a host's radio: nothing, if the host's node already
+    # has the channel (they added it). That node is used and left exactly as
+    # it is, and receives every other gateway's checks as channel messages:
+    # their own choice. Otherwise the relay writes the channel to an EMPTY
+    # slot of the node (a slot in use is never written; a node with no empty
+    # slot sends nothing) and sends. What happens to the channel then is
+    # keepChannel, and BOTH answers cost the host something:
+    #   keepChannel: false (transient). The slot is written back to empty
+    #     under the same lease, a second or two later. Cost: two channel
+    #     writes per check, and the firmware answers every channel write by
+    #     deleting the node's channel file and writing all of it again. A
+    #     node that resets or loses power in the middle of one can come back
+    #     without its host's channels. That is 8 rewrites of the file a day
+    #     per node at perDay 4, 48 at the maximum of 24.
+    #   keepChannel: true (resident). The channel is written and left.
+    #     Cost: one rewrite of the channel file when it is written, and one
+    #     more the day it is taken off (checks off, the gateway excluded,
+    #     keepChannel false); meanwhile the node decrypts every check any
+    #     OTHER gateway sends into its 16-entry offline message queue and
+    #     tells the host's app each time: (N-1) x perDay messages a day with
+    #     N gateways, 36 a day at 10 gateways and perDay 4. A queue that
+    #     fills pushes out the host's own unread channel messages.
+    #     A host who deletes the channel has said no: it is NOT written
+    #     again, that radio sends no more checks, and the relay logs it and
+    #     keeps a "declined" mark in relay.db. To try that radio again, name
+    #     its gateway in `retry` below and restart: the mark is removed once
+    #     at start (take the name out afterwards, or every restart writes
+    #     the channel once more).
+    # Either way the relay records in relay.db, BEFORE it writes, that the
+    # channel is on that radio, and takes it off at the next lease, before
+    # anything else, when it should no longer be there: a transient removal
+    # that failed (the lease was taken, the node stopped answering), checks
+    # turned off, the gateway excluded, keepChannel switched to false, or
+    # the channel changed. A radio with a removal outstanding sends nothing
+    # until it is made. Three limits, each logged:
+    # - A write the node never answered is only read afterwards; if the
+    #   channel is there it is LEFT (it cannot be told from one the host
+    #   added), with a warning to tell the host.
+    # - A removal is made on trust only while the relay saw the channel in
+    #   place within the last period (the write, or a send that found it).
+    #   Later than that (the gateway was away, the radio skipped its send
+    #   for quiet hours or a shared minute) the slot is read and a channel
+    #   found there is LEFT, same warning: the host could have deleted ours
+    #   and put the same channel in the same slot, and nothing on the node
+    #   tells the two apart. Within the period that same swap IS cleared as
+    #   ours; that window cannot be closed.
+    # - A channel not seen in place for 30 days (no gateway has the radio,
+    #   or it stopped sending) is dropped from the list with an error.
+    # Airtime, worked out from the LoRa formula and NOT measured: the
+    # packet is about 55 bytes with a short node name, 0.2 s on the air at
+    # SF7/62.5 kHz and 0.6 s at SF11/250 kHz (up to 85 bytes, about half as
+    # long again, with a 31-byte name). At 4 a day that is 1 to 2.5 s a day
+    # from each gateway's own radio. It is a flood, so every repeater that
+    # hears it sends it on once: with 10 gateways and 20 repeaters carrying
+    # each check, 3 to 8.5 minutes a day summed over the whole mesh.
+    checks:
+      enabled: false
+      channel: "#sierra-test"
+      # See above: false removes the channel after every send, true leaves it.
+      keepChannel: false
+      # Gateway names whose radio gets another go after its host deleted a
+      # kept channel (see above). Normally empty.
+      retry: []
+      # Checks each radio sends a day. 4 a day while we verify it; 1 a day
+      # is the intended baseline (every cost above scales with it).
+      perDay: 4
+      # A daily stretch with no sends, "HH:MM" in timeZone; "" for none.
+      quietStart: ""
+      quietEnd: ""
+      timeZone: "America/Los_Angeles"
     gridUrl: "https://data.sierragridteam.org"

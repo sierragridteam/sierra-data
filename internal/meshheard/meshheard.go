@@ -1,0 +1,94 @@
+// Package meshheard holds the contract of the mesh.heard ingest stream that
+// its two ends must agree on: the Grid's handler (internal/pushingest) and
+// the relay's forwarder (internal/relayheard).
+//
+// The handler never refuses a report because of a message in it (a bad one
+// is skipped with a warning), and the forwarder does not queue a message
+// that breaks one of the rules below, which both ends read from here. The
+// package imports nothing of either side, so the relay binary does not link
+// the Grid's store and the Grid does not link the relay.
+//
+// What is NOT shared, because only the Grid can judge it: whether a stretch
+// is too old or in the future (its clock, and its raw retention), every
+// check on a single record (hash, route, path, signal), and which radios it
+// does not take (retired, forgotten). Those end as a skipped message or
+// record in a 202, never as a refusal. And one number is a copy: MaxStretch
+// mirrors sierra-meshrelay's relay.maxHeardStretch, which is unexported.
+package meshheard
+
+import (
+	"math"
+	"time"
+)
+
+// Stream is the ingest stream's name: POST /api/v1/ingest/mesh.heard.
+const Stream = "mesh.heard"
+
+// SchemaVersion is the payload contract both ends speak.
+const SchemaVersion = 1
+
+const (
+	// MaxMessages, MaxPacketsPerMessage and MaxPackets bound one report. A
+	// bridge's message holds at most 24 records (meshproto.MaxHeardPackets).
+	MaxMessages          = 200
+	MaxPacketsPerMessage = 64
+	MaxPackets           = 2400
+	// MaxSeq is the largest message number taken: the store's column is a
+	// signed 64-bit integer, the bridge's counter an unsigned one.
+	MaxSeq = math.MaxInt64
+	// MaxBoot is the longest boot name.
+	MaxBoot = 64
+	// MaxStretch is the longest stretch one message may claim. It mirrors
+	// the relay's own cap (sierra-meshrelay relay.maxHeardStretch, 7 days),
+	// by hand: change them together.
+	MaxStretch = 7 * 24 * time.Hour
+	// MaxLost is the largest lost count a message may carry.
+	MaxLost = 1_000_000
+	// MaxMessageBytes bounds one message as the relay encodes it (JSON). A
+	// message within the rules above is far smaller (64 records come to
+	// about 20 kB), so a report of ONE message under this that is answered
+	// 413 was not refused for the message: something between the relay and
+	// the Grid has a body limit below a single message, and dropping the
+	// message would drop every one after it the same way.
+	MaxMessageBytes = 64 << 10
+	// MinInterval is the stream's own rate limit, whatever the reporter's
+	// minInterval says (the lower of the two applies). The relay posts
+	// every PostInterval, and when it stops it has a few seconds to send
+	// what it holds: under the reporter's 30 s it could send nothing then,
+	// under this it sends one report, or two.
+	MinInterval = 5 * time.Second
+	// PostInterval is how often the relay posts.
+	PostInterval = 10 * time.Second
+	// AtSlack is how far outside its message's from..to a record's time may
+	// fall and still be taken (moved to the nearer end): the stretch and
+	// its records can be rounded a millisecond apart.
+	AtSlack = time.Second
+)
+
+// ValidBoot reports whether s can name a bridge run: 1 to MaxBoot
+// characters of [A-Za-z0-9._-].
+func ValidBoot(s string) bool {
+	if s == "" || len(s) > MaxBoot {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidReceiver reports whether s is a radio's full public key: 64
+// lowercase hex characters.
+func ValidReceiver(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

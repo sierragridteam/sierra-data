@@ -870,6 +870,7 @@ spec:
           reporterId: {type: string, example: alanpi}
           reportedAt: {type: string, format: date-time}
           lastSuccessAt: {type: string, format: date-time}
+          how: {type: string, enum: [push, alive], description: "Present when `lastSuccessAt` was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). The values are then older than `lastSuccessAt`; see `mesh.telemetry.admin` on the event."}
           batteryVolts: {type: number}
           batteryPercent: {type: number}
           batteryPercentSource: {type: string, example: estimated}
@@ -1064,6 +1065,20 @@ spec:
           full_evts: {type: integer, format: int64, nullable: true}
           recv_errors: {type: integer, format: int64, nullable: true}
           online: {type: boolean, nullable: true, description: "Accepted and logged, but not used; reachability comes from last_success."}
+          read_via: {type: array, items: {type: string}, description: "Ids of the monitor's own radios that have read this node. Optional; at most 16."}
+          via: {type: string, description: "The one of them that took this reading. Optional."}
+          how: {type: string, enum: [push, alive], description: "What last_success was when it was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). Optional; absent is a read."}
+          read_at: {type: integer, format: int64, nullable: true, description: "With `how`: unix seconds of the read the entry's values come from. Optional."}
+          pushes:
+            type: array
+            description: "What the node sent the monitor by itself lately; repeat recent ones in every report, each is archived once. Optional; at most 32. One with an `at` ahead of the server's clock or over a day old is ignored."
+            items:
+              type: object
+              required: [at]
+              properties:
+                at: {type: integer, format: int64, description: "Unix seconds when the monitor received it."}
+                battery_voltage: {type: number, nullable: true}
+                temperature_c: {type: number, nullable: true}
       MeshPacketReport:
         type: object
         description: |
@@ -1117,6 +1132,119 @@ spec:
           cleaned_transcription: {type: string}
           confidence: {type: integer, minimum: 0, maximum: 100}
           observed_at: {type: string, format: date-time, description: "When the line was called. Required; future stamps are clamped."}
+      MeshCheckReport:
+        type: object
+        description: |
+          `mesh.check` (schema_version 1): the radio checks the mesh relay
+          sent (no other reporter is granted the stream). A check is a short
+          test message a gateway's radio transmitted on a hashtag channel;
+          the report says that it went out, when, and the packet's hash, so
+          that the Grid can look for it in what the other gateway radios
+          recorded (`mesh.heard`). The message's text is not part of the
+          report. The sender is its radio's public key; no gateway is named.
+
+          Storing is idempotent on `id`: a check sent again stores nothing
+          new and the first copy stands, so a retry is always safe. Two
+          things are not taken, are named in `warnings` and are not counted
+          in `accepted`: an `id` already used by a check of another sender
+          or hash, and a packet (`sender`, `hash`, `sent_at`) already held
+          under another `id`. Make ids of 64 random bits. A check
+          with something wrong (an id, key or hash that is not hex, a
+          `sent_at` in the future or older than the heard record is kept) is
+          skipped with a warning and the rest are stored; a well-formed
+          report is answered `202` even when every check was skipped. A
+          `400` is the envelope or the server. More than 200 checks is a
+          `413`. When the report could not be stored the answer is `503`
+          with `Retry-After`: keep it and send it again. The results are
+          published as `reach` on `GET /api/v1/mesh/delivery`.
+        required: [schema_version, checks]
+        properties:
+          schema_version: {type: integer, enum: [1]}
+          generated_at: {type: string, format: date-time}
+          checks:
+            type: array
+            maxItems: 200
+            items:
+              type: object
+              required: [id, sender, sent_at, hash, channel]
+              properties:
+                id: {type: string, description: "The relay's id for the check: 8 to 32 lowercase hex characters."}
+                sender: {type: string, description: "The sending radio's full public key, 64 hex characters."}
+                sent_at: {type: integer, format: int64, description: "When the radio was given the message, unix milliseconds by the relay's clock."}
+                hash: {type: string, description: "The packet's hash as a receiving radio records it: 16 lowercase hex characters."}
+                channel: {type: string, description: "The hashtag channel's name, `#` included."}
+      MeshHeardReport:
+        type: object
+        description: |
+          `mesh.heard` (schema_version 1): what gateway radios received while
+          they listened, from the mesh relay (no other reporter is granted the
+          stream). A record says which packet a radio received, how it
+          travelled and how strong it was. It never carries a packet's payload:
+          no text, and for a direct message no sender or recipient. A receiver
+          is its radio's public key; no gateway is named.
+
+          Each message is one stretch of listening by one radio. A stretch with
+          no packets means it listened and heard nothing; time no message
+          covers means it was not listening, which is unknown and not zero.
+          `(receiver, boot, seq)` names a message and `idx` a record in it:
+          sending either again stores nothing new, so a retry is always safe.
+          A bad message or record is skipped with a warning and the rest are
+          stored (a skipped record is added to its message's `lost`). A
+          report is never refused because of a message in it: a well-formed
+          report is answered `202` even when every message was skipped
+          (`accepted: 0`, the warnings say why), and that answer settles
+          every message it carried. So a `400` always means the envelope or
+          the server (malformed JSON, `schema_version`, the stream not
+          enabled): keep the report, it is not a message's fault.
+          At most 200 messages and 2,400 records a report, 64 records a
+          message, and a server may allow fewer messages; a report over a
+          limit is refused whole with `413`, like a body that is too large:
+          send it again in smaller reports. This stream's rate
+          limit is one accepted report per 5 seconds, or the reporter's
+          minimum interval if that is shorter.
+          Records are staged durably; `GET /api/v1/mesh/delivery` publishes
+          hourly figures computed from them, never the records.
+          When the report could not be stored the answer is `503` with
+          `Retry-After`: keep it and send it again.
+        required: [schema_version, messages]
+        properties:
+          schema_version: {type: integer, enum: [1]}
+          generated_at: {type: string, format: date-time}
+          messages:
+            type: array
+            minItems: 1
+            maxItems: 200
+            items: {$ref: "#/components/schemas/MeshHeardMessage"}
+      MeshHeardMessage:
+        type: object
+        required: [receiver, boot, seq, from, to]
+        properties:
+          receiver: {type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The hearing radio's full public key. A radio listed in `grid.meshcore.retired` is dropped."}
+          boot: {type: string, maxLength: 64, pattern: "^[A-Za-z0-9._-]+$", description: "The run of the bridge that reported it."}
+          seq: {type: integer, format: int64, minimum: 1, description: "The message's number within the run. A number past the signed 64-bit range is skipped with a warning."}
+          from: {type: integer, format: int64, description: "Start of the stretch, unix MILLISECONDS."}
+          to: {type: integer, format: int64, description: "End of the stretch, unix milliseconds: not before `from`, at most 7 days after it, and not more than 5 minutes in the future. A stretch that ended longer ago than the server keeps raw records, less a day (6 days by default), is skipped: it is judged by its end, not its start."}
+          lost: {type: integer, minimum: 0, description: "Packets received in the stretch that are not in `packets`."}
+          packets:
+            type: array
+            maxItems: 64
+            items: {$ref: "#/components/schemas/MeshHeardPacket"}
+      MeshHeardPacket:
+        type: object
+        required: [idx, at, hash, route, kind, snr, rssi]
+        properties:
+          idx: {type: integer, minimum: 0, maximum: 4095, description: "The record's place in the bridge's message; unique within it."}
+          at: {type: integer, format: int64, description: "When it was received, unix milliseconds, within the message's `from`..`to`. Up to 1,000 ms outside is taken and moved to the nearer end; further out the record is skipped."}
+          hash: {type: string, pattern: "^[0-9a-fA-F]{16}$", description: "The firmware's packet hash: the same for every copy of a packet, at every receiver."}
+          route: {type: integer, minimum: 0, maximum: 3, description: "MeshCore route type: 0 and 1 flood, 2 and 3 direct."}
+          kind: {type: integer, minimum: 0, maximum: 15, description: "MeshCore payload type (2 direct text, 5 channel text)."}
+          hops: {type: integer, minimum: 0, maximum: 64}
+          hash_size: {type: integer, minimum: 0, maximum: 3, description: "Bytes per hop in `path`."}
+          path: {type: string, description: "Hex, `hops` x `hash_size` bytes: for a flood, the repeaters it came through."}
+          snr: {type: number, description: "dB."}
+          rssi: {type: integer, description: "dBm."}
+          scoped: {type: boolean, description: "The packet carried transport codes (a region scope)."}
+          channel: {type: string, pattern: "^[0-9a-fA-F]{2}$", description: "A channel packet's 1-byte channel hash."}
 
       # -------------------------------------------------------------------- MCP
 
@@ -1503,8 +1631,8 @@ spec:
           - name: stream
             in: path
             required: true
-            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport)."
-            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line]}
+            description: "Payload contract. `mesh.repeater`: repeater admin telemetry (MeshRepeaterReport). `mesh.packet`: forwarded raw MeshCore frames (MeshPacketReport). `burn.line`: county burn-day phone readings (BurnLineReport). `mesh.heard`: records of the packets gateway radios received, from the mesh relay only (MeshHeardReport). `mesh.check`: the radio checks gateway radios sent, from the mesh relay only (MeshCheckReport)."
+            schema: {type: string, enum: [mesh.repeater, mesh.packet, burn.line, mesh.heard, mesh.check]}
           - name: preflight
             in: query
             required: false
@@ -1520,6 +1648,8 @@ spec:
                   - {$ref: "#/components/schemas/MeshRepeaterReport"}
                   - {$ref: "#/components/schemas/MeshPacketReport"}
                   - {$ref: "#/components/schemas/BurnLineReport"}
+                  - {$ref: "#/components/schemas/MeshHeardReport"}
+                  - {$ref: "#/components/schemas/MeshCheckReport"}
               examples:
                 mesh.repeater:
                   summary: mesh.repeater - one node read, one unreachable
@@ -1534,6 +1664,15 @@ spec:
                   summary: burn.line - one Calaveras reading
                   value: {"schema_version": 1, "generated_at": "2026-11-06T15:02:10Z", "readings": [
                     {"line_id": "calaveras", "status": "green", "message": "Today is a permissive burn day.", "cleaned_transcription": "Today, Friday November 6th, is a permissive burn day in Calaveras County.", "confidence": 95, "observed_at": "2026-11-06T15:01:40Z"}]}
+                mesh.heard:
+                  summary: mesh.heard - one radio's ten minutes, one channel message heard through two repeaters
+                  value: {"schema_version": 1, "generated_at": "2026-12-10T12:10:30Z", "messages": [
+                    {"receiver": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609", "boot": "b-1796904000", "seq": 42, "from": 1796904000000, "to": 1796904600000, "lost": 0, "packets": [
+                      {"idx": 0, "at": 1796904123456, "hash": "9f1c2ab45d0e7783", "route": 1, "kind": 5, "hops": 2, "hash_size": 1, "path": "a1b2", "snr": 6.25, "rssi": -98, "channel": "7f"}]}]}
+                mesh.check:
+                  summary: mesh.check - one check a gateway's radio sent
+                  value: {"schema_version": 1, "generated_at": "2026-12-10T12:31:00Z", "checks": [
+                    {"id": "7f3a9c21", "sender": "e3635c65dcd443e7982d2f2ddbd02853d02c195dd2c9be071b7ec3ab01b0d609", "sent_at": 1796905800000, "hash": "d8a02454762c254b", "channel": "#sierra-test"}]}
         responses:
           "202":
             description: Validated and queued.
@@ -1548,7 +1687,7 @@ spec:
           "204":
             description: "`?preflight=true` and the token is granted this stream. No body."
           "400":
-            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged.
+            description: Malformed JSON, wrong `schema_version`, too many entries, no usable entries, or the stream is not enabled on this server. Do not retry unchanged. `mesh.heard` and `mesh.check` differ in two cases, a report with no usable entries is answered 202 with zero accepted, and one with too many entries 413 (see MeshHeardReport, MeshCheckReport).
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
@@ -1577,7 +1716,7 @@ spec:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
                 example: {"code": 5, "codeName": "NOT_FOUND", "message": "unknown stream \"mesh.repeaters\"", "details": []}
           "413":
-            description: Body over the size limit (1 MiB by default).
+            description: Body over the size limit (1 MiB by default). Also a `mesh.heard` report carrying more messages or records than allowed (the other streams answer 400 for too many entries); send it again in smaller reports.
             content:
               application/json:
                 schema: {$ref: "#/components/schemas/rpcStatus"}
@@ -1595,7 +1734,8 @@ spec:
               Retry after `Retry-After` seconds. Either no instance holds the
               writer role right now, or it did not answer the forwarded
               report (`rpcStatus` JSON, code 14 `UNAVAILABLE`,
-              `Retry-After: 2`), or this instance is shutting down (plain
+              `Retry-After: 2`), or a `mesh.heard` report could not be stored
+              (`Retry-After: 30`), or this instance is shutting down (plain
               text, as on every route).
             headers:
               Retry-After: {$ref: "#/components/headers/RetryAfter"}
@@ -1653,6 +1793,20 @@ spec:
             noise-floor trend.
           - `grid_mesh_changes`: nodes first recorded, expired, back, or read
             through a different gateway, over the last hours.
+          - `grid_mesh_delivery`: how well each gateway radio hears the mesh
+            (`/api/v1/mesh/delivery`): its share of the packets the other
+            receivers heard while it listened, each place's best and worst;
+            unknown is never zero. It also gives the route's
+            `activity[].origin`: the flooded packets by where they were first
+            repeated or heard, an inference that is never the sender.
+            `view: "reach"` gives the route's `reach`
+            instead: radio checks between pairs of gateway radios.
+          - `grid_mesh_packets`: single broadcast packets the gateway radios
+            recorded (`/api/v1/mesh/packets`), and with `hash` one packet's
+            copies, paths and the radios that did not receive it
+            (`/api/v1/mesh/packets/{hash}`). Never a packet addressed to one
+            node, its content or its sender; a radio that was not listening
+            is unknown, not missed.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

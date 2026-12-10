@@ -437,6 +437,7 @@ func (n *NetworkNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult,
 		MeshActivity:          n.meshActivity(merged, prior, relays),
 		MeshActivityUnwritten: n.forgetMeshActivity,
 		MeshTelemetry:         meshTelemetrySamples(events, now),
+		MeshPushed:            meshPushedReadings(merged, now),
 		MeshTelemetryRenames:  promotions,
 		PerSource:             perSource,
 	}
@@ -1005,7 +1006,11 @@ func meshTelemetry(mqtt *meshcore.NodeState, reports []pushingest.MeshNodeReport
 		if r.Telemetry == nil {
 			continue
 		}
-		if best == nil || r.LastSuccess.After(best.LastSuccess) {
+		// By when the values were READ, not by the monitor's last success:
+		// a success that read nothing (the node only answered, or sent its
+		// telemetry by itself) carries values from an older read, and must
+		// not displace another monitor's newer one. Unknown read time loses.
+		if best == nil || reportReadAt(r).After(reportReadAt(best)) {
 			best = r
 		}
 	}
@@ -1114,6 +1119,42 @@ func supersededIDs(promotions []MeshKeyRename) []string {
 	return out
 }
 
+// reportReadAt is when a report's values were read: its last success, or for
+// one whose last success read nothing, the read time it states (zero if it
+// states none).
+func reportReadAt(r *pushingest.MeshNodeReport) time.Time {
+	if r.Telemetry.GetHow() == "" {
+		return r.LastSuccess
+	}
+	return tsTime(r.Telemetry.GetReadAt())
+}
+
+// meshPushedReadings is what the tick's nodes sent their monitors by
+// themselves, for the archive. From every monitor's report, whichever one's
+// reading the event carries; only for a node known by its full key (a
+// monitor that takes pushes knows the node it subscribed to).
+func meshPushedReadings(merged map[string]*mergedNode, now time.Time) []store.MeshPushedReading {
+	var out []store.MeshPushedReading
+	for key, m := range merged {
+		if len(key) != 64 {
+			continue
+		}
+		for _, r := range m.pushed {
+			for _, p := range r.Pushed {
+				out = append(out, store.MeshPushedReading{PubKey: key, Reporter: r.ReporterID, At: p.At,
+					ReceivedAt: now, BatteryVolts: p.BatteryVolts, TemperatureC: p.TemperatureC})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PubKey != out[j].PubKey {
+			return out[i].PubKey < out[j].PubKey
+		}
+		return out[i].At.Before(out[j].At)
+	})
+	return out
+}
+
 // meshTelemetrySamples projects this tick's events into archive rows — one per
 // node that carries a monitor sample.
 //
@@ -1133,6 +1174,17 @@ func meshTelemetrySamples(events []*gridv1.Event, now time.Time) []store.MeshTel
 		if admin == nil || d.GetPublicKey() == "" || admin.GetReportedAt() == nil {
 			continue
 		}
+		// The sample is the READ the values come from. When the monitor's
+		// last success was something else (how), that is readAt: the store
+		// then drops it as the same read reported again, unless this is the
+		// first report to carry it. With no known read time there is no
+		// sample.
+		readAt := admin.GetLastSuccessAt()
+		if admin.GetHow() != "" {
+			if readAt = admin.GetReadAt(); readAt == nil {
+				continue
+			}
+		}
 		out = append(out, store.MeshTelemetrySample{
 			PubKey:     d.GetPublicKey(),
 			ReportedAt: admin.GetReportedAt().AsTime(),
@@ -1141,7 +1193,7 @@ func meshTelemetrySamples(events []*gridv1.Event, now time.Time) []store.MeshTel
 			Via:        admin.GetVia(),
 			// The monitor's own stamps: when it last read the node. The store
 			// uses LastSuccessAt to drop a report that repeats an archived read.
-			LastSuccessAt: tsTime(admin.GetLastSuccessAt()),
+			LastSuccessAt: tsTime(readAt),
 			LastAttemptAt: tsTime(admin.GetLastAttemptAt()),
 
 			BatteryVolts:     wrapperFloat(admin.GetBatteryVolts()),

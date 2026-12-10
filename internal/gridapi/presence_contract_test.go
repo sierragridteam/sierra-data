@@ -2,6 +2,7 @@ package gridapi
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,9 @@ import (
 func TestResponsesHonorFieldPresence(t *testing.T) {
 	s := newTestService(t)
 	seedPresenceFixtures(t, s)
+	// With the mesh source on, a summary carries the comms domain and its
+	// meshHeard block.
+	s.Cfg.Grid.Meshcore.Enabled = true
 	g := NewGridServer(s)
 	ctx := rpcBG()
 
@@ -147,6 +151,25 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 	for _, node := range []string{presenceMeshNode, "ffffffffffffffff"} { // with samples, and an empty archive
 		arch, err := g.GetMeshTelemetry(rpcBG(), &gridv1.GetMeshTelemetryRequest{Node: node})
 		check("GetMeshTelemetry "+node, arch, err)
+	}
+
+	for _, req := range []*gridv1.GetMeshDeliveryRequest{{}, {Bucket: gridv1.MeshDeliveryBucketSize_WINDOW, Place: "calaveras"}, {Place: "high-country"}, {Place: "murphys"}} {
+		dlv, err := g.GetMeshDelivery(rpcBG(), req)
+		check("GetMeshDelivery "+req.GetBucket().String()+" "+req.GetPlace(), dlv, err)
+	}
+
+	// Single packets: the list, by place and by kind, and each packet's
+	// detail (a flooded text with a path, and a radio check).
+	for _, req := range []*gridv1.ListMeshPacketsRequest{{}, {Place: "calaveras"}, {Place: "murphys"}, {Kind: gridv1.MeshPacketKind_RADIO_CHECK}} {
+		pkts, err := g.ListMeshPackets(rpcBG(), req)
+		check("ListMeshPackets "+req.GetPlace()+" "+req.GetKind().String(), pkts, err)
+		if req.GetPlace() == "" {
+			require.NotEmpty(t, pkts.GetPackets())
+		}
+		for _, p := range pkts.GetPackets() {
+			one, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: p.GetHash(), At: p.GetFirstHeardAt()})
+			check("GetMeshPacket "+p.GetHash(), one, err)
+		}
 	}
 
 	// Text search, in each of its response forms.
@@ -276,6 +299,39 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 		telemetryAt(presenceMeshNode, base.Add(-time.Hour), 97, 1000),
 		telemetryAt(presenceMeshNode, base.Add(-45*time.Minute), 96, 1900),
 	}))
+	require.NoError(t, s.Store.InsertMeshPushed(ctx, []store.MeshPushedReading{
+		{PubKey: presenceMeshNode, Reporter: "relay", At: base.Add(-50 * time.Minute), ReceivedAt: base.Add(-48 * time.Minute), BatteryVolts: f64(4.0)},
+	}))
+
+	// A gateway radio that listened for an hour and heard a flood another
+	// receiver heard too, rolled up.
+	dlvNode(t, s, dlvA, "Gateway A")
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
+		dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 20)...), dlvWin(dlvC, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 22)...)})
+	require.NoError(t, err)
+	s.Store.SetMeshHeardOrigin(dlvNamer()) // activity[].origin and its REQUIRED kinds
+	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
+	require.NoError(t, err)
+	// A radio check another listed radio sent while that one listened.
+	dlvNode(t, s, dlvB, "Gateway B")
+	_, err = s.Store.InsertMeshChecks(ctx, []store.MeshCheck{{ID: "7f3a9c21", Sender: dlvB, SentAt: base.Add(-90 * time.Minute),
+		Hash: "d8a02454762c254b", Channel: "#sierra-test", ReceivedAt: base}})
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
+	// The check's packet as radio A recorded it, through a repeater the
+	// Grid knows, so a packet's detail has a named hop, a link and a check.
+	_, err = s.Store.UpsertEvent(ctx, &gridv1.Event{
+		Id: "meshcore:51e2" + strings.Repeat("1", 60), Layer: gridv1.Layer_MESH, Severity: gridv1.Severity_INFO,
+		Status: gridv1.EventStatus_ACTIVE, Headline: "Ridge (repeater)", ObservedAt: timestamppb.New(base.Add(-time.Hour)),
+		Provenance: &gridv1.Provenance{SourceId: "meshcore", FetchedAt: timestamppb.New(base)},
+		Detail:     &gridv1.Event_Mesh{Mesh: &gridv1.MeshDetail{PublicKey: "51e2" + strings.Repeat("1", 60), NodeType: "repeater", Name: "Ridge"}},
+	})
+	require.NoError(t, err)
+	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "b", Seq: 9, From: base.Add(-95 * time.Minute),
+		To: base.Add(-85 * time.Minute), ReceivedAt: base, Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: base.Add(-90*time.Minute + time.Second),
+			Hash: "d8a02454762c254b", Kind: 5, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90}}}})
+	require.NoError(t, err)
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}
 	s.Census = &fakeCensus{lat: 38.2552, lng: -120.3512, matched: "1 MAIN ST, ARNOLD, CA, 95223"}

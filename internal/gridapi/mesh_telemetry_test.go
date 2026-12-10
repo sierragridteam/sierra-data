@@ -154,3 +154,38 @@ func TestGetMeshTelemetryRejectsMalformedNode(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), node)
 	}
 }
+
+// What a node sent by itself is served beside the reads, never among them:
+// it has no counters, so it must not reach a rate, a reboot or the cadence.
+func TestGetMeshTelemetryPushedReadings(t *testing.T) {
+	s := newTestService(t)
+	g := NewGridServer(s)
+	ctx := context.Background()
+	node := "de0715314cfa9b5e"
+	t0 := base.Add(-time.Hour)
+	require.NoError(t, s.Store.InsertMeshTelemetry(ctx, []store.MeshTelemetrySample{
+		telemetryAt(node, t0, 97, 2615083), telemetryAt(node, t0.Add(30*time.Minute), 96, 2616883)}))
+	require.NoError(t, s.Store.InsertMeshPushed(ctx, []store.MeshPushedReading{
+		{PubKey: node, Reporter: "relay", At: t0.Add(17 * time.Minute), ReceivedAt: t0.Add(20 * time.Minute), BatteryVolts: f64(3.9)},
+		{PubKey: node, Reporter: "relay", At: t0.Add(-2 * 24 * time.Hour), ReceivedAt: t0, TemperatureC: f64(1)}, // before the window
+	}))
+
+	out, err := g.GetMeshTelemetry(ctx, &gridv1.GetMeshTelemetryRequest{Node: node})
+	require.NoError(t, err)
+	require.Len(t, out.GetSamples(), 2)
+	require.Len(t, out.GetPushed(), 1)
+	p := out.GetPushed()[0]
+	assert.Equal(t, "relay", p.GetReporterId())
+	assert.InDelta(t, 3.9, p.GetBatteryVolts().GetValue(), 1e-9)
+	assert.Nil(t, p.TemperatureC, "this push carried no temperature")
+	assert.Equal(t, t0.Add(17*time.Minute).Unix(), p.GetAt().AsTime().Unix())
+	assert.False(t, out.GetPushedTruncated())
+	assert.Empty(t, out.GetReboots())
+	assert.Equal(t, int64(1800), out.GetCadenceSeconds().GetValue())
+	assert.Equal(t, int32(2), out.GetCoverage().GetSamples())
+
+	// A node that sends none has an empty list, not a missing one.
+	other, err := g.GetMeshTelemetry(ctx, &gridv1.GetMeshTelemetryRequest{Node: "aa0715314cfa9b5e"})
+	require.NoError(t, err)
+	assert.NotNil(t, other.Pushed)
+}
