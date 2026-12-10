@@ -1520,7 +1520,7 @@
     },
     "/api/v1/mesh/delivery": {
       "get": {
-        "description": "Gateway radios record every packet they receive while nobody is using\nthe gateway: which packet, how it travelled and how strong it was, never\nits content. Most of these packets are adverts and other routine\ntraffic, not chat messages: every figure here counts packets.\n\nThe SHARE HEARD of a radio is measured against the other receivers, and\nonly while it was listening: of the distinct flooded packets that some\nOTHER receiver heard while this one was listening (`otherPackets`), the\npart this one heard too (`sharedPackets`). A radio that listened for\npart of an hour is not measured against the whole hour. It is relative\nto what the receivers hear between them, not to what was sent: a packet\nnone of them heard is in no count.\n\n**Unknown is never zero.** A receiver that was not listening has no\nbucket for that time. `shareHeard` is `null` when no other receiver heard\nanything while it listened, which includes a radio that listened alone:\nwith nothing to compare it with, how well it hears is unknown, not\nperfect. A share of 0 is a radio that listened and heard none of what\nthe others heard meanwhile. `otherReceivers` says how many it was\ncompared with: against one or two, a share says little.\n\nA place has no single share. Its receivers are not added up (two radios\nhear overlapping packets): `places` gives the best and the worst of\nthem, how many there were and what they were compared with.\n\n`activity` is what all receivers heard together, network-wide, whatever\n`place` is. Direct text packets are counted only: nothing here says who\nsent one or to whom. Whether a packet started in SIERRA's area or passed\nthrough, and whether one sent from a place reaches another, are not\npublished.\n\nWhole hours only. The hour in progress is never in an answer, and\nneither is an hour the hourly figures have not been computed past\n(`stream.rolledUpThrough`): a record that is behind reads as hours\nmissing, never as hours in which little was heard. `from` and `to` in\nthe answer are the bounds it covers.\n\nWho is counted: every receiver that reported, including one whose\noperator retired it or that the Grid holds no mesh node for. Such a\nradio is never LISTED, but what it heard is in `activity` and in the\nothers' `otherPackets`. A radio whose operator asks for its record to be\nforgotten leaves the counts of the last few days, which are recomputed\nwithout it; older hours are frozen and keep what it contributed to the\nothers' figures, with nothing that identifies it.",
+        "description": "Gateway radios record every packet they receive while nobody is using\nthe gateway: which packet, how it travelled and how strong it was, never\nits content. Most of these packets are adverts and other routine\ntraffic, not chat messages: every figure here counts packets.\n\nThe SHARE HEARD of a radio is measured against the other receivers, and\nonly while it was listening: of the distinct flooded packets that some\nOTHER receiver heard while this one was listening (`otherPackets`), the\npart this one heard too (`sharedPackets`). A radio that listened for\npart of an hour is not measured against the whole hour. It is relative\nto what the receivers hear between them, not to what was sent: a packet\nnone of them heard is in no count.\n\nA share is of what OTHER receivers heard, so a low one with few others\n(`otherReceivers`, `comparedWith`) can mean they hear traffic this\nradio is not placed to hear, not that it is at fault.\n\n**Unknown is never zero.** A receiver that was not listening has no\nbucket for that time, and a bucket's presence shows the radio was\nlistening in it. `shareHeard` is `null` when the other receivers heard\nfewer than `minComparedPackets` packets while it listened, which\nincludes a radio that listened alone: with too little to compare it\nwith, how well it hears is unknown, not perfect. A share of 0 is a\nradio that listened and heard none of what the others heard meanwhile.\n`otherReceivers` says how many it was compared with, `hoursCompared` in\nhow many hours.\n\nA place has no single share. Its receivers are not added up (two radios\nhear overlapping packets): `places` gives the best and the worst of\nthem, how many there were and what they were compared with.\n\n`activity` is what all receivers heard together, network-wide, whatever\n`place` is. Direct text packets are counted only: nothing here says who\nsent one or to whom. Whether a packet started in SIERRA's area or passed\nthrough, and whether one sent from a place reaches another, are not\npublished.\n\n`bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)\nor its number (1, 2, 3); lower case is refused.\n\nWhole hours only. The hour in progress is never in an answer, and\nneither is an hour the hourly figures have not been computed past\n(`stream.rolledUpThrough`): a record that is behind reads as hours\nmissing, never as hours in which little was heard. `from` and `to` in\nthe answer are the bounds it covers.\n\nWho is counted: every receiver that reported, including one whose\noperator retired it or that the Grid holds no mesh node for. Such a\nradio is never LISTED, but what it heard is in `activity` and in the\nothers' `otherPackets`. A radio whose operator asks for its record to be\nforgotten leaves the counts of the last few days, which are recomputed\nwithout it; older hours are frozen and keep what it contributed to the\nothers' figures, with nothing that identifies it.",
         "operationId": "GridService_GetMeshDelivery",
         "parameters": [
           {
@@ -1551,7 +1551,7 @@
             "x-example": "ebbetts-pass"
           },
           {
-            "description": "Default: `HOUR` for a requested window of up to 72 hours, else `DAY`.\n`HOUR` is refused for a window over 7 days.\n\n - MESH_DELIVERY_BUCKET_SIZE_UNSPECIFIED: On a request: the default (`HOUR` for a requested window of up to 72\nhours, else `DAY`). Never returned.\n - HOUR: One bucket per hour. At most 7 days.\n - DAY: One bucket per UTC day. The first starts at `from`, not before it.\n - WINDOW: One bucket for the whole window.",
+            "description": "Default: `HOUR` for a requested window of up to 72 hours, else `DAY`.\n`HOUR` is refused for a window over 7 days. Upper case names or the\nenum's numbers; `hour` is refused.\n\n - MESH_DELIVERY_BUCKET_SIZE_UNSPECIFIED: On a request: the default (`HOUR` for a requested window of up to 72\nhours, else `DAY`). Never returned.\n - HOUR: One bucket per hour. At most 7 days.\n - DAY: One bucket per UTC day. The first starts at `from`, not before it.\n - WINDOW: One bucket for the whole window.",
             "in": "query",
             "name": "bucket",
             "schema": {
@@ -8402,6 +8402,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "minComparedPackets": {
+            "description": "A share is given only when the other receivers heard at least this\nmany packets while the radio listened, in the bucket (20). Under it\n`shareHeard` is `null` and `otherPackets` says how few there were.",
+            "example": 20,
+            "format": "int32",
+            "type": "integer"
+          },
           "minListeningSeconds": {
             "description": "An hour counts toward a share only when the receiver listened at least\nthis long in it (1200: twenty minutes). It guards against a share made\nof a handful of packets, nothing more: a shorter hour is still in the\nbucket's counts.",
             "example": 1200,
@@ -8452,6 +8458,7 @@
           "activity",
           "bucket",
           "from",
+          "minComparedPackets",
           "minListeningSeconds",
           "places",
           "receivers",
@@ -8530,6 +8537,11 @@
             "format": "int32",
             "type": "integer"
           },
+          "hoursCompared": {
+            "description": "Of `hoursCounted`, the hours in which another receiver heard something\nwhile this radio listened: the hours the share actually rests on.",
+            "format": "int32",
+            "type": "integer"
+          },
           "hoursCounted": {
             "description": "Of those, hours it listened at least `minListeningSeconds`: the hours\nthe share is computed over.",
             "format": "int32",
@@ -8541,12 +8553,12 @@
             "type": "integer"
           },
           "otherPackets": {
-            "description": "Over the counted hours: distinct flooded packets some OTHER receiver\nheard while this radio was listening (inside its stretches of\nlistening, two seconds' grace at their edges).",
+            "description": "Over the counted hours: distinct flooded packets some OTHER receiver\nheard while this radio was listening. A packet stamped within two\nseconds of the start or end of a stretch of listening is left out, so\nnothing that arrived just outside it is held against the radio.",
             "format": "int32",
             "type": "integer"
           },
           "otherReceivers": {
-            "description": "The fewest other receivers listening alongside this radio in any\ncounted hour in which there was one; 0 when it was alone throughout.",
+            "description": "The fewest other receivers this radio was compared with in any counted\nhour in which there was one; 0 when it was alone throughout. A receiver\ncounts when one of its packets is in `otherPackets` or it was listening\nat a moment this radio was, so `otherPackets` above 0 always comes with\n`otherReceivers` above 0.",
             "format": "int32",
             "type": "integer"
           },
@@ -8556,14 +8568,14 @@
             "type": "integer"
           },
           "shareHeard": {
-            "description": "`sharedPackets` over `otherPackets`, 0 to 1. `null` when `otherPackets`\nis 0: no hour was counted, the radio listened alone, or nobody else\nheard anything meanwhile. Unknown, not zero and not one.",
+            "description": "`sharedPackets` over `otherPackets`, 0 to 1. `null` when `otherPackets`\nis under `minComparedPackets`: no hour was counted, the radio listened\nalone, or the others heard too little meanwhile. Unknown, not zero and\nnot one.",
             "example": 0.82,
             "format": "double",
             "nullable": true,
             "type": "number"
           },
           "sharedPackets": {
-            "description": "Of `otherPackets`, those this radio heard too (at any moment of the\nsame hour).",
+            "description": "Of `otherPackets`, those this radio heard too: in the same hour, or\nwithin a minute of the other's copy across an hour's edge.",
             "format": "int32",
             "type": "integer"
           },
@@ -8577,6 +8589,7 @@
           "distinctPackets",
           "floodPackets",
           "hours",
+          "hoursCompared",
           "hoursCounted",
           "lost",
           "otherPackets",
@@ -8634,6 +8647,11 @@
       "v1MeshDeliveryPlaceBucket": {
         "description": "MeshDeliveryPlaceBucket is the range of the shares of one place's\nreceivers over one bucket. There is no share for the place as a whole:\nwhat two radios heard between them cannot be added up from their counts,\nand a place with one radio that hears well and one that hears poorly is\nneither.",
         "properties": {
+          "hoursCompared": {
+            "description": "Hours of the bucket in which at least one of those receivers was\ncompared with another (see the receiver bucket's `hoursCompared`).",
+            "format": "int32",
+            "type": "integer"
+          },
           "hoursCounted": {
             "description": "Hours of the bucket in which at least one receiver of the place\nlistened `minListeningSeconds`.",
             "format": "int32",
@@ -8641,6 +8659,11 @@
           },
           "otherReceivers": {
             "description": "The smallest `otherReceivers` among those receivers: the fewest radios\nany of the shares was measured against. 0 when `receivers` is 0.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "packetsCompared": {
+            "description": "The smallest `otherPackets` among those receivers: the fewest packets\nany of the shares rests on. 0 when `receivers` is 0.",
             "format": "int32",
             "type": "integer"
           },
@@ -8670,8 +8693,10 @@
           }
         },
         "required": [
+          "hoursCompared",
           "hoursCounted",
           "otherReceivers",
+          "packetsCompared",
           "receivers",
           "shareHeardBest",
           "shareHeardWorst",
@@ -8695,7 +8720,7 @@
             "type": "string"
           },
           "lastHeardHour": {
-            "description": "The start of the newest hour the radio has on record, at any time, in\nthe window or not. With no buckets, this is how long it has been silent.",
+            "description": "The start of the newest whole hour the radio has on record before\n`stream.rolledUpThrough`, however long ago, in the window or not. Never\nthe hour in progress. With no buckets, this is how long it has been\nsilent.",
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -10624,10 +10649,10 @@
         "type": "object"
       },
       "v1SummaryMeshHeard": {
-        "description": "SummaryMeshHeard is the range of the shares heard by a place's gateway\nradios: of the flooded packets other receivers heard while each was\nlistening, the part it heard too. Present only when at least one of them\nhas a share. A town takes the radios within 10 km of it.",
+        "description": "SummaryMeshHeard is the range of the shares heard by a place's gateway\nradios: of the flooded packets OTHER receivers heard while each was\nlistening, the part it heard too. A low share with few others (see\n`comparedWith`) can mean they hear traffic this radio is not placed to\nhear, not that it is at fault. Present only when at least one of them has\na share. A town takes the radios within 10 km of it.",
         "properties": {
           "asOf": {
-            "description": "The end of the newest hour counted: how recent the figures are. Older\nthan a few hours means the place's radios have stopped reporting.",
+            "description": "The end of the newest hour in which one of those receivers was\ncompared with another: how recent the comparison is. A radio can go on\nlistening after the others stop, so older than a few hours means the\nfigures describe the past, not that the place's radios are silent.",
             "format": "date-time",
             "type": "string"
           },
@@ -10643,9 +10668,21 @@
             "format": "int32",
             "type": "integer"
           },
+          "hoursCompared": {
+            "description": "Hours, of the 24, in which one of those receivers was compared with\nanother: the hours `best` and `worst` rest on.",
+            "example": 22,
+            "format": "int32",
+            "type": "integer"
+          },
           "hoursCounted": {
             "description": "Hours, of the 24, in which at least one receiver of the place listened\nlong enough to count.",
             "example": 24,
+            "format": "int32",
+            "type": "integer"
+          },
+          "packetsCompared": {
+            "description": "The fewest packets from other receivers that any of the shares rests\non (at least 20).",
+            "example": 640,
             "format": "int32",
             "type": "integer"
           },
@@ -10666,7 +10703,9 @@
           "asOf",
           "best",
           "comparedWith",
+          "hoursCompared",
           "hoursCounted",
+          "packetsCompared",
           "receivers",
           "worst"
         ],

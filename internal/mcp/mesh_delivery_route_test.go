@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,8 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 		Hazards: config.HazardsConfig{Areas: []config.HazardArea{{ID: "calaveras", Name: "Calaveras",
 			Bounds: config.GeoBounds{MinLatitude: 37.8, MaxLatitude: 38.55, MinLongitude: -120.9, MaxLongitude: -120.0}}}},
 		Weather: config.WeatherConfig{Locations: []config.WeatherLocation{
-			{ID: "murphys", Name: "Murphys", Coordinates: config.Coordinates{Latitude: 38.1377, Longitude: -120.4610}}}},
+			{ID: "murphys", Name: "Murphys", Coordinates: config.Coordinates{Latitude: 38.1377, Longitude: -120.4610}},
+			{ID: "bearvalley", Name: "Bear Valley", Coordinates: config.Coordinates{Latitude: 38.461, Longitude: -120.042}}}},
 	}
 	if err := places.Seed(ctx, st, cfg); err != nil {
 		t.Fatal(err)
@@ -74,18 +76,22 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 		w := store.MeshHeardWindow{Receiver: rx, Boot: "b", Seq: from.Unix(), From: from, To: from.Add(d), ReceivedAt: now.Add(-time.Minute)}
 		for i, h := range hashes {
 			w.Packets = append(w.Packets, store.MeshHeardPacket{Idx: i, HeardAt: from.Add(time.Minute + time.Duration(i)*time.Second),
-				Hash: h + "00000000000000", Kind: 5, Route: 1, SNR: 5, RSSI: -90})
+				Hash: h + "0000000000000", Kind: 5, Route: 1, SNR: 5, RSSI: -90})
 		}
 		return w
 	}
-	// Two hours ago: A heard 1 of the 4 packets the others heard while it
-	// listened, B all 4. C has no mesh node and is never listed, but
+	// Two hours ago: A heard 5 of the 20 packets the others heard while it
+	// listened, B all 20. C has no mesh node and is never listed, but
 	// counts. The hour in progress has data too, which must not be read.
 	h := hour.Add(-2 * time.Hour)
+	twenty := make([]string, 20)
+	for i := range twenty {
+		twenty[i] = fmt.Sprintf("f%02d", i)
+	}
 	if _, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{
-		win(rxA, h, time.Hour, "f1"),
-		win(rxB, h, time.Hour, "f1", "f2", "f3", "f4"),
-		win(rxC, h, time.Hour, "f1", "f2", "f3", "f4"),
+		win(rxA, h, time.Hour, twenty[:5]...),
+		win(rxB, h, time.Hour, twenty...),
+		win(rxC, h, time.Hour, twenty...),
 		win(rxA, hour, 20*time.Minute, "f9"),
 	}); err != nil {
 		t.Fatal(err)
@@ -122,18 +128,18 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	}
 	a := rows["Murphys Gateway"]
 	if a["share_heard"] != 0.25 || a["share_heard_text"] != "25%" || a["compared_with_receivers"] != float64(2) ||
-		a["of_other_receivers_packets"] != float64(4) || a["hours_on_record"] != float64(1) || a["hours_counted"] != float64(1) {
+		a["of_other_receivers_packets"] != float64(20) || a["hours_on_record"] != float64(1) || a["hours_counted"] != float64(1) || a["hours_compared"] != float64(1) {
 		t.Errorf("Murphys Gateway = %v", a)
 	}
 	heard := a["heard"].(map[string]interface{})
-	if heard["packets"] != float64(1) || heard["distinct_packets"] != float64(1) || heard["flood_packets"] != float64(1) || heard["not_recorded"] != float64(0) {
+	if heard["packets"] != float64(5) || heard["distinct_packets"] != float64(5) || heard["flood_packets"] != float64(5) || heard["not_recorded"] != float64(0) {
 		t.Errorf("heard = %v", heard)
 	}
 	if b := rows["Arnold Gateway"]; b["share_heard"] != float64(1) || b["share_heard_text"] != "100%" {
 		t.Errorf("Arnold Gateway = %v", b)
 	}
 	net := res["network_heard"].(map[string]interface{})
-	if net["flood_packets"] != float64(4) || net["channel_text_packets"] != float64(4) || net["direct_text_packets"] != float64(0) ||
+	if net["flood_packets"] != float64(20) || net["channel_text_packets"] != float64(20) || net["direct_text_packets"] != float64(0) ||
 		net["receivers"] != float64(3) || net["receiver_hours"] != float64(3) || net["hours_with_a_listener"] != float64(1) || net["of_hours"] != float64(24) {
 		t.Errorf("network_heard = %v", net)
 	}
@@ -144,7 +150,8 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 		}
 	}
 	if area == nil || area["share_heard_best"] != float64(1) || area["share_heard_worst"] != 0.25 ||
-		area["receivers_with_a_share"] != float64(2) || area["compared_with_receivers"] != float64(2) || area["hours_counted"] != float64(1) {
+		area["receivers_with_a_share"] != float64(2) || area["compared_with_receivers"] != float64(2) || area["hours_counted"] != float64(1) ||
+		area["hours_compared"] != float64(1) || area["fewest_packets_compared"] != float64(20) {
 		t.Errorf("calaveras = %v in %v", area, res["places"])
 	}
 	if ans := res["answer"].(string); !strings.Contains(ans, "2 of 2") || !strings.Contains(ans, "only 2 other receiver") {
@@ -152,6 +159,9 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	}
 
 	// A town resolves to the town, and the API scopes it by radius.
+	if _, has := res["location_widened"]; has {
+		t.Errorf("nothing was widened: %v", res["location_widened"])
+	}
 	res = structured(t, srv, "grid_mesh_delivery", `{"location":"murphys"}`)
 	honest(t, res)
 	if res["scope"] != "gateway radios that share a position within 10 km of the place" {
@@ -164,6 +174,17 @@ func TestMeshDelivery_AgainstTheRealRoute(t *testing.T) {
 	town := res["places"].([]interface{})[0].(map[string]interface{})
 	if town["slug"] != "murphys" || town["share_heard_best"] != 0.25 || town["share_heard_worst"] != 0.25 || town["receivers_with_a_share"] != float64(1) {
 		t.Errorf("town = %v", town)
+	}
+
+	// A town with no radio within its radius is answered from a place that
+	// contains it, and the answer says which.
+	res = structured(t, srv, "grid_mesh_delivery", `{"location":"bearvalley"}`)
+	honest(t, res)
+	if w, _ := res["location_widened"].(string); !strings.Contains(w, `"bearvalley"`) || !strings.Contains(w, "which contains it") {
+		t.Errorf("location_widened = %q", w)
+	}
+	if rows = rowsByName(t, res["receivers"]); len(rows) == 0 {
+		t.Errorf("the wider place has receivers: %v", res)
 	}
 }
 

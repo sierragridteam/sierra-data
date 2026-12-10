@@ -5947,7 +5947,8 @@ type GetMeshDeliveryRequest struct {
 	// shares no position is in no place.
 	Place string `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
 	// Default: `HOUR` for a requested window of up to 72 hours, else `DAY`.
-	// `HOUR` is refused for a window over 7 days.
+	// `HOUR` is refused for a window over 7 days. Upper case names or the
+	// enum's numbers; `hour` is refused.
 	Bucket MeshDeliveryBucketSize `protobuf:"varint,4,opt,name=bucket,proto3,enum=grid.v1.MeshDeliveryBucketSize" json:"bucket,omitempty"`
 	// For a `place` that is a point (a town): how far from it, in kilometres,
 	// a radio may be. Default 10, at most 50. Ignored for any other place.
@@ -6058,9 +6059,13 @@ type MeshDelivery struct {
 	// from there.
 	Truncated bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// How receivers were chosen.
-	Scope         *MeshDeliveryScope `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Scope *MeshDeliveryScope `protobuf:"bytes,10,opt,name=scope,proto3" json:"scope,omitempty"`
+	// A share is given only when the other receivers heard at least this
+	// many packets while the radio listened, in the bucket (20). Under it
+	// `shareHeard` is `null` and `otherPackets` says how few there were.
+	MinComparedPackets int32 `protobuf:"varint,11,opt,name=min_compared_packets,json=minComparedPackets,proto3" json:"min_compared_packets,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *MeshDelivery) Reset() {
@@ -6163,6 +6168,13 @@ func (x *MeshDelivery) GetScope() *MeshDeliveryScope {
 	return nil
 }
 
+func (x *MeshDelivery) GetMinComparedPackets() int32 {
+	if x != nil {
+		return x.MinComparedPackets
+	}
+	return 0
+}
+
 // MeshDeliveryScope says which receivers a request's `place` kept.
 type MeshDeliveryScope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6232,8 +6244,10 @@ type MeshDeliveryReceiver struct {
 	// Buckets in which the radio has at least one hour on record, oldest
 	// first. A missing bucket is time it was not listening, or not known to be.
 	Buckets []*MeshDeliveryBucket `protobuf:"bytes,4,rep,name=buckets,proto3" json:"buckets,omitempty"`
-	// The start of the newest hour the radio has on record, at any time, in
-	// the window or not. With no buckets, this is how long it has been silent.
+	// The start of the newest whole hour the radio has on record before
+	// `stream.rolledUpThrough`, however long ago, in the window or not. Never
+	// the hour in progress. With no buckets, this is how long it has been
+	// silent.
 	LastHeardHour *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_heard_hour,json=lastHeardHour,proto3" json:"last_heard_hour,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6327,19 +6341,27 @@ type MeshDeliveryBucket struct {
 	// bridge, or unusable).
 	Lost int32 `protobuf:"varint,7,opt,name=lost,proto3" json:"lost,omitempty"`
 	// Over the counted hours: distinct flooded packets some OTHER receiver
-	// heard while this radio was listening (inside its stretches of
-	// listening, two seconds' grace at their edges).
+	// heard while this radio was listening. A packet stamped within two
+	// seconds of the start or end of a stretch of listening is left out, so
+	// nothing that arrived just outside it is held against the radio.
 	OtherPackets int32 `protobuf:"varint,8,opt,name=other_packets,json=otherPackets,proto3" json:"other_packets,omitempty"`
-	// Of `otherPackets`, those this radio heard too (at any moment of the
-	// same hour).
+	// Of `otherPackets`, those this radio heard too: in the same hour, or
+	// within a minute of the other's copy across an hour's edge.
 	SharedPackets int32 `protobuf:"varint,9,opt,name=shared_packets,json=sharedPackets,proto3" json:"shared_packets,omitempty"`
-	// The fewest other receivers listening alongside this radio in any
-	// counted hour in which there was one; 0 when it was alone throughout.
+	// The fewest other receivers this radio was compared with in any counted
+	// hour in which there was one; 0 when it was alone throughout. A receiver
+	// counts when one of its packets is in `otherPackets` or it was listening
+	// at a moment this radio was, so `otherPackets` above 0 always comes with
+	// `otherReceivers` above 0.
 	OtherReceivers int32 `protobuf:"varint,10,opt,name=other_receivers,json=otherReceivers,proto3" json:"other_receivers,omitempty"`
 	// `sharedPackets` over `otherPackets`, 0 to 1. `null` when `otherPackets`
-	// is 0: no hour was counted, the radio listened alone, or nobody else
-	// heard anything meanwhile. Unknown, not zero and not one.
-	ShareHeard    *wrapperspb.DoubleValue `protobuf:"bytes,11,opt,name=share_heard,json=shareHeard,proto3" json:"share_heard,omitempty"`
+	// is under `minComparedPackets`: no hour was counted, the radio listened
+	// alone, or the others heard too little meanwhile. Unknown, not zero and
+	// not one.
+	ShareHeard *wrapperspb.DoubleValue `protobuf:"bytes,11,opt,name=share_heard,json=shareHeard,proto3" json:"share_heard,omitempty"`
+	// Of `hoursCounted`, the hours in which another receiver heard something
+	// while this radio listened: the hours the share actually rests on.
+	HoursCompared int32 `protobuf:"varint,12,opt,name=hours_compared,json=hoursCompared,proto3" json:"hours_compared,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6451,6 +6473,13 @@ func (x *MeshDeliveryBucket) GetShareHeard() *wrapperspb.DoubleValue {
 	return nil
 }
 
+func (x *MeshDeliveryBucket) GetHoursCompared() int32 {
+	if x != nil {
+		return x.HoursCompared
+	}
+	return 0
+}
+
 // MeshDeliveryPlace is how the receivers of one place hear.
 type MeshDeliveryPlace struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6548,8 +6577,14 @@ type MeshDeliveryPlaceBucket struct {
 	// The smallest `otherReceivers` among those receivers: the fewest radios
 	// any of the shares was measured against. 0 when `receivers` is 0.
 	OtherReceivers int32 `protobuf:"varint,6,opt,name=other_receivers,json=otherReceivers,proto3" json:"other_receivers,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Hours of the bucket in which at least one of those receivers was
+	// compared with another (see the receiver bucket's `hoursCompared`).
+	HoursCompared int32 `protobuf:"varint,7,opt,name=hours_compared,json=hoursCompared,proto3" json:"hours_compared,omitempty"`
+	// The smallest `otherPackets` among those receivers: the fewest packets
+	// any of the shares rests on. 0 when `receivers` is 0.
+	PacketsCompared int32 `protobuf:"varint,8,opt,name=packets_compared,json=packetsCompared,proto3" json:"packets_compared,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *MeshDeliveryPlaceBucket) Reset() {
@@ -6620,6 +6655,20 @@ func (x *MeshDeliveryPlaceBucket) GetShareHeardWorst() *wrapperspb.DoubleValue {
 func (x *MeshDeliveryPlaceBucket) GetOtherReceivers() int32 {
 	if x != nil {
 		return x.OtherReceivers
+	}
+	return 0
+}
+
+func (x *MeshDeliveryPlaceBucket) GetHoursCompared() int32 {
+	if x != nil {
+		return x.HoursCompared
+	}
+	return 0
+}
+
+func (x *MeshDeliveryPlaceBucket) GetPacketsCompared() int32 {
+	if x != nil {
+		return x.PacketsCompared
 	}
 	return 0
 }
@@ -8678,9 +8727,11 @@ func (x *SummaryDomain) GetMeshHeard() *SummaryMeshHeard {
 }
 
 // SummaryMeshHeard is the range of the shares heard by a place's gateway
-// radios: of the flooded packets other receivers heard while each was
-// listening, the part it heard too. Present only when at least one of them
-// has a share. A town takes the radios within 10 km of it.
+// radios: of the flooded packets OTHER receivers heard while each was
+// listening, the part it heard too. A low share with few others (see
+// `comparedWith`) can mean they hear traffic this radio is not placed to
+// hear, not that it is at fault. Present only when at least one of them has
+// a share. A town takes the radios within 10 km of it.
 type SummaryMeshHeard struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The highest share among the place's receivers, 0 to 1.
@@ -8695,11 +8746,19 @@ type SummaryMeshHeard struct {
 	// The fewest other receivers any of the shares was measured against.
 	// Against one or two, a share says little.
 	ComparedWith int32 `protobuf:"varint,5,opt,name=compared_with,json=comparedWith,proto3" json:"compared_with,omitempty"`
-	// The end of the newest hour counted: how recent the figures are. Older
-	// than a few hours means the place's radios have stopped reporting.
-	AsOf          *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The end of the newest hour in which one of those receivers was
+	// compared with another: how recent the comparison is. A radio can go on
+	// listening after the others stop, so older than a few hours means the
+	// figures describe the past, not that the place's radios are silent.
+	AsOf *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
+	// Hours, of the 24, in which one of those receivers was compared with
+	// another: the hours `best` and `worst` rest on.
+	HoursCompared int32 `protobuf:"varint,7,opt,name=hours_compared,json=hoursCompared,proto3" json:"hours_compared,omitempty"`
+	// The fewest packets from other receivers that any of the shares rests
+	// on (at least 20).
+	PacketsCompared int32 `protobuf:"varint,8,opt,name=packets_compared,json=packetsCompared,proto3" json:"packets_compared,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SummaryMeshHeard) Reset() {
@@ -8772,6 +8831,20 @@ func (x *SummaryMeshHeard) GetAsOf() *timestamppb.Timestamp {
 		return x.AsOf
 	}
 	return nil
+}
+
+func (x *SummaryMeshHeard) GetHoursCompared() int32 {
+	if x != nil {
+		return x.HoursCompared
+	}
+	return 0
+}
+
+func (x *SummaryMeshHeard) GetPacketsCompared() int32 {
+	if x != nil {
+		return x.PacketsCompared
+	}
+	return 0
 }
 
 // SummaryDomainHeadline is one item in a domain's headline list: an event, or a
@@ -12577,7 +12650,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12)\n" +
 	"\x05place\x18\x03 \x01(\tB\x13\x92A\x10J\x0e\"ebbetts-pass\"R\x05place\x12D\n" +
 	"\x06bucket\x18\x04 \x01(\x0e2\x1f.grid.v1.MeshDeliveryBucketSizeB\v\x92A\bJ\x06\"HOUR\"R\x06bucket\x12$\n" +
-	"\tradius_km\x18\x05 \x01(\x01B\a\x92A\x04J\x0210R\bradiusKm\"\xb8\x04\n" +
+	"\tradius_km\x18\x05 \x01(\x01B\a\x92A\x04J\x0210R\bradiusKm\"\xf3\x04\n" +
 	"\fMeshDelivery\x124\n" +
 	"\x04from\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x04from\x120\n" +
 	"\x02to\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x02to\x12D\n" +
@@ -12589,7 +12662,8 @@ const file_grid_proto_rawDesc = "" +
 	"\x06stream\x18\b \x01(\v2\x1b.grid.v1.MeshDeliveryStreamB\x04\xe2A\x01\x02R\x06stream\x12\x1c\n" +
 	"\ttruncated\x18\t \x01(\bR\ttruncated\x126\n" +
 	"\x05scope\x18\n" +
-	" \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\"\x9a\x01\n" +
+	" \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\x129\n" +
+	"\x14min_compared_packets\x18\v \x01(\x05B\a\x92A\x04J\x0220R\x12minComparedPackets\"\x9a\x01\n" +
 	"\x11MeshDeliveryScope\x12A\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.grid.v1.MeshDeliveryScopeKindB\r\x92A\n" +
 	"J\b\"RADIUS\"R\x04kind\x12B\n" +
@@ -12599,7 +12673,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
 	"\tplace_ids\x18\x03 \x03(\tR\bplaceIds\x125\n" +
 	"\abuckets\x18\x04 \x03(\v2\x1b.grid.v1.MeshDeliveryBucketR\abuckets\x12B\n" +
-	"\x0flast_heard_hour\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHeardHour\"\xc4\x03\n" +
+	"\x0flast_heard_hour\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHeardHour\"\xeb\x03\n" +
 	"\x12MeshDeliveryBucket\x126\n" +
 	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x05start\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x05R\x05hours\x12#\n" +
@@ -12613,20 +12687,23 @@ const file_grid_proto_rawDesc = "" +
 	"\x0fother_receivers\x18\n" +
 	" \x01(\x05R\x0eotherReceivers\x12H\n" +
 	"\vshare_heard\x18\v \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x040.82R\n" +
-	"shareHeard\"\xb9\x01\n" +
+	"shareHeard\x12%\n" +
+	"\x0ehours_compared\x18\f \x01(\x05R\rhoursCompared\"\xb9\x01\n" +
 	"\x11MeshDeliveryPlace\x123\n" +
 	"\bplace_id\x18\x01 \x01(\tB\x18\x92A\x15J\x13\"area:ebbetts-pass\"R\aplaceId\x12\x14\n" +
 	"\x05place\x18\x02 \x01(\tR\x05place\x12\x1d\n" +
 	"\n" +
 	"place_name\x18\x03 \x01(\tR\tplaceName\x12:\n" +
-	"\abuckets\x18\x04 \x03(\v2 .grid.v1.MeshDeliveryPlaceBucketR\abuckets\"\xe5\x02\n" +
+	"\abuckets\x18\x04 \x03(\v2 .grid.v1.MeshDeliveryPlaceBucketR\abuckets\"\xb7\x03\n" +
 	"\x17MeshDeliveryPlaceBucket\x126\n" +
 	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x05start\x12\x1c\n" +
 	"\treceivers\x18\x02 \x01(\x05R\treceivers\x12#\n" +
 	"\rhours_counted\x18\x03 \x01(\x05R\fhoursCounted\x12Q\n" +
 	"\x10share_heard_best\x18\x04 \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x040.82R\x0eshareHeardBest\x12S\n" +
 	"\x11share_heard_worst\x18\x05 \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x040.41R\x0fshareHeardWorst\x12'\n" +
-	"\x0fother_receivers\x18\x06 \x01(\x05R\x0eotherReceivers\"\x9e\x02\n" +
+	"\x0fother_receivers\x18\x06 \x01(\x05R\x0eotherReceivers\x12%\n" +
+	"\x0ehours_compared\x18\a \x01(\x05R\rhoursCompared\x12)\n" +
+	"\x10packets_compared\x18\b \x01(\x05R\x0fpacketsCompared\"\x9e\x02\n" +
 	"\x14MeshDeliveryActivity\x126\n" +
 	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x05start\x12\x14\n" +
 	"\x05hours\x18\x02 \x01(\x05R\x05hours\x12\x1c\n" +
@@ -12798,14 +12875,16 @@ const file_grid_proto_rawDesc = "" +
 	"\factive_count\x18\x04 \x01(\x05B\x06\x92A\x03J\x014R\vactiveCount\x12<\n" +
 	"\theadlines\x18\x05 \x03(\v2\x1e.grid.v1.SummaryDomainHeadlineR\theadlines\x128\n" +
 	"\n" +
-	"mesh_heard\x18\x06 \x01(\v2\x19.grid.v1.SummaryMeshHeardR\tmeshHeard\"\x8a\x02\n" +
+	"mesh_heard\x18\x06 \x01(\v2\x19.grid.v1.SummaryMeshHeardR\tmeshHeard\"\xef\x02\n" +
 	"\x10SummaryMeshHeard\x12\x1d\n" +
 	"\x04best\x18\x01 \x01(\x01B\t\x92A\x06J\x040.82R\x04best\x12\x1f\n" +
 	"\x05worst\x18\x02 \x01(\x01B\t\x92A\x06J\x040.41R\x05worst\x12$\n" +
 	"\treceivers\x18\x03 \x01(\x05B\x06\x92A\x03J\x012R\treceivers\x12,\n" +
 	"\rhours_counted\x18\x04 \x01(\x05B\a\x92A\x04J\x0224R\fhoursCounted\x12+\n" +
 	"\rcompared_with\x18\x05 \x01(\x05B\x06\x92A\x03J\x015R\fcomparedWith\x125\n" +
-	"\x05as_of\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x04asOf\"\xdf\x03\n" +
+	"\x05as_of\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x04asOf\x12.\n" +
+	"\x0ehours_compared\x18\a \x01(\x05B\a\x92A\x04J\x0222R\rhoursCompared\x123\n" +
+	"\x10packets_compared\x18\b \x01(\x05B\b\x92A\x05J\x03640R\x0fpacketsCompared\"\xdf\x03\n" +
 	"\x15SummaryDomainHeadline\x122\n" +
 	"\x02id\x18\x01 \x01(\tB\"\x92A\x1fJ\x1d\"road:hwy4-arnold-bearvalley\"R\x02id\x12V\n" +
 	"\bseverity\x18\x02 \x01(\tB:\x92A7J\b\"SEVERE\"\xf2\x02\x04INFO\xf2\x02\x05MINOR\xf2\x02\bMODERATE\xf2\x02\x06SEVERE\xf2\x02\aEXTREMER\bseverity\x12B\n" +

@@ -344,13 +344,19 @@ type GridServiceClient interface {
 	// to what the receivers hear between them, not to what was sent: a packet
 	// none of them heard is in no count.
 	//
+	// A share is of what OTHER receivers heard, so a low one with few others
+	// (`otherReceivers`, `comparedWith`) can mean they hear traffic this
+	// radio is not placed to hear, not that it is at fault.
+	//
 	// **Unknown is never zero.** A receiver that was not listening has no
-	// bucket for that time. `shareHeard` is `null` when no other receiver heard
-	// anything while it listened, which includes a radio that listened alone:
-	// with nothing to compare it with, how well it hears is unknown, not
-	// perfect. A share of 0 is a radio that listened and heard none of what
-	// the others heard meanwhile. `otherReceivers` says how many it was
-	// compared with: against one or two, a share says little.
+	// bucket for that time, and a bucket's presence shows the radio was
+	// listening in it. `shareHeard` is `null` when the other receivers heard
+	// fewer than `minComparedPackets` packets while it listened, which
+	// includes a radio that listened alone: with too little to compare it
+	// with, how well it hears is unknown, not perfect. A share of 0 is a
+	// radio that listened and heard none of what the others heard meanwhile.
+	// `otherReceivers` says how many it was compared with, `hoursCompared` in
+	// how many hours.
 	//
 	// A place has no single share. Its receivers are not added up (two radios
 	// hear overlapping packets): `places` gives the best and the worst of
@@ -361,6 +367,9 @@ type GridServiceClient interface {
 	// sent one or to whom. Whether a packet started in SIERRA's area or passed
 	// through, and whether one sent from a place reaches another, are not
 	// published.
+	//
+	// `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
+	// or its number (1, 2, 3); lower case is refused.
 	//
 	// Whole hours only. The hour in progress is never in an answer, and
 	// neither is an hour the hourly figures have not been computed past
@@ -889,13 +898,19 @@ type GridServiceServer interface {
 	// to what the receivers hear between them, not to what was sent: a packet
 	// none of them heard is in no count.
 	//
+	// A share is of what OTHER receivers heard, so a low one with few others
+	// (`otherReceivers`, `comparedWith`) can mean they hear traffic this
+	// radio is not placed to hear, not that it is at fault.
+	//
 	// **Unknown is never zero.** A receiver that was not listening has no
-	// bucket for that time. `shareHeard` is `null` when no other receiver heard
-	// anything while it listened, which includes a radio that listened alone:
-	// with nothing to compare it with, how well it hears is unknown, not
-	// perfect. A share of 0 is a radio that listened and heard none of what
-	// the others heard meanwhile. `otherReceivers` says how many it was
-	// compared with: against one or two, a share says little.
+	// bucket for that time, and a bucket's presence shows the radio was
+	// listening in it. `shareHeard` is `null` when the other receivers heard
+	// fewer than `minComparedPackets` packets while it listened, which
+	// includes a radio that listened alone: with too little to compare it
+	// with, how well it hears is unknown, not perfect. A share of 0 is a
+	// radio that listened and heard none of what the others heard meanwhile.
+	// `otherReceivers` says how many it was compared with, `hoursCompared` in
+	// how many hours.
 	//
 	// A place has no single share. Its receivers are not added up (two radios
 	// hear overlapping packets): `places` gives the best and the worst of
@@ -906,6 +921,9 @@ type GridServiceServer interface {
 	// sent one or to whom. Whether a packet started in SIERRA's area or passed
 	// through, and whether one sent from a place reaches another, are not
 	// published.
+	//
+	// `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
+	// or its number (1, 2, 3); lower case is refused.
 	//
 	// Whole hours only. The hour in progress is never in an answer, and
 	// neither is an hour the hourly figures have not been computed past

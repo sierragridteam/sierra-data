@@ -95,8 +95,9 @@ its data that it is not one.
   together or the two will disagree about a node.
 - **Delivery: unknown is never zero, and the share is relative.**
   `grid_mesh_delivery` gives a null share with `share_unknown_because` for a
-  radio that was not listening long enough or had nobody to compare with
-  (a lone receiver is unknown, not 100%); 0 is only a radio that listened
+  radio that was not listening long enough or had too little to compare
+  with (a lone receiver is unknown, not 100%; so is one whose others heard
+  under the API's `minComparedPackets`); 0 is only a radio that listened
   and heard none of what the others did. A share is given to three decimals
   with `share_heard_text`, which says "under 1%" and "over 99%" instead of
   rounding to 0 or 100. A place gets best and worst, never one share.
@@ -105,7 +106,11 @@ its data that it is not one.
   worded from the API's `otherReceivers`, not from how many rows are
   listed. The window shown is the API's `from`/`to`. `record.stale` is the
   tool's own line (two hours, `deliveryStaleAfter`) over the API's `stream`
-  times, and says so. `mesh_delivery_route_test.go` runs the tool against
+  times, and says so. When the place asked for has no receiver in scope the
+  tool asks `/places:resolve` for the places containing it and reads the
+  first that has one (`containingPlaces`, at most three tried);
+  `location_widened` says which, and that the figures are not the place
+  asked for. `mesh_delivery_route_test.go` runs the tool against
   the real route (a store, the Grid server and the gateway mux in process):
   keep it, the hand-written bodies in `mesh_test.go` go on passing after an
   API field is renamed. The tool computes nothing but wording: every figure is the

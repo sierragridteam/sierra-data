@@ -648,19 +648,33 @@ them: the bridge lets go of a message once the relay has it.
   A reader must not fill missing hours with zeros.
 - **A receiver is compared with the others while it listened.**
   `others_packets` is the distinct flood hashes another receiver heard
-  inside this one's windows (two seconds' grace at their edges),
-  `shared_packets` those of them this one heard too (anywhere in the hour,
-  five seconds' grace at the hour's edges, since copies of one flood arrive
-  seconds apart), `other_receivers` the other receivers whose windows
-  overlap this one's. The share heard is shared over others; with others 0
-  (alone, or nobody heard anything meanwhile) there is no share, which is
-  unknown and not 1. `network_messages` is NOT the denominator: against the
+  inside this one's listening: its windows joined where they touch, then
+  NARROWED by two seconds at each end, so a packet stamped just outside
+  listening is never a miss (widening them, the first version, held
+  against a radio what arrived after it stopped). `shared_packets` is
+  those of them this one has a copy of in the same hour or within 60 s of
+  the other's copy, whichever hours the two fall in. `other_receivers` is
+  the other receivers that contributed a packet to `others_packets` or
+  had a window overlapping this one's in the hour: one set for both
+  numbers, so `others_packets > 0` implies `other_receivers > 0` (a radio
+  whose packets came in a window of no length has no listening time to
+  overlap, and is counted by its packet). The share heard is shared over
+  others; the API gives none under 20 others in a bucket, which is unknown
+  and not 1. `network_messages` is NOT the denominator: against the
   network's whole hour a radio that listened twenty minutes and missed
   nothing read a third. `compareHeard` reads the floods by `heard_at`
   (`mesh_heard_heard_at`, the range the counts read), six hours at a time,
   and holds them in memory: about one small struct per flood copy.
+- **The rollup commits a day of hours at a time** (`heardRollupChunk`). The
+  first tick of a term redoes every hour still held raw; at 9 receivers,
+  3,000 flood copies an hour each and a week of hours (4.6 M rows, 120
+  windows per receiver-hour) that is about 8 s, which one transaction held
+  the store's write lock for. Each hour is recomputed whole from the raw
+  rows, so the chunks need not be one unit; `rolled_up_through` moves with
+  the last one only.
 - **`mesh_heard_state.rolled_up_through`** is the start of the hour the last
-  rollup ran in. Every hour before it is computed from what had arrived;
+  rollup ran in, and never moves back (`GREATEST`), whatever the clock
+  does. Every hour before it is computed from what had arrived;
   readers leave out the hours from it on, so a rollup that is behind reads
   as hours missing, not as hours in which little was heard.
 - **A window is `[from_at, to_at)`.** One that ends on the hour does not
@@ -742,8 +756,9 @@ them: the bridge lets go of a message once the relay has it.
   `mesh_heard_hourly` through `MeshHeardHourly` (over its row limit it
   cuts on an hour's edge, never mid-hour), `MeshHeardStream` for how
   current the record is (newest stored stretch, `rolled_up_through`),
-  `MeshHeardReceivers` for every receiver's newest hour (a walk of the
-  primary key, one probe per receiver) and `EventsByID` for their mesh
+  `MeshHeardReceivers` for every receiver's newest hour before the mark (a
+  walk of the primary key, one probe per receiver; an hour in progress is
+  never named) and `EventsByID` for their mesh
   events in one read. It relies on the rule above: a missing row is
   unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 

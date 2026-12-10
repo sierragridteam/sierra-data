@@ -292,7 +292,7 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 	// receiver heard too, rolled up.
 	dlvNode(t, s, dlvA, "Gateway A")
 	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{
-		dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, "f1"), dlvWin(dlvC, 1, base.Add(-2*time.Hour), time.Hour, "f1", "f2")})
+		dlvWin(dlvA, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 20)...), dlvWin(dlvC, 1, base.Add(-2*time.Hour), time.Hour, pk("fa", 22)...)})
 	require.NoError(t, err)
 	_, err = s.Store.RollupMeshHeard(ctx, time.Time{}, time.Time{}, base)
 	require.NoError(t, err)

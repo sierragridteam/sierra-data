@@ -119,7 +119,11 @@ type meshGrid struct {
 	revised    []string                            // event ids with a revision in the window
 	searchDown bool
 	delivery   map[string]interface{} // the /mesh/delivery body
-	requests   []string
+	// deliveryByPlace answers /mesh/delivery?place= for the slugs it
+	// holds, and resolvePlaces is what /places:resolve lists.
+	deliveryByPlace map[string]map[string]interface{}
+	resolvePlaces   []interface{}
+	requests        []string
 }
 
 func newMeshGrid() *meshGrid {
@@ -206,6 +210,10 @@ func (g *meshGrid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 		}
 	case path == "/api/v1/mesh/delivery":
+		if by := g.deliveryByPlace[q.Get("place")]; by != nil {
+			write(by)
+			return
+		}
 		if g.delivery == nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			write(map[string]interface{}{"code": 13, "message": "internal"})
@@ -281,7 +289,11 @@ func (g *meshGrid) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		write(map[string]interface{}{"places": places})
 	case path == "/api/v1/places:resolve":
-		write(map[string]interface{}{"places": []interface{}{}})
+		places := g.resolvePlaces
+		if places == nil {
+			places = []interface{}{}
+		}
+		write(map[string]interface{}{"places": places})
 	case path == "/api/v1/mesh/links":
 		key := q.Get("node")
 		links := []interface{}{}
@@ -1322,7 +1334,7 @@ func deliveryBody(lastReceived interface{}, receivers, places, activity []interf
 	}
 	return map[string]interface{}{
 		"from": meshNow.Truncate(time.Hour).Add(-24 * time.Hour).Format(time.RFC3339), "to": meshNow.Truncate(time.Hour).Format(time.RFC3339),
-		"bucket": "WINDOW", "minListeningSeconds": 1200, "scope": map[string]interface{}{"kind": "ALL", "radiusKm": nil},
+		"bucket": "WINDOW", "minListeningSeconds": 1200, "minComparedPackets": 20, "scope": map[string]interface{}{"kind": "ALL", "radiusKm": nil},
 		"receivers": receivers, "places": places, "activity": activity, "truncated": false,
 		"stream": map[string]interface{}{"lastReceivedAt": lastReceived, "rolledUpThrough": through},
 	}
@@ -1331,7 +1343,7 @@ func deliveryBody(lastReceived interface{}, receivers, places, activity []interf
 // dlvBucket is one receiver's WINDOW bucket as the API answers it.
 func dlvBucket(hours, counted, flood, other, shared, otherReceivers int, share interface{}) []interface{} {
 	return []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "hours": hours, "hoursCounted": counted,
-		"packets": flood * 2, "distinctPackets": flood, "floodPackets": flood, "lost": 0,
+		"packets": flood * 2, "distinctPackets": flood, "floodPackets": flood, "lost": 0, "hoursCompared": counted,
 		"otherPackets": other, "sharedPackets": shared, "otherReceivers": otherReceivers, "shareHeard": share}}
 }
 
@@ -1343,11 +1355,12 @@ func TestMeshDelivery_UnknownIsNotZero(t *testing.T) {
 		map[string]interface{}{"id": "meshcore:" + k("bb02"), "name": "", "placeIds": []interface{}{}, "buckets": dlvBucket(2, 0, 3, 0, 0, 0, nil)},
 		map[string]interface{}{"id": "meshcore:" + k("cc03"), "name": "Pinebrook Gateway", "placeIds": []interface{}{}, "buckets": dlvBucket(10, 10, 0, 50, 0, 4, 0.0)},
 		map[string]interface{}{"id": "meshcore:" + k("dd04"), "name": "Lone Gateway", "placeIds": []interface{}{}, "buckets": dlvBucket(10, 10, 40, 0, 0, 0, nil)},
+		map[string]interface{}{"id": "meshcore:" + k("ff06"), "name": "Thin Gateway", "placeIds": []interface{}{}, "buckets": dlvBucket(10, 10, 5, 7, 7, 2, nil)},
 		map[string]interface{}{"id": "meshcore:" + k("ee05"), "name": "Silent Gateway", "placeIds": []interface{}{}, "lastHeardHour": ago(72 * time.Hour), "buckets": []interface{}{}},
 	}, []interface{}{
 		map[string]interface{}{"placeId": "area:ebbetts-pass", "place": "ebbetts-pass", "placeName": "Ebbetts Pass Corridor",
 			"buckets": []interface{}{map[string]interface{}{"start": ago(24 * time.Hour), "receivers": 2, "hoursCounted": 20,
-				"shareHeardBest": 0.82, "shareHeardWorst": 0.41, "otherReceivers": 4}}},
+				"shareHeardBest": 0.82, "shareHeardWorst": 0.41, "otherReceivers": 4, "hoursCompared": 18, "packetsCompared": 50}}},
 	}, []interface{}{
 		map[string]interface{}{"start": ago(24 * time.Hour), "hours": 21, "receivers": 6, "receiverHours": 60, "floodPackets": 100, "channelPackets": 60, "directPackets": 4},
 	})
@@ -1380,23 +1393,30 @@ func TestMeshDelivery_UnknownIsNotZero(t *testing.T) {
 	if lone["share_heard"] != nil || !strings.Contains(lone["share_unknown_because"].(string), "nothing to compare it with") {
 		t.Errorf("a lone receiver must read unknown: %v", lone)
 	}
+	// Seven packets to compare with: unknown, with how few.
+	thin := rows["Thin Gateway"]
+	if thin["share_heard"] != nil || !strings.Contains(thin["share_unknown_because"].(string), "only 7 packets") || !strings.Contains(thin["share_unknown_because"].(string), "under the 20") {
+		t.Errorf("thin evidence must read unknown: %v", thin)
+	}
 	// Nothing in the window: listed, with when it was last on record.
 	silent := rows["Silent Gateway"]
 	if silent["share_heard"] != nil || silent["hours_on_record"] != float64(0) || !strings.Contains(silent["share_unknown_because"].(string), "3 days ago") {
 		t.Errorf("a silent receiver must say since when: %v", silent)
 	}
-	for _, want := range []string{"relative to the other receivers", "while this radio was listening", "packets", "not a share of what was sent", "never 0"} {
+	for _, want := range []string{"relative to the other receivers", "while this radio was listening", "packets", "not a share of what was sent", "never 0",
+		"what OTHER receivers heard", "not placed to hear, not a fault", "fewer than 20 packets"} {
 		if !strings.Contains(res["basis"].(string), want) {
 			t.Errorf("basis must say %q: %s", want, res["basis"])
 		}
 	}
 	// The caveat takes the API's otherReceivers (4 at the least), not the
-	// number of rows listed (5).
-	if ans := res["answer"].(string); !strings.Contains(ans, "2 of 4") || !strings.Contains(ans, "at least 4 other receivers") {
+	// number of rows listed (6).
+	if ans := res["answer"].(string); !strings.Contains(ans, "2 of 5") || !strings.Contains(ans, "at least 4 other receivers") {
 		t.Errorf("answer = %s", ans)
 	}
 	place := res["places"].([]interface{})[0].(map[string]interface{})
-	if place["share_heard_best"] != 0.82 || place["share_heard_worst"] != 0.41 || place["receivers_with_a_share"] != float64(2) || place["compared_with_receivers"] != float64(4) {
+	if place["share_heard_best"] != 0.82 || place["share_heard_worst"] != 0.41 || place["receivers_with_a_share"] != float64(2) || place["compared_with_receivers"] != float64(4) ||
+		place["hours_compared"] != float64(18) || place["fewest_packets_compared"] != float64(50) || arnold["hours_compared"] != float64(20) {
 		t.Errorf("place = %v", place)
 	}
 	if _, has := place["share_heard"]; has {
@@ -1506,8 +1526,8 @@ func TestMeshDelivery_StaleAndEmpty(t *testing.T) {
 	if !strings.Contains(res["scope"].(string), "inside the place") {
 		t.Errorf("scope = %v", res["scope"])
 	}
-	if !strings.Contains(g.requests[len(g.requests)-1], "place=ebbetts-pass") {
-		t.Errorf("the place goes to the API: %s", g.requests[len(g.requests)-1])
+	if !strings.Contains(strings.Join(g.requests, "\n"), "/api/v1/mesh/delivery?bucket=WINDOW&from=") || !strings.Contains(strings.Join(g.requests, "\n"), "place=ebbetts-pass") {
+		t.Errorf("the place goes to the API: %v", g.requests)
 	}
 
 	// A location that resolves to nothing reads nothing.
@@ -1521,5 +1541,49 @@ func TestMeshDelivery_StaleAndEmpty(t *testing.T) {
 	out := call(t, meshServer(g), "tools/call", `{"name":"grid_mesh_delivery","arguments":{}}`)
 	if out["isError"] != true {
 		t.Errorf("a failed read must be an error: %v", out)
+	}
+}
+
+// A place with no gateway radio is answered from the place that contains
+// it, and the answer says which.
+func TestMeshDelivery_WidensToTheContainingPlace(t *testing.T) {
+	g := newMeshGrid()
+	empty := deliveryBody(ago(5*time.Minute), []interface{}{}, []interface{}{
+		map[string]interface{}{"placeId": "town:arnold", "place": "arnold", "placeName": "Arnold, CA", "buckets": []interface{}{}}}, []interface{}{})
+	empty["scope"] = map[string]interface{}{"kind": "RADIUS", "radiusKm": 10.0}
+	area := deliveryBody(ago(5*time.Minute), []interface{}{
+		map[string]interface{}{"id": "meshcore:" + k("aa01"), "name": "Corridor Gateway", "placeIds": []interface{}{"area:ebbetts-pass"}, "buckets": dlvBucket(20, 20, 82, 100, 82, 5, 0.82)},
+	}, []interface{}{}, []interface{}{})
+	area["scope"] = map[string]interface{}{"kind": "ATTACHED", "radiusKm": nil}
+	g.deliveryByPlace = map[string]map[string]interface{}{"arnold": empty, "calaveras-county": empty, "ebbetts-pass": area}
+	g.resolvePlaces = []interface{}{
+		map[string]interface{}{"slug": "arnold", "kind": "TOWN", "name": "Arnold, CA"},
+		map[string]interface{}{"slug": "calaveras-county", "kind": "COUNTY", "name": "Calaveras County"},
+		map[string]interface{}{"slug": "ebbetts-pass", "kind": "AREA", "name": "Ebbetts Pass Corridor"},
+	}
+	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold"}`)
+	honest(t, res)
+	w, _ := res["location_widened"].(string)
+	if !strings.Contains(w, "Ebbetts Pass Corridor (ebbetts-pass)") || !strings.Contains(w, `not "arnold" itself`) {
+		t.Errorf("the place read must be said: %q", w)
+	}
+	if rows := rowsByName(t, res["receivers"]); rows["Corridor Gateway"]["share_heard"] != 0.82 {
+		t.Errorf("receivers = %v", rows)
+	}
+	if !strings.Contains(res["scope"].(string), "inside the place") {
+		t.Errorf("the scope is the wider place's: %v", res["scope"])
+	}
+
+	// Nothing wider has one either: the answer stays the place asked for.
+	g.deliveryByPlace["ebbetts-pass"] = empty
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold"}`)
+	if _, has := res["location_widened"]; has || !strings.HasPrefix(res["answer"].(string), "UNKNOWN") {
+		t.Errorf("res = %v", res)
+	}
+	// A place that has radios is never widened.
+	g.deliveryByPlace["arnold"] = area
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold"}`)
+	if _, has := res["location_widened"]; has {
+		t.Errorf("res = %v", res)
 	}
 }

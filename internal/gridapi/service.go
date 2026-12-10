@@ -65,6 +65,11 @@ type Service struct {
 	Cameras CameraDirectory
 	// Now is the clock (injectable for tests; summary's generated_at uses it).
 	Now func() time.Time
+
+	// heard caches the place summary's mesh figures (mesh_delivery.go). A
+	// pointer, so a Service stays copyable; nil (a Service built without
+	// NewService) means no caching.
+	heard *heardSummaries
 }
 
 // NewService wires the /api/v1 API. hz may be nil until the map-layer endpoints
@@ -77,5 +82,6 @@ func NewService(st *store.Store, weather WeatherAPI, census CensusAPI, cfg *conf
 		Cfg:     cfg,
 		Hazards: hz,
 		Now:     time.Now,
+		heard:   &heardSummaries{},
 	}
 }

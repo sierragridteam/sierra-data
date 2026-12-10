@@ -30,7 +30,8 @@ hours, at most 31 days), from the hourly record the `mesh.heard` stream
 feeds. These are packets, mostly adverts and routine traffic, not chat
 messages.
 
-Request: `?from=&to=`, `?place=`, `?bucket=HOUR|DAY|WINDOW` (an enum; `HOUR`
+Request: `?from=&to=`, `?place=`, `?bucket=HOUR|DAY|WINDOW` (an enum: the
+name in upper case or its number 1, 2, 3; `bucket=hour` is refused; `HOUR`
 for a requested window of up to 72 hours when omitted, else `DAY`; `HOUR` is
 refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
 
@@ -38,22 +39,30 @@ refused over 7 days), `?radiusKm=` (for a town; default 10, at most 50).
   `otherPackets`: of the distinct flooded packets some OTHER receiver heard
   while this radio was listening, the part it heard too, over the hours it
   listened at least `minListeningSeconds` (1200). A radio that listened part
-  of an hour is not measured against the whole hour. It is not a share of
-  what was sent.
+  of an hour is not measured against the whole hour, and a packet stamped
+  within two seconds of the start or end of its listening is left out. Its
+  own copy counts when it is in the same hour or within a minute of the
+  other's. It is not a share of what was sent, and a low share with few
+  others can mean they hear traffic this radio is not placed to hear, not a
+  fault.
 - **Unknown is never zero, and never one.** A radio that was not listening
-  has no bucket. `shareHeard` is `null` when no other receiver heard
-  anything while it listened, which includes a radio that listened alone.
-  `otherReceivers` says how many it was compared with.
+  has no bucket. `shareHeard` is `null` when the other receivers heard fewer
+  than `minComparedPackets` (20) packets while it listened in the bucket,
+  which includes a radio that listened alone. `otherReceivers` says how many
+  it was compared with (never 0 beside a share) and `hoursCompared` in how
+  many of its `hoursCounted` there was anything to compare.
 - `receivers[]`: per listed radio (`id` is its mesh node id, `name` its
-  advertised name, never a gateway's), `lastHeardHour` (its newest hour on
-  record, at any time) and buckets with `hours`, `hoursCounted`, `packets`,
+  advertised name, never a gateway's), `lastHeardHour` (its newest whole
+  hour on record before `stream.rolledUpThrough`, however long ago) and
+  buckets with `hours`, `hoursCounted`, `hoursCompared`, `packets`,
   `distinctPackets`, `floodPackets`, `lost`, `otherPackets`,
   `sharedPackets`, `otherReceivers`, `shareHeard`. How long a radio listened
   and what kinds of packet it heard are not published per radio. A radio in
   scope with nothing in the window is listed with no buckets.
 - `places[]`: no single share. Per bucket `receivers` (those with a share),
-  `shareHeardBest`, `shareHeardWorst`, `hoursCounted` and `otherReceivers`
-  (the fewest any of them was compared with).
+  `shareHeardBest`, `shareHeardWorst`, `hoursCounted`, `hoursCompared`,
+  `otherReceivers` and `packetsCompared` (the fewest receivers and the
+  fewest packets any of the shares rests on).
 - `scope`: how `place` chose receivers. `ATTACHED` for an area, county or
   highway (the radios whose mesh node attaches to it), `RADIUS` with
   `radiusKm` for a town (the radios whose shared position is within it),
@@ -82,10 +91,14 @@ started in the area or passed through, are not published. Until
 `GET /api/v1/places/{place}/summary`: every `domains[]` entry gains
 `meshHeard`, `null` except on `comms` when at least one gateway radio of the
 place has a share over the last 24 whole hours: `{best, worst, receivers,
-hoursCounted, comparedWith, asOf}`. A range, not one number: `best` and
-`worst` are the highest and lowest share among the place's radios,
-`comparedWith` the fewest other receivers any was measured against, `asOf`
-the end of the newest hour counted. A town takes the radios within 10 km.
+hoursCounted, hoursCompared, comparedWith, packetsCompared, asOf}`. A range,
+not one number: `best` and `worst` are the highest and lowest share among
+the place's radios, `comparedWith` and `packetsCompared` the fewest other
+receivers and packets any was measured against, `asOf` the end of the newest
+hour in which one of them was compared with another (a radio can go on
+listening after the others stop). A share is of what OTHER receivers heard:
+a low one with a small `comparedWith` can mean they hear traffic this radio
+is not placed to hear, not a fault. A town takes the radios within 10 km.
 It does not move `mode`, `status`, `activeCount` or the summary's counts,
 and may be up to a minute old. Additive.
 
@@ -96,7 +109,9 @@ heard to three decimals with a wording that never rounds a small share to 0
 or a large one to 100, `null` with `share_unknown_because` when it is
 unknown, how many receivers it was compared with, each place's best and
 worst, the network's packet counts, and how current the record is (`stale`
-is the tool's own two-hour line over the API's `stream` times).
+is the tool's own two-hour line over the API's `stream` times). When the
+place asked for has no gateway radio in scope, the tool reads the nearest
+place that contains it and has one, and `location_widened` says which.
 
 ## 2026-12-10 (later: an ingest stream for what gateway radios hear)
 

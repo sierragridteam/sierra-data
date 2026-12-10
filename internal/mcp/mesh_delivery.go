@@ -27,6 +27,9 @@ const (
 	// seconds and the figures are computed about hourly, so two hours is
 	// one missed run with room.
 	deliveryStaleAfter = 2 * time.Hour
+	// deliveryMaxWider is how many containing places are tried when the
+	// place asked for has no gateway radio in scope.
+	deliveryMaxWider = 3
 	// deliveryThin is the number of other receivers at or under which a
 	// share is called a thin comparison.
 	deliveryThin = 2
@@ -40,8 +43,10 @@ func (s *Server) deliveryTool() tool {
 			"heard too. These are packets, mostly adverts and routine traffic, not chat messages. The share is relative to the other " +
 			"receivers, not to what was sent (a packet none of them heard is in no count), and compared_with_receivers says how many " +
 			"that was: against one or two it says little. UNKNOWN is never 0: a radio that was not listening, or listened alone, has a " +
-			"null share with the reason; 0 is only said of a radio that listened and heard none of what the others did. A place has no " +
-			"single share: it gets the best and the worst of its radios. A town takes the radios within 10 km. Also the network's " +
+			"null share with the reason; 0 is only said of a radio that listened and heard none of what the others did. A low share with " +
+			"few others can mean they hear traffic this radio is not placed to hear, not a fault. A place has no " +
+			"single share: it gets the best and the worst of its radios. A town takes the radios within 10 km; when a place has no " +
+			"gateway radio the place containing it is read instead, and location_widened says so. Also the network's " +
 			"distinct packet counts (flooded, channel text, direct text; direct is a count only). Whether a packet sent from one place " +
 			"reaches another, and whether traffic started in the area or passed through, are not published. Use grid_mesh_status for " +
 			"which nodes were heard from and grid_mesh_path for an observed route.",
@@ -75,7 +80,28 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 	if err != nil {
 		return nil, fmt.Errorf("mesh delivery unavailable: %w", err)
 	}
+	// No gateway radio in the place asked for: the places that contain it
+	// may have some. Which one was read is said in the answer.
+	var widened string
+	if asked := q.Get("place"); asked != "" && len(asArray(body["receivers"])) == 0 {
+		for _, p := range s.containingPlaces(ctx, asked) {
+			q.Set("place", argStr(p, "slug"))
+			wider, err := s.callAPIJSON(ctx, "/api/v1/mesh/delivery?"+q.Encode())
+			if err != nil || len(asArray(wider["receivers"])) == 0 {
+				continue
+			}
+			body = wider
+			name := argStr(p, "name")
+			if name == "" {
+				name = argStr(p, "slug")
+			}
+			widened = fmt.Sprintf("No gateway radio is in scope for %q, so this is %s (%s), which contains it. The figures describe the wider place, not %q itself.",
+				asked, name, argStr(p, "slug"), asked)
+			break
+		}
+	}
 	minListen := int(num(body["minListeningSeconds"]))
+	minCompared := int(num(body["minComparedPackets"]))
 	// The window is the API's: whole hours, ending where its record does.
 	from, to := parseTime(body["from"]), parseTime(body["to"])
 	covered := 0
@@ -88,9 +114,14 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			"note": "Whole hours only; the hour in progress and hours the record has not been computed for are left out."},
 		"basis": fmt.Sprintf("Share heard is relative to the other receivers: of the distinct flooded packets that another of SIERRA's "+
 			"receivers heard while this radio was listening, the part it heard too, over the hours it listened at least %d minutes. "+
+			"It is a share of what OTHER receivers heard, so a low share with few others (compared_with_receivers) can mean they "+
+			"hear traffic this radio is not placed to hear, not a fault. "+
 			"These are packets (mostly adverts), not chat messages, and it is not a share of what was sent. null means unknown "+
-			"(not listening, or nobody to compare with), never 0 and never 100%%.", minListen/60),
+			"(not listening, or the others heard fewer than %d packets meanwhile), never 0 and never 100%%.", minListen/60, minCompared),
 		"not_published": "Whether a packet sent from one place reaches another, and whether traffic started in the area or passed through.",
+	}
+	if widened != "" {
+		out["location_widened"] = widened
 	}
 	scope, _ := body["scope"].(map[string]interface{})
 	switch argStr(scope, "kind") {
@@ -157,6 +188,7 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		onRecord++
 		row["hours_on_record"] = int(num(b["hours"]))
 		row["hours_counted"] = int(num(b["hoursCounted"]))
+		row["hours_compared"] = int(num(b["hoursCompared"]))
 		row["heard"] = map[string]interface{}{"packets": int(num(b["packets"])), "distinct_packets": int(num(b["distinctPackets"])),
 			"flood_packets": int(num(b["floodPackets"])), "not_recorded": int(num(b["lost"]))}
 		if sh, ok := b["shareHeard"].(float64); ok {
@@ -171,7 +203,7 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			}
 		} else {
 			row["share_heard"] = nil
-			row["share_unknown_because"] = shareUnknown(b, minListen)
+			row["share_unknown_because"] = shareUnknown(b, minListen, minCompared)
 		}
 		rows = append(rows, row)
 	}
@@ -198,13 +230,15 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			row["receivers_with_a_share"] = 0
 			row["hours_counted"] = int(num(b["hoursCounted"]))
 			row["share_heard_best"], row["share_heard_worst"] = nil, nil
-			row["share_unknown_because"] = "no radio here could be compared with another: none listened long enough while another receiver heard something"
+			row["share_unknown_because"] = "no radio here could be compared with another: none listened long enough while other receivers heard enough"
 		default:
 			row["receivers_with_a_share"] = int(num(b["receivers"]))
 			row["hours_counted"] = int(num(b["hoursCounted"]))
 			row["share_heard_best"], row["share_heard_best_text"] = round(best, 3), shareText(best)
 			row["share_heard_worst"], row["share_heard_worst_text"] = round(worst, 3), shareText(worst)
 			row["compared_with_receivers"] = int(num(b["otherReceivers"]))
+			row["hours_compared"] = int(num(b["hoursCompared"]))
+			row["fewest_packets_compared"] = int(num(b["packetsCompared"]))
 		}
 		places = append(places, row)
 	}
@@ -284,14 +318,45 @@ func lastOnRecord(r map[string]interface{}, now time.Time) string {
 }
 
 // shareUnknown says why a receiver on record has no share.
-func shareUnknown(b map[string]interface{}, minListen int) string {
+func shareUnknown(b map[string]interface{}, minListen, minCompared int) string {
 	switch {
 	case num(b["hoursCounted"]) == 0:
 		return fmt.Sprintf("it listened less than %d minutes in every hour on record", minListen/60)
 	case num(b["otherReceivers"]) == 0:
 		return "no other receiver was listening while it was: there is nothing to compare it with"
+	case num(b["otherPackets"]) == 0:
+		return "no other receiver heard a flooded packet while it was listening"
 	}
-	return "no other receiver heard a flooded packet while it was listening"
+	return fmt.Sprintf("the other receivers heard only %d packets while it was listening, under the %d a share is given on",
+		int(num(b["otherPackets"])), minCompared)
+}
+
+// containingPlaces lists the places that contain the given one, nearest
+// first as /places:resolve orders them, without the place itself. A failed
+// lookup is no places: the caller keeps the answer it has.
+func (s *Server) containingPlaces(ctx context.Context, slug string) []map[string]interface{} {
+	place, code, err := s.callAPI(ctx, "/api/v1/places/"+url.PathEscape(slug))
+	if err != nil || code != 200 {
+		return nil
+	}
+	geom, _ := place["geometry"].(map[string]interface{})
+	c, ok := geom["centroid"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	lat, lng := fmt.Sprintf("%g", num(c["lat"])), fmt.Sprintf("%g", num(c["lng"]))
+	body, code, err := s.callAPI(ctx, "/api/v1/places:resolve?"+url.Values{"lat": {lat}, "lng": {lng}}.Encode())
+	if err != nil || code != 200 {
+		return nil
+	}
+	var out []map[string]interface{}
+	for _, v := range asArray(body["places"]) {
+		p, _ := v.(map[string]interface{})
+		if sl := argStr(p, "slug"); sl != "" && sl != slug && len(out) < deliveryMaxWider {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // sampleCaveat words the comparison's size from the fewest other receivers

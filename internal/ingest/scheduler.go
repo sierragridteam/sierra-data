@@ -637,8 +637,9 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 // logHeardStream reports how the mesh.heard stream is doing. Its health is
 // kept apart from the reporter's /sources row on purpose. The delivery API
 // (GET /api/v1/mesh/delivery, stream) shows when a stretch was last stored
-// and how far the rollup has run, read from the store; the stream's errors and counts are in memory on the
-// writer and this log is the only place they show.
+// and how far the rollup has run, read from the store; the stream's errors
+// and counts are in memory on the writer and this log is the only place
+// they show.
 func (s *Scheduler) logHeardStream(ctx context.Context, now time.Time) {
 	for _, l := range s.heardStreamLines(now) {
 		if l.warn {

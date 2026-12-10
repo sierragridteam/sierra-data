@@ -196,23 +196,27 @@ type heardKey struct {
 type heardAgg struct {
 	packets, messages, flood, channel, direct int
 	spans                                     [][2]int64 // ms, clipped to the hour
+	whole                                     [][2]int64 // the same windows, not clipped
 	lost                                      int
 	others, shared, otherReceivers            int
 }
 
 const (
-	// heardEdgeGrace widens a receiver's windows when asking whether
+	// heardEdgeGrace narrows a receiver's listening when asking whether
 	// another's packet arrived while it listened: clocks are aligned to
-	// about a second, and a bridge ends a stretch on its last packet.
+	// about a second, so a packet stamped within two seconds of a
+	// stretch's start or end may have arrived outside it. Leaving those
+	// out can only drop a packet from the comparison; counting them would
+	// call a miss what the radio was never listening for.
 	heardEdgeGrace = int64(2000)
-	// heardOwnGrace is how far outside the hour a receiver's own copy of a
-	// packet may be and still count as heard: copies of one flood arrive
-	// seconds apart, on either side of the hour's edge.
-	heardOwnGrace = int64(5000)
+	// heardCopyWindow is how far a receiver's own copy of a packet may be
+	// from another's and still be the same hearing: copies of one flood
+	// arrive seconds apart, whichever side of an hour's edge each falls.
+	heardCopyWindow = int64(60000)
 )
 
 // heardCopy is one flood packet at one receiver, small enough to hold a
-// first run's week of them.
+// first run's hours of them.
 type heardCopy struct {
 	receiver int32
 	hash     uint32 // an index into the span's distinct hashes
@@ -223,12 +227,67 @@ type heardCopy struct {
 // a first run covers days, and every flood packet of the span is held.
 const heardCompareHours = 6
 
+// mergeSpans sorts spans and joins those that touch or overlap, in place.
+func mergeSpans(spans [][2]int64) [][2]int64 {
+	if len(spans) < 2 {
+		return spans
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	out := spans[:1]
+	for _, sp := range spans[1:] {
+		if last := &out[len(out)-1]; sp[0] <= last[1] {
+			last[1] = max(last[1], sp[1])
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// spansHold reports whether at is inside one of the merged spans, each
+// narrowed by grace at both ends.
+func spansHold(spans [][2]int64, at, grace int64) bool {
+	i := sort.Search(len(spans), func(i int) bool { return spans[i][1]-grace > at })
+	return i < len(spans) && at >= spans[i][0]+grace
+}
+
+// spansOverlap reports whether two merged span lists share any time.
+func spansOverlap(a, b [][2]int64) bool {
+	for i, j := 0, 0; i < len(a) && j < len(b); {
+		if a[i][0] < b[j][1] && b[j][0] < a[i][1] {
+			return true
+		}
+		if a[i][1] < b[j][1] {
+			i++
+		} else {
+			j++
+		}
+	}
+	return false
+}
+
 // compareHeard fills others, shared and otherReceivers for every receiver
 // with listening time in the hours firstHour..lastHour: what the OTHER
 // receivers heard while it was listening, and how much of that it heard
-// too. It reads the floods by heard_at (mesh_heard_heard_at), the same
-// range the counts above read, a few hours at a time.
+// too. The rules, for a receiver R in an hour:
+//
+//   - others: the distinct flood hashes another receiver heard in the hour
+//     at a moment inside R's listening (its windows, joined where they
+//     touch, narrowed by heardEdgeGrace at each end).
+//   - shared: those of them R has a copy of, in the same hour or within
+//     heardCopyWindow of the other's copy (so a flood heard on either side
+//     of the hour's edge is not a miss).
+//   - otherReceivers: the other receivers that contributed a packet to
+//     others, or had a window overlapping R's listening in the hour. One
+//     set for both numbers: others > 0 implies otherReceivers > 0.
+//
+// It reads the floods by heard_at (mesh_heard_heard_at), the same range the
+// counts above read, a few hours at a time.
 func compareHeard(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, aggs map[heardKey]*heardAgg) error {
+	for _, a := range aggs {
+		a.spans = mergeSpans(a.spans)
+		a.whole = mergeSpans(a.whole)
+	}
 	for h := firstHour; h <= lastHour; h += heardCompareHours {
 		if err := compareHeardSpan(ctx, tx, h, min(h+heardCompareHours-1, lastHour), aggs); err != nil {
 			return err
@@ -242,25 +301,16 @@ func compareHeardSpan(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64
 	rows, err := tx.QueryContext(ctx, `
 		SELECT receiver, hash, heard_at FROM mesh_heard
 		WHERE heard_at >= $1 AND heard_at < $2 AND route IN ($3, $4)`,
-		lo-heardOwnGrace, hi+heardOwnGrace, meshRouteTransportFlood, meshRouteFlood)
+		lo-heardCopyWindow, hi+heardCopyWindow, meshRouteTransportFlood, meshRouteFlood)
 	if err != nil {
 		return fmt.Errorf("store: reading heard floods to compare: %w", err)
 	}
 	ids := map[string]int32{}
-	var names []string
-	byHour := map[int64][]heardCopy{}         // copies heard in the hour
-	own := map[heardKey]map[uint32]struct{}{} // what a receiver heard in or just outside the hour
+	byHour := map[int64][]heardCopy{} // copies heard in the hour
+	// own is when each receiver heard each hash, in the span and a
+	// heardCopyWindow either side of it.
+	own := map[uint64][]int64{}
 	hashes := map[string]uint32{}
-	addOwn := func(receiver string, hour int64, hash uint32) {
-		if hour < firstHour || hour > lastHour {
-			return
-		}
-		k := heardKey{receiver, hour}
-		if own[k] == nil {
-			own[k] = map[uint32]struct{}{}
-		}
-		own[k][hash] = struct{}{}
-	}
 	for rows.Next() {
 		var receiver, hex string
 		var at int64
@@ -275,21 +325,15 @@ func compareHeardSpan(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64
 		}
 		id, ok := ids[receiver]
 		if !ok {
-			id = int32(len(names))
+			id = int32(len(ids))
 			ids[receiver] = id
-			names = append(names, receiver)
 		}
-		h := at / hourMs
 		if at >= lo && at < hi {
+			h := at / hourMs
 			byHour[h] = append(byHour[h], heardCopy{id, hash, at})
 		}
-		addOwn(receiver, h, hash)
-		if g := (at - heardOwnGrace) / hourMs; g != h {
-			addOwn(receiver, g, hash)
-		}
-		if g := (at + heardOwnGrace) / hourMs; g != h {
-			addOwn(receiver, g, hash)
-		}
+		k := uint64(id)<<32 | uint64(hash)
+		own[k] = append(own[k], at)
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("store: reading heard floods to compare: %w", err)
@@ -300,45 +344,58 @@ func compareHeardSpan(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64
 			listening[k.hour] = append(listening[k.hour], k)
 		}
 	}
-	within := func(at int64, spans [][2]int64) bool {
-		for _, sp := range spans {
-			if at >= sp[0]-heardEdgeGrace && at < sp[1]+heardEdgeGrace {
-				return true
-			}
-		}
-		return false
-	}
-	overlap := func(a, b [][2]int64) bool {
-		for _, x := range a {
-			for _, y := range b {
-				if x[0] < y[1] && y[0] < x[1] {
-					return true
-				}
-			}
-		}
-		return false
-	}
+	// Per receiver-hour marks, by hash and by receiver, stamped with a
+	// generation so nothing is cleared between receivers.
+	const (
+		isOther  = 1
+		isShared = 2
+	)
+	gen := int32(0)
+	hashGen := make([]int32, len(hashes))
+	hashMark := make([]uint8, len(hashes))
+	rxGen := make([]int32, len(ids))
 	for hour, keys := range listening {
 		for _, k := range keys {
 			a := aggs[k]
+			gen++
 			me, known := ids[k.receiver]
 			if !known {
 				me = -1
 			}
-			others := map[uint32]struct{}{}
 			for _, c := range byHour[hour] {
-				if c.receiver != me && within(c.at, a.spans) {
-					others[c.hash] = struct{}{}
+				if c.receiver == me || !spansHold(a.whole, c.at, heardEdgeGrace) {
+					continue
+				}
+				if rxGen[c.receiver] != gen {
+					rxGen[c.receiver] = gen
+					a.otherReceivers++
+				}
+				if hashGen[c.hash] != gen {
+					hashGen[c.hash] = gen
+					hashMark[c.hash] = isOther
+					a.others++
+				}
+				if hashMark[c.hash]&isShared != 0 || me < 0 {
+					continue
+				}
+				for _, at := range own[uint64(me)<<32|uint64(c.hash)] {
+					if at/hourMs == hour || (at >= c.at-heardCopyWindow && at <= c.at+heardCopyWindow) {
+						hashMark[c.hash] |= isShared
+						a.shared++
+						break
+					}
 				}
 			}
-			a.others = len(others)
-			for hash := range others {
-				if _, ok := own[k][hash]; ok {
-					a.shared++
-				}
-			}
+			// A receiver that was listening meanwhile and heard nothing
+			// is one it was compared with too.
 			for _, o := range keys {
-				if o.receiver != k.receiver && overlap(a.spans, aggs[o].spans) {
+				if o.receiver == k.receiver {
+					continue
+				}
+				if id, ok := ids[o.receiver]; ok && rxGen[id] == gen {
+					continue
+				}
+				if spansOverlap(a.spans, aggs[o].spans) {
 					a.otherReceivers++
 				}
 			}
@@ -369,31 +426,63 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 	if !since.IsZero() {
 		sinceSec = since.Unix()
 	}
-	var recomputed int
+	var touched []int64
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		pruned, err := heardPrunedBefore(ctx, tx)
 		if err != nil {
 			return err
 		}
-		floorHour := max(floorHour, pruned/3600)
-		touched, err := heardTouchedHours(ctx, tx, sinceSec, floorHour)
-		if err != nil {
-			return err
-		}
-		recomputed = len(touched)
-		if err := rollupHeardHours(ctx, tx, touched, now); err != nil {
-			return err
-		}
-		// Every hour before the one this ran in is now computed from what
-		// had arrived: readers leave out the hours from here on.
-		if _, err := tx.ExecContext(ctx, `UPDATE mesh_heard_state SET rolled_up_through = $1 WHERE id = 1`,
-			now.UTC().Truncate(time.Hour).Unix()); err != nil {
-			return fmt.Errorf("store: recording how far the heard rollup has run: %w", err)
-		}
-		return nil
+		touched, err = heardTouchedHours(ctx, tx, sinceSec, max(floorHour, pruned/3600))
+		return err
 	})
-	return recomputed, err
+	if err != nil {
+		return 0, err
+	}
+	// A day of hours to a transaction: the first tick of a term redoes
+	// every hour still held raw (a week), which in one transaction held
+	// the store's write lock for seconds. Each hour is recomputed whole
+	// from the raw rows, so the chunks need not be one unit; the mark
+	// moves only with the last.
+	recomputed := 0
+	for start := 0; start == 0 || start < len(touched); start += heardRollupChunk {
+		chunk := touched[min(start, len(touched)):min(start+heardRollupChunk, len(touched))]
+		last := start+heardRollupChunk >= len(touched)
+		err := s.inTx(ctx, func(tx *sql.Tx) error {
+			// The floor again: a prune may have run since the hours were
+			// listed.
+			pruned, err := heardPrunedBefore(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for len(chunk) > 0 && chunk[0] < pruned/3600 {
+				chunk = chunk[1:]
+			}
+			if err := rollupHeardHours(ctx, tx, chunk, now); err != nil {
+				return err
+			}
+			if !last {
+				return nil
+			}
+			// Every hour before the one this ran in is now computed from
+			// what had arrived: readers leave out the hours from here on.
+			// It never moves back, whatever the clock does.
+			if _, err := tx.ExecContext(ctx, `UPDATE mesh_heard_state SET rolled_up_through = GREATEST(rolled_up_through, $1) WHERE id = 1`,
+				now.UTC().Truncate(time.Hour).Unix()); err != nil {
+				return fmt.Errorf("store: recording how far the heard rollup has run: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return recomputed, err
+		}
+		recomputed += len(chunk)
+	}
+	return recomputed, nil
 }
+
+// heardRollupChunk is how many hours RollupMeshHeard recomputes in one
+// transaction.
+const heardRollupChunk = 24
 
 // heardPrunedBefore is the greatest cutoff the prune has run with (unix
 // seconds, an hour's start); 0 before the first prune.
@@ -591,6 +680,7 @@ func rollupHeardRun(ctx context.Context, tx *sql.Tx, firstHour, lastHour int64, 
 		for h := max(first, firstHour); h <= min(last, lastHour); h++ {
 			a := at(receiver, h)
 			a.spans = append(a.spans, [2]int64{max(from, h*hourMs), min(to, (h+1)*hourMs)})
+			a.whole = append(a.whole, [2]int64{from, to})
 			if h == first {
 				// A window's lost packets go to the hour it starts in:
 				// nothing says when in the stretch they were.
@@ -929,10 +1019,13 @@ func (s *Store) MeshHeardStream(ctx context.Context) (lastReceived, rolledUpThro
 	return lastReceived, rolledUpThrough, nil
 }
 
-// MeshHeardReceivers returns every receiver with an hour on record and the
-// newest such hour's start, whenever it was. It walks the primary key one
-// receiver at a time, so it costs by the number of receivers, not of rows.
-func (s *Store) MeshHeardReceivers(ctx context.Context) (map[string]time.Time, error) {
+// MeshHeardReceivers returns every receiver with an hour on record that
+// starts before the given time, and the newest such hour's start, however
+// long ago. A reader passes the end of what it may publish (the rollup's
+// mark), so an hour still being filled is never named. It walks the primary
+// key one receiver at a time, so it costs by the number of receivers, not
+// of rows.
+func (s *Store) MeshHeardReceivers(ctx context.Context, before time.Time) (map[string]time.Time, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		WITH RECURSIVE r AS (
 		  (SELECT receiver FROM mesh_heard_hourly ORDER BY receiver LIMIT 1)
@@ -940,8 +1033,8 @@ func (s *Store) MeshHeardReceivers(ctx context.Context) (map[string]time.Time, e
 		  SELECT (SELECT receiver FROM mesh_heard_hourly WHERE receiver > r.receiver ORDER BY receiver LIMIT 1)
 		  FROM r WHERE r.receiver IS NOT NULL
 		)
-		SELECT r.receiver, (SELECT max(hour) FROM mesh_heard_hourly h WHERE h.receiver = r.receiver)
-		FROM r WHERE r.receiver IS NOT NULL`)
+		SELECT r.receiver, (SELECT max(hour) FROM mesh_heard_hourly h WHERE h.receiver = r.receiver AND h.hour < $1)
+		FROM r WHERE r.receiver IS NOT NULL`, before.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("store: listing heard receivers: %w", err)
 	}
@@ -949,11 +1042,13 @@ func (s *Store) MeshHeardReceivers(ctx context.Context) (map[string]time.Time, e
 	out := map[string]time.Time{}
 	for rows.Next() {
 		var receiver string
-		var hour int64
+		var hour sql.NullInt64
 		if err := rows.Scan(&receiver, &hour); err != nil {
 			return nil, fmt.Errorf("store: scanning a heard receiver: %w", err)
 		}
-		out[receiver] = time.Unix(hour, 0).UTC()
+		if hour.Valid {
+			out[receiver] = time.Unix(hour.Int64, 0).UTC()
+		}
 	}
 	return out, rows.Err()
 }

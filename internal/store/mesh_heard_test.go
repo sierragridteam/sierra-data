@@ -145,9 +145,21 @@ func TestMeshHeardRollup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, rec.Unix(), lastReceived.Unix())
 	assert.Equal(t, h15, through, "the hour the rollup ran in: every hour before it is computed")
-	last, err := s.MeshHeardReceivers(ctx)
+	last, err := s.MeshHeardReceivers(ctx, h15)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]time.Time{heardRxA: h14, heardRxB: h12}, last)
+	last, err = s.MeshHeardReceivers(ctx, h14)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]time.Time{heardRxA: h13, heardRxB: h12}, last, "an hour at or past the mark is not named")
+	last, err = s.MeshHeardReceivers(ctx, h12)
+	require.NoError(t, err)
+	assert.Empty(t, last)
+	// The mark never moves back: a rollup run with an earlier clock.
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h13)
+	require.NoError(t, err)
+	_, through, err = s.MeshHeardStream(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, h15, through)
 
 	// Listened and heard nothing: a row of zeros, not no row.
 	a13, ok := got["aa@13"]
@@ -413,7 +425,8 @@ func TestMeshHeardPurgeReceivers(t *testing.T) {
 }
 
 // A receiver is compared with what the others heard while it was listening,
-// not with their whole hour.
+// not with their whole hour, and nothing within two seconds of a stretch's
+// edge is held against it.
 func TestMeshHeardCompareIsWhileListening(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -421,24 +434,33 @@ func TestMeshHeardCompareIsWhileListening(t *testing.T) {
 	h13 := h12.Add(time.Hour)
 	rec := h13.Add(2 * time.Hour)
 	rxC := "cc" + heardRxA[2:]
+	rxD := "dd" + heardRxA[2:]
 	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
-		// A listens 12:10-12:30 and from 12:59:50 through 13:30.
-		heardWin(heardRxA, "b", 1, h12.Add(10*time.Minute), h12.Add(30*time.Minute), rec, 0,
+		// A listens 12:10-12:30 in two stretches that touch (one stretch
+		// of listening: the join is no edge), and 12:59:00-13:30.
+		heardWin(heardRxA, "b", 1, h12.Add(10*time.Minute), h12.Add(20*time.Minute), rec, 0,
 			heardPkt(0, h12.Add(15*time.Minute), "1111111111111111", 1, 5)),
-		heardWin(heardRxA, "b", 2, h12.Add(59*time.Minute+50*time.Second), h13.Add(30*time.Minute), rec, 0,
-			heardPkt(0, h12.Add(59*time.Minute+58*time.Second), "6666666666666666", 1, 5)),
+		heardWin(heardRxA, "b", 2, h12.Add(20*time.Minute), h12.Add(30*time.Minute), rec, 0),
+		heardWin(heardRxA, "b", 3, h12.Add(59*time.Minute), h13.Add(30*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(59*time.Minute+52*time.Second), "6666666666666666", 1, 5),
+			heardPkt(1, h12.Add(59*time.Minute+10*time.Second), "8888888888888888", 1, 5)),
 		// B listens both hours.
 		heardWin(heardRxB, "b", 1, h12, h13.Add(time.Hour), rec, 0,
-			heardPkt(0, h12.Add(5*time.Minute), "0000000000000000", 1, 5),                // before A listened
-			heardPkt(1, h12.Add(15*time.Minute+time.Second), "1111111111111111", 1, 5),   // both
-			heardPkt(2, h12.Add(20*time.Minute), "2222222222222222", 1, 5),               // A missed it
-			heardPkt(3, h12.Add(30*time.Minute+time.Second), "3333333333333333", 1, 5),   // a second past A's end: within the grace
-			heardPkt(4, h12.Add(30*time.Minute+3*time.Second), "4444444444444444", 1, 5), // three seconds past: A was not listening
-			heardPkt(5, h12.Add(21*time.Minute), "5555555555555555", 3, 2),               // direct: never compared
-			heardPkt(6, h13.Add(time.Second), "6666666666666666", 1, 5),                  // A's copy fell in the hour before
-			heardPkt(7, h13.Add(45*time.Minute), "7777777777777777", 1, 5)),              // after A stopped
+			heardPkt(0, h12.Add(5*time.Minute), "0000000000000000", 1, 5),              // before A listened
+			heardPkt(1, h12.Add(15*time.Minute+time.Second), "1111111111111111", 1, 5), // both
+			heardPkt(2, h12.Add(20*time.Minute), "2222222222222222", 1, 5),             // at the join of A's stretches: A missed it
+			heardPkt(3, h12.Add(30*time.Minute-time.Second), "3333333333333333", 1, 5), // a second before A's end: not held against A
+			heardPkt(4, h12.Add(30*time.Minute+time.Second), "4444444444444444", 1, 5), // a second after: A was not listening
+			heardPkt(5, h12.Add(21*time.Minute), "5555555555555555", 3, 2),             // direct: never compared
+			heardPkt(6, h13.Add(time.Second), "6666666666666666", 1, 5),                // A's copy fell 9 s earlier, in the hour before
+			heardPkt(7, h13.Add(45*time.Minute), "7777777777777777", 1, 5),             // after A stopped
+			heardPkt(8, h13.Add(10*time.Minute), "8888888888888888", 1, 5)),            // A's copy was 11 minutes earlier: another hearing
 		// C listens 12:40-12:50, while A does not: no overlap with A.
 		heardWin(rxC, "b", 1, h12.Add(40*time.Minute), h12.Add(50*time.Minute), rec, 0),
+		// D has no listening time at all, only a packet in a stretch of no
+		// length, inside A's listening.
+		heardWin(rxD, "b", 1, h12.Add(12*time.Minute), h12.Add(12*time.Minute), rec, 0,
+			heardPkt(0, h12.Add(12*time.Minute), "9999999999999999", 1, 5)),
 	})
 	require.NoError(t, err)
 	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, rec)
@@ -446,18 +468,37 @@ func TestMeshHeardCompareIsWhileListening(t *testing.T) {
 	got := heardHours(t, s, "", h12, h13.Add(time.Hour))
 
 	a12 := got["aa@12"]
-	assert.Equal(t, 3, a12.OthersPackets, "1111, 2222 and 3333: not 0000, 4444 or the direct one")
+	assert.Equal(t, 3, a12.OthersPackets, "1111, 2222 and D's 9999: not 0000, 3333, 4444 or the direct one")
 	assert.Equal(t, 1, a12.SharedPackets)
-	assert.Equal(t, 1, a12.OtherReceivers, "B; C listened only while A did not")
+	assert.Equal(t, 2, a12.OtherReceivers, "B, and D by its packet; C listened only while A did not")
 	a13 := got["aa@13"]
-	assert.Equal(t, 1, a13.OthersPackets, "6666, not 7777")
-	assert.Equal(t, 1, a13.SharedPackets, "A heard 6666 two seconds before the hour")
+	assert.Equal(t, 2, a13.OthersPackets, "6666 and 8888, not 7777")
+	assert.Equal(t, 1, a13.SharedPackets, "6666, heard 9 s before in the hour before; 8888 eleven minutes before is another hearing")
 	b12 := got["bb@12"]
-	assert.Equal(t, 2, b12.OthersPackets, "A's 1111 and 6666")
-	assert.Equal(t, 2, b12.SharedPackets, "both: B's copy of 6666 is a second into the next hour, and counts as heard")
-	assert.Equal(t, 2, b12.OtherReceivers)
+	assert.Equal(t, 4, b12.OthersPackets, "A's 1111, 6666 and 8888, D's 9999")
+	assert.Equal(t, 2, b12.SharedPackets, "1111, and 6666 a second into the next hour; 8888 was heard again far later")
+	assert.Equal(t, 3, b12.OtherReceivers)
 	c12 := got["cc@12"]
 	assert.Equal(t, [3]int{0, 0, 1}, [3]int{c12.OthersPackets, c12.SharedPackets, c12.OtherReceivers}, "B listened meanwhile and heard nothing")
+	// Whatever counts a packet counts its receiver: never others with
+	// nobody to have heard them.
+	for k, r := range got {
+		if r.OthersPackets > 0 {
+			assert.Positive(t, r.OtherReceivers, k)
+		}
+	}
+}
+
+func TestMergeSpans(t *testing.T) {
+	assert.Equal(t, [][2]int64{{0, 30}, {40, 50}}, mergeSpans([][2]int64{{20, 30}, {40, 50}, {0, 10}, {10, 20}, {5, 8}}))
+	m := [][2]int64{{10000, 20000}, {30000, 31000}}
+	assert.True(t, spansHold(m, 12000, 2000))
+	assert.False(t, spansHold(m, 11999, 2000))
+	assert.False(t, spansHold(m, 18000, 2000), "the end is exclusive")
+	assert.True(t, spansHold(m, 17999, 2000))
+	assert.False(t, spansHold(m, 30500, 2000), "a stretch shorter than the grace holds nothing")
+	assert.True(t, spansOverlap(m, [][2]int64{{0, 5}, {19999, 20001}}))
+	assert.False(t, spansOverlap(m, [][2]int64{{0, 10000}, {20000, 30000}}))
 }
 
 // An answer over the row limit stops at the end of an hour, never with

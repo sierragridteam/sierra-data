@@ -92,8 +92,9 @@ in any spelling ("hwy 4", "SR-4", "state route 4").
   grid_mesh_delivery. A share is relative to what SIERRA's other receivers
   heard while that radio listened, not to what was sent; these are packets
   (mostly adverts), not chat messages; null means unknown (not listening, or
-  nobody to compare with), never zero; a place has a best and a worst, not
-  one number. It does not say whether a packet sent from one place arrives
+  too little to compare with), never zero; a low share with few receivers
+  to compare with can mean they hear traffic that radio is not placed to
+  hear, not a fault; a place has a best and a worst, not one number. It does not say whether a packet sent from one place arrives
   at another.
 - "Which nodes cover <place>?" — grid_mesh_status with the place and show=all.
   It lists nodes located in or near the place; radio coverage is not modelled.

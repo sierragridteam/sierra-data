@@ -2411,13 +2411,19 @@ service GridService {
   // to what the receivers hear between them, not to what was sent: a packet
   // none of them heard is in no count.
   //
+  // A share is of what OTHER receivers heard, so a low one with few others
+  // (`otherReceivers`, `comparedWith`) can mean they hear traffic this
+  // radio is not placed to hear, not that it is at fault.
+  //
   // **Unknown is never zero.** A receiver that was not listening has no
-  // bucket for that time. `shareHeard` is `null` when no other receiver heard
-  // anything while it listened, which includes a radio that listened alone:
-  // with nothing to compare it with, how well it hears is unknown, not
-  // perfect. A share of 0 is a radio that listened and heard none of what
-  // the others heard meanwhile. `otherReceivers` says how many it was
-  // compared with: against one or two, a share says little.
+  // bucket for that time, and a bucket's presence shows the radio was
+  // listening in it. `shareHeard` is `null` when the other receivers heard
+  // fewer than `minComparedPackets` packets while it listened, which
+  // includes a radio that listened alone: with too little to compare it
+  // with, how well it hears is unknown, not perfect. A share of 0 is a
+  // radio that listened and heard none of what the others heard meanwhile.
+  // `otherReceivers` says how many it was compared with, `hoursCompared` in
+  // how many hours.
   //
   // A place has no single share. Its receivers are not added up (two radios
   // hear overlapping packets): `places` gives the best and the worst of
@@ -2428,6 +2434,9 @@ service GridService {
   // sent one or to whom. Whether a packet started in SIERRA's area or passed
   // through, and whether one sent from a place reaches another, are not
   // published.
+  //
+  // `bucket` takes the enum's name in upper case (`HOUR`, `DAY`, `WINDOW`)
+  // or its number (1, 2, 3); lower case is refused.
   //
   // Whole hours only. The hour in progress is never in an answer, and
   // neither is an hour the hourly figures have not been computed past
@@ -2500,7 +2509,8 @@ message GetMeshDeliveryRequest {
   // shares no position is in no place.
   string place = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"ebbetts-pass\""}];
   // Default: `HOUR` for a requested window of up to 72 hours, else `DAY`.
-  // `HOUR` is refused for a window over 7 days.
+  // `HOUR` is refused for a window over 7 days. Upper case names or the
+  // enum's numbers; `hour` is refused.
   MeshDeliveryBucketSize bucket = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"HOUR\""}];
   // For a `place` that is a point (a town): how far from it, in kilometres,
   // a radio may be. Default 10, at most 50. Ignored for any other place.
@@ -2544,6 +2554,10 @@ message MeshDelivery {
   bool truncated = 9;
   // How receivers were chosen.
   MeshDeliveryScope scope = 10 [(google.api.field_behavior) = REQUIRED];
+  // A share is given only when the other receivers heard at least this
+  // many packets while the radio listened, in the bucket (20). Under it
+  // `shareHeard` is `null` and `otherPackets` says how few there were.
+  int32 min_compared_packets = 11 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "20"}];
 }
 
 // MeshDeliveryScope says which receivers a request's `place` kept.
@@ -2567,8 +2581,10 @@ message MeshDeliveryReceiver {
   // Buckets in which the radio has at least one hour on record, oldest
   // first. A missing bucket is time it was not listening, or not known to be.
   repeated MeshDeliveryBucket buckets = 4;
-  // The start of the newest hour the radio has on record, at any time, in
-  // the window or not. With no buckets, this is how long it has been silent.
+  // The start of the newest whole hour the radio has on record before
+  // `stream.rolledUpThrough`, however long ago, in the window or not. Never
+  // the hour in progress. With no buckets, this is how long it has been
+  // silent.
   google.protobuf.Timestamp last_heard_hour = 5;
 }
 
@@ -2594,19 +2610,27 @@ message MeshDeliveryBucket {
   // bridge, or unusable).
   int32 lost = 7;
   // Over the counted hours: distinct flooded packets some OTHER receiver
-  // heard while this radio was listening (inside its stretches of
-  // listening, two seconds' grace at their edges).
+  // heard while this radio was listening. A packet stamped within two
+  // seconds of the start or end of a stretch of listening is left out, so
+  // nothing that arrived just outside it is held against the radio.
   int32 other_packets = 8;
-  // Of `otherPackets`, those this radio heard too (at any moment of the
-  // same hour).
+  // Of `otherPackets`, those this radio heard too: in the same hour, or
+  // within a minute of the other's copy across an hour's edge.
   int32 shared_packets = 9;
-  // The fewest other receivers listening alongside this radio in any
-  // counted hour in which there was one; 0 when it was alone throughout.
+  // The fewest other receivers this radio was compared with in any counted
+  // hour in which there was one; 0 when it was alone throughout. A receiver
+  // counts when one of its packets is in `otherPackets` or it was listening
+  // at a moment this radio was, so `otherPackets` above 0 always comes with
+  // `otherReceivers` above 0.
   int32 other_receivers = 10;
   // `sharedPackets` over `otherPackets`, 0 to 1. `null` when `otherPackets`
-  // is 0: no hour was counted, the radio listened alone, or nobody else
-  // heard anything meanwhile. Unknown, not zero and not one.
+  // is under `minComparedPackets`: no hour was counted, the radio listened
+  // alone, or the others heard too little meanwhile. Unknown, not zero and
+  // not one.
   google.protobuf.DoubleValue share_heard = 11 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.82"}];
+  // Of `hoursCounted`, the hours in which another receiver heard something
+  // while this radio listened: the hours the share actually rests on.
+  int32 hours_compared = 12;
 }
 
 // MeshDeliveryPlace is how the receivers of one place hear.
@@ -2644,6 +2668,12 @@ message MeshDeliveryPlaceBucket {
   // The smallest `otherReceivers` among those receivers: the fewest radios
   // any of the shares was measured against. 0 when `receivers` is 0.
   int32 other_receivers = 6;
+  // Hours of the bucket in which at least one of those receivers was
+  // compared with another (see the receiver bucket's `hoursCompared`).
+  int32 hours_compared = 7;
+  // The smallest `otherPackets` among those receivers: the fewest packets
+  // any of the shares rests on. 0 when `receivers` is 0.
+  int32 packets_compared = 8;
 }
 
 // MeshDeliveryActivity is what all receivers heard together in one bucket,
@@ -3168,9 +3198,11 @@ message SummaryDomain {
 }
 
 // SummaryMeshHeard is the range of the shares heard by a place's gateway
-// radios: of the flooded packets other receivers heard while each was
-// listening, the part it heard too. Present only when at least one of them
-// has a share. A town takes the radios within 10 km of it.
+// radios: of the flooded packets OTHER receivers heard while each was
+// listening, the part it heard too. A low share with few others (see
+// `comparedWith`) can mean they hear traffic this radio is not placed to
+// hear, not that it is at fault. Present only when at least one of them has
+// a share. A town takes the radios within 10 km of it.
 message SummaryMeshHeard {
   // The highest share among the place's receivers, 0 to 1.
   double best = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.82"}];
@@ -3184,9 +3216,17 @@ message SummaryMeshHeard {
   // The fewest other receivers any of the shares was measured against.
   // Against one or two, a share says little.
   int32 compared_with = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "5"}];
-  // The end of the newest hour counted: how recent the figures are. Older
-  // than a few hours means the place's radios have stopped reporting.
+  // The end of the newest hour in which one of those receivers was
+  // compared with another: how recent the comparison is. A radio can go on
+  // listening after the others stop, so older than a few hours means the
+  // figures describe the past, not that the place's radios are silent.
   google.protobuf.Timestamp as_of = 6 [(google.api.field_behavior) = REQUIRED];
+  // Hours, of the 24, in which one of those receivers was compared with
+  // another: the hours `best` and `worst` rest on.
+  int32 hours_compared = 7 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "22"}];
+  // The fewest packets from other receivers that any of the shares rests
+  // on (at least 20).
+  int32 packets_compared = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "640"}];
 }
 
 // SummaryDomainHeadline is one item in a domain's headline list: an event, or a

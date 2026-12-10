@@ -64,16 +64,25 @@ func dlvWin(rx string, seq int64, from time.Time, d time.Duration, hashes ...str
 	return w
 }
 
+// pk names n flood packets: prefix00, prefix01, ...
+func pk(prefix string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%02d", prefix, i)
+	}
+	return out
+}
+
 // The fixture, hours counted back from base (12:00), rolled up at base:
 //
-//	h1 07:00  A full hour: f1 f2.      B full hour: f1 f3 f4.
-//	          A is compared with B: others 3, shared 1. B: others 2, shared 1.
-//	h2 08:00  A ten minutes: f5.       C (no mesh event) full hour: f5 f6.
+//	h1 07:00  A full hour: 20 fp, 20 fq.   B full hour: 20 fp, 40 fr.
+//	          A is compared with B: others 60, shared 20. B: others 40, shared 20.
+//	h2 08:00  A ten minutes: f5.           C (no mesh event) full hour: f5 f6.
 //	          Not counted for A (under the minimum).
 //	h3 09:00  A full hour, alone: nothing to compare with.
 //	h4 10:00  nobody listening
-//	h5 11:00  A full hour: f7, d1.     R (retired): f7 f8.   F (forgotten): f7.
-//	          A: others 2 (f7 f8), shared 1, two other receivers.
+//	h5 11:00  A full hour: 20 fs, d1.      R (retired): 20 fs, 20 ft.   F (forgotten): 20 fs.
+//	          A: others 40, shared 20, two other receivers.
 func dlvFixture(t *testing.T) (*Service, *GridServer, [6]time.Time) {
 	t.Helper()
 	s := newTestService(t)
@@ -88,14 +97,14 @@ func dlvFixture(t *testing.T) (*Service, *GridServer, [6]time.Time) {
 		h[i] = base.Add(time.Duration(i-6) * time.Hour)
 	}
 	dlvRoll(t, s, base,
-		dlvWin(dlvA, 1, h[1], time.Hour, "f1", "f2"),
-		dlvWin(dlvB, 1, h[1], time.Hour, "f1", "f3", "f4"),
+		dlvWin(dlvA, 1, h[1], time.Hour, append(pk("fp", 20), pk("fq", 20)...)...),
+		dlvWin(dlvB, 1, h[1], time.Hour, append(pk("fp", 20), pk("fr", 40)...)...),
 		dlvWin(dlvA, 2, h[2], 10*time.Minute, "f5"),
 		dlvWin(dlvC, 1, h[2], time.Hour, "f5", "f6"),
 		dlvWin(dlvA, 3, h[3], time.Hour),
-		dlvWin(dlvA, 4, h[5], time.Hour, "f7", "d1"),
-		dlvWin(dlvR, 1, h[5], time.Hour, "f7", "f8"),
-		dlvWin(dlvF, 1, h[5], time.Hour, "f7"),
+		dlvWin(dlvA, 4, h[5], time.Hour, append(pk("fs", 20), "d1")...),
+		dlvWin(dlvR, 1, h[5], time.Hour, append(pk("fs", 20), pk("ft", 20)...)...),
+		dlvWin(dlvF, 1, h[5], time.Hour, pk("fs", 20)...),
 	)
 	return s, NewGridServer(s), h
 }
@@ -149,6 +158,7 @@ func TestGetMeshDeliveryByHour(t *testing.T) {
 	assert.Equal(t, base.Add(-24*time.Hour), d.GetFrom().AsTime())
 	assert.Equal(t, base, d.GetTo().AsTime())
 	assert.EqualValues(t, 1200, d.GetMinListeningSeconds())
+	assert.EqualValues(t, 20, d.GetMinComparedPackets())
 	assert.Equal(t, gridv1.MeshDeliveryScopeKind_ALL, d.GetScope().GetKind())
 	assert.Nil(t, d.GetScope().GetRadiusKm())
 	assert.Equal(t, base, d.GetStream().GetRolledUpThrough().AsTime())
@@ -168,10 +178,11 @@ func TestGetMeshDeliveryByHour(t *testing.T) {
 	require.Len(t, a.GetBuckets(), 4)
 	b1, b2, b3, b5 := a.GetBuckets()[0], a.GetBuckets()[1], a.GetBuckets()[2], a.GetBuckets()[3]
 	assert.Equal(t, h[1], b1.GetStart().AsTime())
-	assert.EqualValues(t, 2, b1.GetFloodPackets())
-	assert.EqualValues(t, 3, b1.GetOtherPackets(), "what B heard while A listened")
-	assert.EqualValues(t, 1, b1.GetSharedPackets())
+	assert.EqualValues(t, 40, b1.GetFloodPackets())
+	assert.EqualValues(t, 60, b1.GetOtherPackets(), "what B heard while A listened")
+	assert.EqualValues(t, 20, b1.GetSharedPackets())
 	assert.EqualValues(t, 1, b1.GetOtherReceivers())
+	assert.EqualValues(t, 1, b1.GetHoursCompared())
 	require.NotNil(t, b1.GetShareHeard())
 	assert.InDelta(t, 1.0/3.0, b1.GetShareHeard().GetValue(), 1e-9)
 
@@ -187,31 +198,32 @@ func TestGetMeshDeliveryByHour(t *testing.T) {
 	assert.Equal(t, h[3], b3.GetStart().AsTime())
 	assert.EqualValues(t, 1, b3.GetHoursCounted())
 	assert.EqualValues(t, 0, b3.GetOtherReceivers())
+	assert.EqualValues(t, 0, b3.GetHoursCompared())
 	assert.Nil(t, b3.GetShareHeard(), "alone: nothing to compare with")
 
 	// Compared with two radios that are not listed: their packets count.
 	assert.Equal(t, h[5], b5.GetStart().AsTime())
-	assert.EqualValues(t, 2, b5.GetOtherPackets(), "f7 and f8, heard by the retired radio")
+	assert.EqualValues(t, 40, b5.GetOtherPackets(), "fs and ft, heard by the retired radio")
 	assert.EqualValues(t, 2, b5.GetOtherReceivers())
 	assert.InDelta(t, 0.5, b5.GetShareHeard().GetValue(), 1e-9)
-	assert.EqualValues(t, 1, b5.GetFloodPackets(), "the direct text is not a flood")
-	assert.EqualValues(t, 2, b5.GetDistinctPackets())
+	assert.EqualValues(t, 20, b5.GetFloodPackets(), "the direct text is not a flood")
+	assert.EqualValues(t, 21, b5.GetDistinctPackets())
 
 	// Activity is the network's, unlisted receivers included; the hour
 	// nobody listened in is absent.
 	require.Len(t, d.GetActivity(), 4)
 	act := d.GetActivity()
-	assert.EqualValues(t, 4, act[0].GetFloodPackets())
+	assert.EqualValues(t, 80, act[0].GetFloodPackets())
 	assert.EqualValues(t, 2, act[0].GetReceivers())
 	assert.EqualValues(t, 2, act[1].GetFloodPackets())
 	assert.EqualValues(t, 1, act[1].GetReceivers(), "C met the minimum, A did not")
 	assert.EqualValues(t, 1, act[1].GetReceiverHours())
 	assert.EqualValues(t, 0, act[2].GetFloodPackets())
 	assert.Equal(t, h[5], act[3].GetStart().AsTime())
-	assert.EqualValues(t, 2, act[3].GetFloodPackets())
+	assert.EqualValues(t, 40, act[3].GetFloodPackets())
 	assert.EqualValues(t, 3, act[3].GetReceivers(), "A, the retired radio and the forgotten one")
 	assert.EqualValues(t, 1, act[3].GetDirectPackets())
-	assert.EqualValues(t, 2, act[3].GetChannelPackets())
+	assert.EqualValues(t, 40, act[3].GetChannelPackets())
 
 	// Nothing per radio says how long it listened or what kind of packet
 	// it heard.
@@ -236,8 +248,9 @@ func TestGetMeshDeliveryWindowAndPlace(t *testing.T) {
 	assert.Equal(t, d.GetFrom().AsTime(), ab.GetStart().AsTime())
 	assert.EqualValues(t, 4, ab.GetHours())
 	assert.EqualValues(t, 3, ab.GetHoursCounted())
-	assert.EqualValues(t, 5, ab.GetOtherPackets())
-	assert.EqualValues(t, 2, ab.GetSharedPackets())
+	assert.EqualValues(t, 2, ab.GetHoursCompared(), "the hour alone is counted and not compared")
+	assert.EqualValues(t, 100, ab.GetOtherPackets())
+	assert.EqualValues(t, 40, ab.GetSharedPackets())
 	assert.EqualValues(t, 1, ab.GetOtherReceivers(), "the fewest it was compared with")
 	assert.InDelta(t, 0.4, ab.GetShareHeard().GetValue(), 1e-9)
 	assert.InDelta(t, 0.5, dlvReceiver(t, d, dlvB).GetBuckets()[0].GetShareHeard().GetValue(), 1e-9)
@@ -250,13 +263,15 @@ func TestGetMeshDeliveryWindowAndPlace(t *testing.T) {
 	pb := p.GetBuckets()[0]
 	assert.EqualValues(t, 2, pb.GetReceivers())
 	assert.EqualValues(t, 3, pb.GetHoursCounted())
+	assert.EqualValues(t, 2, pb.GetHoursCompared())
 	assert.InDelta(t, 0.5, pb.GetShareHeardBest().GetValue(), 1e-9)
 	assert.InDelta(t, 0.4, pb.GetShareHeardWorst().GetValue(), 1e-9)
 	assert.EqualValues(t, 1, pb.GetOtherReceivers())
+	assert.EqualValues(t, 40, pb.GetPacketsCompared(), "B's share rests on 40 packets, A's on 100")
 
 	// Activity stays network-wide under a place.
 	require.Len(t, d.GetActivity(), 1)
-	assert.EqualValues(t, 8, d.GetActivity()[0].GetFloodPackets())
+	assert.EqualValues(t, 122, d.GetActivity()[0].GetFloodPackets())
 	assert.EqualValues(t, 4, d.GetActivity()[0].GetHours())
 	assert.EqualValues(t, 5, d.GetActivity()[0].GetReceivers(), "A, B, C, the retired and the forgotten")
 	assert.EqualValues(t, 7, d.GetActivity()[0].GetReceiverHours())
@@ -305,22 +320,22 @@ func TestMeshDeliveryPartialHourIsMeasuredWhileListening(t *testing.T) {
 	dlvNode(t, s, dlvA, "Gateway A")
 	dlvNode(t, s, dlvB, "Gateway B")
 	h := base.Add(-3 * time.Hour)
-	c := dlvWin(dlvC, 1, h, time.Hour, "f1", "f2", "f3")
-	c.Packets[1].HeardAt = h.Add(40 * time.Minute) // after A stopped listening
-	c.Packets[2].HeardAt = h.Add(50 * time.Minute)
+	c := dlvWin(dlvC, 1, h, time.Hour, append(pk("fa", 20), "f2", "f3")...)
+	c.Packets[20].HeardAt = h.Add(40 * time.Minute) // after A stopped listening
+	c.Packets[21].HeardAt = h.Add(50 * time.Minute)
 	// B listens for 24 minutes in which nobody else hears anything.
 	b := dlvWin(dlvB, 1, h.Add(15*time.Minute), 24*time.Minute)
-	// The next hour A listens 20 minutes and misses one of two.
-	c2 := dlvWin(dlvC, 2, h.Add(time.Hour), time.Hour, "f4", "f5")
-	dlvRoll(t, s, base, dlvWin(dlvA, 1, h, 20*time.Minute, "f1"), c, b, c2,
-		dlvWin(dlvA, 2, h.Add(time.Hour), 20*time.Minute, "f4"))
+	// The next hour A listens 20 minutes and misses half.
+	c2 := dlvWin(dlvC, 2, h.Add(time.Hour), time.Hour, pk("fb", 20)...)
+	dlvRoll(t, s, base, dlvWin(dlvA, 1, h, 20*time.Minute, pk("fa", 20)...), c, b, c2,
+		dlvWin(dlvA, 2, h.Add(time.Hour), 20*time.Minute, pk("fb", 10)...))
 	d, err := NewGridServer(s).GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{})
 	require.NoError(t, err)
 
 	a := dlvReceiver(t, d, dlvA).GetBuckets()
 	require.Len(t, a, 2)
 	assert.EqualValues(t, 1, a[0].GetHoursCounted())
-	assert.EqualValues(t, 1, a[0].GetOtherPackets(), "only f1 was heard while A listened")
+	assert.EqualValues(t, 20, a[0].GetOtherPackets(), "only the first twenty were heard while A listened")
 	require.NotNil(t, a[0].GetShareHeard())
 	assert.InDelta(t, 1.0, a[0].GetShareHeard().GetValue(), 1e-9, "it missed nothing while it listened")
 	assert.InDelta(t, 0.5, a[1].GetShareHeard().GetValue(), 1e-9, "and a miss while listening still shows")
@@ -344,9 +359,9 @@ func TestMeshDeliveryPlaceIsARange(t *testing.T) {
 	var w []store.MeshHeardWindow
 	for i := 0; i < 4; i++ {
 		h := base.Add(time.Duration(-10+i) * time.Hour)
-		all := []string{fmt.Sprintf("f%d1", i), fmt.Sprintf("f%d2", i), fmt.Sprintf("f%d3", i), fmt.Sprintf("f%d4", i)}
-		w = append(w, dlvWin(dlvC, int64(i+1), h, time.Hour, all...)) // elsewhere, hears all
-		w = append(w, dlvWin(dlvB, int64(i+1), h, time.Hour, all[0])) // poor: 1 of 4
+		all := pk(fmt.Sprintf("f%d", i), 20)
+		w = append(w, dlvWin(dlvC, int64(i+1), h, time.Hour, all...))     // elsewhere, hears all
+		w = append(w, dlvWin(dlvB, int64(i+1), h, time.Hour, all[:5]...)) // poor: 5 of 20
 		if i < 2 {
 			w = append(w, dlvWin(dlvA, int64(i+1), h, time.Hour, all...)) // good: all, then offline
 		}
@@ -371,7 +386,9 @@ func TestMeshDeliveryPlaceIsARange(t *testing.T) {
 	assert.EqualValues(t, 2, mh.GetReceivers())
 	assert.EqualValues(t, 4, mh.GetHoursCounted())
 	assert.EqualValues(t, 1, mh.GetComparedWith())
-	assert.Equal(t, base.Add(-6*time.Hour), mh.GetAsOf().AsTime(), "the end of the newest counted hour")
+	assert.EqualValues(t, 4, mh.GetHoursCompared())
+	assert.EqualValues(t, 40, mh.GetPacketsCompared(), "the good radio's two hours")
+	assert.Equal(t, base.Add(-6*time.Hour), mh.GetAsOf().AsTime(), "the end of the newest compared hour")
 }
 
 // Reproduced in review: a 72 hour window ending at half past came back in
@@ -422,7 +439,8 @@ func TestMeshDeliveryWindowOffTheHour(t *testing.T) {
 	assert.Empty(t, d.GetActivity())
 	require.Len(t, d.GetReceivers(), 1)
 	assert.Empty(t, d.GetReceivers()[0].GetBuckets())
-	assert.Equal(t, base, d.GetReceivers()[0].GetLastHeardHour().AsTime())
+	assert.Equal(t, base.Add(-time.Hour), d.GetReceivers()[0].GetLastHeardHour().AsTime(),
+		"it has a row for the hour in progress, which is not named")
 }
 
 // Reproduced in review: the newest hours read low while the record was
@@ -456,7 +474,7 @@ func TestMeshDeliveryARollupThatIsBehindReadsAsAbsent(t *testing.T) {
 	a := dlvReceiver(t, d, dlvA)
 	require.Len(t, a.GetBuckets(), 1)
 	assert.Equal(t, base.Add(-3*time.Hour), a.GetBuckets()[0].GetStart().AsTime())
-	assert.Equal(t, base.Add(-time.Hour), a.GetLastHeardHour().AsTime(), "it is on record later than the answer goes")
+	assert.Equal(t, base.Add(-3*time.Hour), a.GetLastHeardHour().AsTime(), "no hour past the rollup's mark is named")
 	require.Len(t, d.GetActivity(), 1)
 
 	dlvRoll(t, s, base)
@@ -475,8 +493,8 @@ func TestMeshDeliveryTownTakesARadius(t *testing.T) {
 	dlvNodeAt(t, s, dlvR, "No position", nil)
 	h := base.Add(-2 * time.Hour)
 	dlvRoll(t, s, base,
-		dlvWin(dlvA, 1, h, time.Hour, "f1"), dlvWin(dlvB, 1, h, time.Hour, "f1", "f2"),
-		dlvWin(dlvR, 1, h, time.Hour, "f1", "f2"))
+		dlvWin(dlvA, 1, h, time.Hour, pk("fa", 10)...), dlvWin(dlvB, 1, h, time.Hour, pk("fa", 20)...),
+		dlvWin(dlvR, 1, h, time.Hour, pk("fa", 20)...))
 	g := NewGridServer(s)
 
 	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Place: "murphys", Bucket: bktWindow})
@@ -577,6 +595,8 @@ func TestSummaryCommsMeshHeard(t *testing.T) {
 	assert.InDelta(t, 0.4, mh.GetWorst(), 1e-9)
 	assert.EqualValues(t, 2, mh.GetReceivers())
 	assert.EqualValues(t, 3, mh.GetHoursCounted())
+	assert.EqualValues(t, 2, mh.GetHoursCompared())
+	assert.EqualValues(t, 40, mh.GetPacketsCompared())
 	assert.EqualValues(t, 1, mh.GetComparedWith())
 	assert.Equal(t, h[5].Add(time.Hour), mh.GetAsOf().AsTime())
 
@@ -590,7 +610,9 @@ func TestSummaryCommsMeshHeard(t *testing.T) {
 	// A place nobody listens in: null, not zeros.
 	assert.Nil(t, dlvComms(t, g, "high-country").GetMeshHeard())
 
-	// The figures are reused for a minute per place, then read again.
+	// The figures are reused for a minute per place, by the Service's own
+	// clock, then read again. (Reproduced in review as "data changes, the
+	// summary does not": that is the cache, for a minute, by design.)
 	_, _, err = s.Store.PurgeMeshHeardReceivers(context.Background(), []string{dlvA, dlvB, dlvC, dlvR, dlvF}, base)
 	require.NoError(t, err)
 	comms := dlvComms(t, g, "calaveras")
@@ -650,13 +672,186 @@ func TestMeshDeliveryOverHTTP(t *testing.T) {
 	assert.Equal(t, "meshcore:"+dlvA, body.Receivers[0].ID)
 	assert.Equal(t, "2026-07-01T11:00:00Z", body.Receivers[0].LastHeardHour)
 	require.Len(t, body.Receivers[0].Buckets, 1)
-	assert.Equal(t, 5, body.Receivers[0].Buckets[0].OtherPackets)
-	assert.Equal(t, 2, body.Receivers[0].Buckets[0].SharedPackets)
+	assert.Equal(t, 100, body.Receivers[0].Buckets[0].OtherPackets)
+	assert.Equal(t, 40, body.Receivers[0].Buckets[0].SharedPackets)
 	require.NotNil(t, body.Receivers[0].Buckets[0].ShareHeard)
 	assert.InDelta(t, 0.4, *body.Receivers[0].Buckets[0].ShareHeard, 1e-9)
 	assert.Equal(t, "2026-07-01T12:00:00Z", body.Stream.RolledUpThrough)
 
-	assert.Equal(t, 400, getJSON(t, url+"/api/v1/mesh/delivery?bucket=fortnight", nil))
-	assert.Equal(t, 400, getJSON(t, url+"/api/v1/mesh/delivery?radiusKm=80", nil))
-	assert.Equal(t, 404, getJSON(t, url+"/api/v1/mesh/delivery?place=nowhere", nil))
+	// The bucket by its upper-case name or its number; lower case and
+	// anything else are refused, as the description says.
+	for q, want := range map[string]int{
+		"bucket=HOUR": 200, "bucket=1": 200, "bucket=3": 200, "bucket=0": 200,
+		"bucket=window": 400, "bucket=hour": 400, "bucket=fortnight": 400, "bucket=7": 400,
+		"radiusKm=80": 400, "radiusKm=-1": 400, "radiusKm=NaN": 400, "place=murphys&radiusKm=0.001": 200,
+		"from=garbage": 400, "from=2026-06-01T00:00:00Z&to=2026-06-20T00:00:00Z&bucket=HOUR": 400,
+		"place=nowhere": 404,
+	} {
+		assert.Equal(t, want, getJSON(t, url+"/api/v1/mesh/delivery?"+q, nil), q)
+	}
+}
+
+// Reproduced in review: one packet in common, twenty hours ago, read as a
+// share of 1.0 for the day. Under twenty packets to compare with there is
+// no share, and the answer says how little there was.
+func TestMeshDeliveryThinEvidenceIsUnknown(t *testing.T) {
+	for _, n := range []int{1, 19, 20} {
+		s := newTestService(t)
+		s.Cfg.Grid.Meshcore.Enabled = true
+		dlvNode(t, s, dlvA, "Gateway A")
+		var w []store.MeshHeardWindow
+		for i := 0; i < 23; i++ {
+			h := base.Add(time.Duration(-23+i) * time.Hour)
+			if i == 2 {
+				w = append(w, dlvWin(dlvA, int64(i+1), h, time.Hour, pk("fa", n)...), dlvWin(dlvC, 1, h, time.Hour, pk("fa", n)...))
+			} else {
+				w = append(w, dlvWin(dlvA, int64(i+1), h, time.Hour, fmt.Sprintf("g%02d", i)))
+			}
+		}
+		dlvRoll(t, s, base, w...)
+		g := NewGridServer(s)
+		d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow, Place: "calaveras"})
+		require.NoError(t, err)
+		b := d.GetReceivers()[0].GetBuckets()[0]
+		pb := d.GetPlaces()[0].GetBuckets()[0]
+		assert.EqualValues(t, 23, b.GetHoursCounted(), n)
+		assert.EqualValues(t, 1, b.GetHoursCompared(), "%d: one hour of the 23 had anyone to compare with", n)
+		assert.EqualValues(t, n, b.GetOtherPackets(), n)
+		assert.EqualValues(t, n, b.GetSharedPackets(), n)
+		mh := dlvComms(t, g, "calaveras").GetMeshHeard()
+		if n < 20 {
+			assert.Nil(t, b.GetShareHeard(), "%d packets to compare with is too few", n)
+			assert.EqualValues(t, 0, pb.GetReceivers(), n)
+			assert.Nil(t, pb.GetShareHeardBest(), n)
+			assert.EqualValues(t, 0, pb.GetHoursCompared(), n)
+			assert.Nil(t, mh, n)
+			continue
+		}
+		require.NotNil(t, b.GetShareHeard())
+		assert.InDelta(t, 1.0, b.GetShareHeard().GetValue(), 1e-9)
+		assert.EqualValues(t, 1, pb.GetReceivers())
+		assert.EqualValues(t, 23, pb.GetHoursCounted())
+		assert.EqualValues(t, 1, pb.GetHoursCompared())
+		assert.EqualValues(t, 20, pb.GetPacketsCompared())
+		require.NotNil(t, mh)
+		assert.EqualValues(t, 1, mh.GetHoursCompared(), "the reader sees the share rests on one hour")
+		assert.EqualValues(t, 20, mh.GetPacketsCompared())
+		// Reproduced in review: asOf named the newest hour LISTENED, so a
+		// comparison twenty hours old read as current.
+		assert.Equal(t, base.Add(-20*time.Hour), mh.GetAsOf().AsTime(), "the end of the newest compared hour")
+	}
+}
+
+// Reproduced in review: a share with otherReceivers 0. The other radio's
+// packets came in a stretch of no length, so it had no listening time to
+// overlap; whatever contributes a packet is one of the receivers compared
+// with.
+func TestMeshDeliveryAShareIsNeverComparedWithNobody(t *testing.T) {
+	s := newTestService(t)
+	s.Cfg.Grid.Meshcore.Enabled = true
+	dlvNode(t, s, dlvA, "Gateway A")
+	h := base.Add(-3 * time.Hour)
+	z := dlvWin(dlvC, 1, h.Add(10*time.Minute), 0, pk("fz", 20)...)
+	for i := range z.Packets {
+		z.Packets[i].HeardAt = h.Add(10 * time.Minute)
+	}
+	dlvRoll(t, s, base, dlvWin(dlvA, 1, h, time.Hour, "f1"), z)
+	g := NewGridServer(s)
+	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow, Place: "calaveras"})
+	require.NoError(t, err)
+	b := d.GetReceivers()[0].GetBuckets()[0]
+	assert.EqualValues(t, 20, b.GetOtherPackets())
+	require.NotNil(t, b.GetShareHeard())
+	assert.InDelta(t, 0, b.GetShareHeard().GetValue(), 1e-9)
+	assert.EqualValues(t, 1, b.GetOtherReceivers())
+	mh := dlvComms(t, g, "calaveras").GetMeshHeard()
+	require.NotNil(t, mh)
+	assert.EqualValues(t, 1, mh.GetComparedWith())
+}
+
+// Reproduced in review: a packet another radio heard 1.5 s after this one
+// stopped listening was held against it. Nothing within two seconds of a
+// stretch's edge is compared, on either side.
+func TestMeshDeliveryNothingAtTheEdgeOfListeningIsAMiss(t *testing.T) {
+	s := newTestService(t)
+	dlvNode(t, s, dlvA, "Gateway A")
+	h := base.Add(-3 * time.Hour)
+	c := dlvWin(dlvC, 1, h, time.Hour, append(pk("fa", 20), "f2", "f3", "f4")...)
+	c.Packets[20].HeardAt = h.Add(30*time.Minute + 1500*time.Millisecond) // 1.5 s after A stopped
+	c.Packets[21].HeardAt = h.Add(30*time.Minute - 1500*time.Millisecond) // 1.5 s before
+	c.Packets[22].HeardAt = h.Add(1500 * time.Millisecond)                // 1.5 s after A started
+	dlvRoll(t, s, base, dlvWin(dlvA, 1, h, 30*time.Minute, pk("fa", 20)...), c)
+	d, err := NewGridServer(s).GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
+	require.NoError(t, err)
+	b := d.GetReceivers()[0].GetBuckets()[0]
+	assert.EqualValues(t, 20, b.GetOtherPackets())
+	assert.InDelta(t, 1.0, b.GetShareHeard().GetValue(), 1e-9)
+}
+
+// Reproduced in review: copies of one flood eight seconds apart across an
+// hour's edge read as a miss in the later hour.
+func TestMeshDeliveryACopyAcrossTheHourIsHeard(t *testing.T) {
+	s := newTestService(t)
+	dlvNode(t, s, dlvA, "Gateway A")
+	h := base.Add(-3 * time.Hour)
+	a := dlvWin(dlvA, 1, h.Add(-time.Hour), 2*time.Hour, pk("fa", 20)...)
+	c := dlvWin(dlvC, 1, h.Add(-time.Hour), 2*time.Hour, pk("fa", 20)...)
+	for i := range a.Packets {
+		a.Packets[i].HeardAt = h.Add(-8 * time.Second) // A: just before the hour
+		c.Packets[i].HeardAt = h.Add(time.Second)      // C: just after
+	}
+	dlvRoll(t, s, base, a, c)
+	d, err := NewGridServer(s).GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktHour})
+	require.NoError(t, err)
+	bs := d.GetReceivers()[0].GetBuckets()
+	require.Len(t, bs, 2)
+	// C heard nothing in the first hour: nothing to compare there. In the
+	// second, C's twenty are all ones A heard nine seconds earlier.
+	assert.Nil(t, bs[0].GetShareHeard())
+	assert.EqualValues(t, 20, bs[1].GetOtherPackets())
+	assert.EqualValues(t, 20, bs[1].GetSharedPackets())
+	assert.InDelta(t, 1.0, bs[1].GetShareHeard().GetValue(), 1e-9)
+}
+
+// Reproduced in review: two radios that each hear their own valley and one
+// packet in common read as two poor radios. The figures cannot tell that
+// from a fault; they say who the comparison was with, which is what the
+// descriptions tell a reader to look at.
+func TestMeshDeliveryTwoValleysSayWhoTheyWereComparedWith(t *testing.T) {
+	s := newTestService(t)
+	s.Cfg.Grid.Meshcore.Enabled = true
+	dlvNode(t, s, dlvA, "Valley A")
+	dlvNode(t, s, dlvB, "Valley B")
+	h := base.Add(-3 * time.Hour)
+	dlvRoll(t, s, base, dlvWin(dlvA, 1, h, time.Hour, append(pk("fa", 19), "f0")...), dlvWin(dlvB, 1, h, time.Hour, append(pk("fb", 19), "f0")...))
+	mh := dlvComms(t, NewGridServer(s), "calaveras").GetMeshHeard()
+	require.NotNil(t, mh)
+	assert.InDelta(t, 0.05, mh.GetBest(), 1e-9)
+	assert.InDelta(t, 0.05, mh.GetWorst(), 1e-9)
+	assert.EqualValues(t, 1, mh.GetComparedWith(), "each against the other alone")
+	assert.EqualValues(t, 20, mh.GetPacketsCompared())
+	assert.EqualValues(t, 1, mh.GetHoursCompared())
+}
+
+// The summary's cache holds what was asked for within its minute and
+// nothing older, and a Service built by hand has none.
+func TestSummaryMeshHeardCacheIsBounded(t *testing.T) {
+	c := &heardSummaries{}
+	v := &gridv1.SummaryMeshHeard{Receivers: 1}
+	for i := 0; i < 500; i++ {
+		c.put(fmt.Sprintf("town:p%d", i), base.Add(time.Duration(i)*time.Second), v)
+	}
+	assert.Len(t, c.m, 60, "an entry a minute old is dropped at the next write")
+	got, ok := c.get("town:p499", base.Add(499*time.Second+59*time.Second))
+	assert.True(t, ok)
+	assert.Same(t, v, got)
+	_, ok = c.get("town:p499", base.Add(499*time.Second+60*time.Second))
+	assert.False(t, ok)
+	_, ok = c.get("town:p499", base.Add(498*time.Second))
+	assert.False(t, ok, "a clock set back does not serve from the future")
+
+	var none *heardSummaries
+	none.put("x", base, v)
+	_, ok = none.get("x", base)
+	assert.False(t, ok)
 }

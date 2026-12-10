@@ -740,7 +740,9 @@ gateway's `EmitUnpopulated` marshaler.
   plus `comms` when the MeshCore source is enabled), `topEvents`, and a `sources[]`
   health sidecar. The `comms` domain also carries `meshHeard`, the best and
   worst share heard among the place's gateway radios over the last 24 whole
-  hours (`null` when unknown; it moves nothing else; cached 60 s per place). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
+  hours (`null` when unknown; it moves nothing else; cached 60 s per place
+  in the `Service`'s `heard`, by the injected clock, and not cleared when
+  `heardForget` changes: a minute is shorter than the purge's own tick). Mesh-node presence (`MESH`) is ambient `INFO` state: it is
   excluded from `totalActive`/`severityCounts`/`topEvents`/`mode` (like baseline
   conditions) and appears only in the `comms` domain.
 - `GET /api/v1/places/{place}/map/{layer}.geojson` - hand-built, one RFC 7946
@@ -765,8 +767,9 @@ gateway's `EmitUnpopulated` marshaler.
   each gateway radio heard of what the OTHER receivers heard while it was
   listening, and per place the best and worst of its radios, never one
   number; a radio that was not listening has no bucket, one with nobody to
-  compare with a null share, never a zero or a one; only whole hours the
-  rollup has passed are answered; a town is scoped by radius, and a radio
+  compare with (under 20 packets from the others, `minComparedPackets`) a
+  null share, never a zero or a one; only whole hours the rollup has passed
+  are answered or named; a town is scoped by radius, and a radio
   with no mesh event is never listed),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
