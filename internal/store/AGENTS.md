@@ -870,6 +870,34 @@ three kinds (channel text, flooded direct text, other). It is the
   It holds every flood copy of the chunk in memory, 16 bytes each: about
   10 MB for a day at that rate.
 
+### Heard from (`mesh_heard_from.go`, no migration)
+
+`MeshHeardFrom` sums, per receiver, the broadcast copies in a window by
+the transmitter each came from (the last hop; "" for no hops), for
+`GET /api/v1/mesh/heard-from`.
+
+- **One statement, nothing held in Go.** The rows never leave the
+  database: about 0.1 MB allocated whatever the window. A packet's first
+  copy is found without a sort (`min` of "padded time, then hop" per
+  hash); the medians are `percentile_cont`.
+- **It reads every row of the window, so the window is what bounds it.**
+  About 1.2 microseconds a row (measured 2026-12-10, 9 receivers at 3,000
+  copies an hour: 24 h, 583k rows, 0.8 s; 7 days, 4.08M rows, 5.0 s; one
+  receiver 7 days, 454k rows, 0.85 s). `MeshHeardFromWindow` therefore
+  moves `from` later by whole hours until the hourly counts say the
+  window holds at most `MeshHeardFromRowBudget` rows (1.5M, about 2 s);
+  the caller says so (`windowShortened`). Do not call `MeshHeardFrom` on a
+  window that has not been through it.
+- **No index was added, on purpose.** The scan is
+  `mesh_heard_receiver_kind_heard_at` (0015) for a narrow window and a
+  sequential scan for a wide one; no index makes an aggregate over the
+  whole window cheaper, and `mesh_heard` now has rows in production, where
+  a plain `CREATE INDEX` in the runner's transaction blocks its writers.
+  If the route ever needs to be cheaper, the way is an hourly rollup
+  table filled by the maintenance tick, not an index.
+- **What is counted** is in the function's comment: broadcast kinds,
+  copies whose path says who transmitted them, a hash once per radio.
+
 ### Single packets (`mesh_packets.go`, migration 0015)
 
 `MeshPackets` and `MeshPacketByHash` are the only reads that return raw

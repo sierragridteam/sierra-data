@@ -211,6 +211,10 @@ func packetHeader(p store.MeshPacket, radios map[string]deliveryNode) *gridv1.Me
 		out.Route = gridv1.MeshPacketRoute_FLOOD
 		out.MaxHops = wrapperspb.Int32(int32(maxHops))
 	}
+	// The first copy's own hops: what the detail's first entry says.
+	if len(p.Copies) > 0 && meshcore.PathIsRelayHops(p.Copies[0].Route, p.Copies[0].Kind) {
+		out.FirstHops = wrapperspb.Int32(int32(p.Copies[0].Hops))
+	}
 	return out
 }
 
@@ -272,25 +276,7 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 	if err != nil {
 		return nil, packetErr(ctx, err)
 	}
-	if to.After(now) {
-		to = now
-	}
-	// Nothing older than the raw record: the prune's floor, or before
-	// anything was pruned the retention itself, so no request walks back
-	// to the year 1.
-	oldest := now.Add(-packetRetention)
-	if s.Cfg != nil && s.Cfg.Grid.Meshcore.HeardRetention > 0 {
-		oldest = now.Add(-s.Cfg.Grid.Meshcore.HeardRetention)
-	}
-	if floor.After(oldest) {
-		oldest = floor
-	}
-	if from.Before(oldest) {
-		from = oldest
-	}
-	if to.Before(from) {
-		to = from
-	}
+	from, to = s.rawWindow(now, floor, from, to)
 	scope, inScope := deliveryScope(place, radius)
 	out := &gridv1.MeshPacketList{From: timestamppb.New(from.UTC()), To: timestamppb.New(to.UTC()), KeptSince: tsOrNil(floor),
 		Packets: []*gridv1.MeshPacket{}, Scope: scope}
@@ -325,6 +311,30 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 		out.Packets = append(out.Packets, packetHeader(p, radios))
 	}
 	return out, nil
+}
+
+// rawWindow clamps a requested window to the raw heard record: not after
+// now, and nothing older than the prune's floor, or before anything was
+// pruned the retention itself, so no request walks back to the year 1.
+// from == to when nothing is left.
+func (s *Service) rawWindow(now, floor, from, to time.Time) (time.Time, time.Time) {
+	if to.After(now) {
+		to = now
+	}
+	oldest := now.Add(-packetRetention)
+	if s.Cfg != nil && s.Cfg.Grid.Meshcore.HeardRetention > 0 {
+		oldest = now.Add(-s.Cfg.Grid.Meshcore.HeardRetention)
+	}
+	if floor.After(oldest) {
+		oldest = floor
+	}
+	if from.Before(oldest) {
+		from = oldest
+	}
+	if to.Before(from) {
+		to = from
+	}
+	return from, to
 }
 
 // parsePacketCursor reads a nextBefore: "{unix ms}-{hash, or nothing}".

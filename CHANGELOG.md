@@ -21,6 +21,44 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (later still: who each gateway radio hears directly)
+
+### Added: `GET /api/v1/mesh/heard-from`
+
+"Which nodes are connected", as far as a receiver can say it. Additive: one
+new route and one new field; nothing existing changes.
+
+- Per listed gateway radio, the transmitters its copies of broadcast packets
+  came from over a window (`from`, `to`, default the last 24 hours, within
+  the raw record; `place` and `radiusKm` scope the radios as on the other
+  mesh routes). A flooded copy's LAST hop is the repeater the radio
+  received; copies that came through no repeater are one `fromSender` row
+  (the senders are not known and not told apart).
+- Each radio: `packets`, `copies`, `transmitters`, and `heardFrom` rows
+  `{prefix, node, candidates, fromSender, packets, copies, snrMedian,
+  rssiMedian, lastHeardAt}`, most `packets` first, at most 50
+  (`truncated`). `packets` counts the packets whose FIRST copy at the radio
+  came that way, so the rows add up to the radio's `packets`; `copies`
+  counts every copy. `node` is set by the packet route's rule: 2+ bytes
+  and exactly one mesh node the events route serves; an inference.
+- What is counted is what `GET /api/v1/mesh/packets` lists (adverts,
+  channel text, channel data; never a packet addressed to one node), less
+  direct-routed copies that still carry a path. A hash is one packet per
+  radio in the window here, also when it was sent again later.
+- A row is what the radio received: not the other direction, and a node
+  that is absent was not heard as a last hop, which is not a broken link.
+  A radio with nothing counted is absent, not listed with zeros.
+- One request reads a bounded number of records: when the radios in scope
+  recorded more, `from` is moved later by whole hours and
+  `windowShortened` is `true`. 504 past 5 seconds.
+- MCP: `grid_mesh_packets` takes `view: "heard_from"`.
+
+### Added: `firstHops` on `GET /api/v1/mesh/packets` entries
+
+The hops of the packet's first recorded copy (what the detail's first
+`copies` entry says), `null` when that copy was not flooded. `maxHops` is
+unchanged: the most any copy had come through.
+
 ## 2026-12-10 (later: single packets and how far each went)
 
 ### Added: `GET /api/v1/mesh/packets` and `GET /api/v1/mesh/packets/{hash}`

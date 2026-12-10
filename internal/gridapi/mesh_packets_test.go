@@ -137,15 +137,19 @@ func TestListMeshPackets(t *testing.T) {
 	assert.Equal(t, "meshcore:"+dlvB, check.GetCheck().GetSender().GetId())
 	assert.Equal(t, "Gateway B", check.GetCheck().GetSender().GetName())
 	assert.Equal(t, int32(1), check.GetMaxHops().GetValue())
+	assert.Equal(t, int32(1), check.GetFirstHops().GetValue())
 
 	assert.Equal(t, pktHashText, again.GetHash(), "the same hash more than ten minutes on is another packet")
 	assert.True(t, again.GetFirstHeardAt().AsTime().Equal(at.Add(15*time.Minute)))
 	assert.Equal(t, int32(1), again.GetReceivers())
 	assert.Nil(t, again.GetCheck())
+	require.NotNil(t, again.FirstHops, "flooded and heard from its sender: 0, not null")
+	assert.Equal(t, int32(0), again.GetFirstHops().GetValue())
 
 	assert.Equal(t, gridv1.MeshPacketKind_ADVERT, advert.GetKind())
 	assert.Equal(t, gridv1.MeshPacketRoute_NOT_FLOODED, advert.GetRoute())
 	assert.Nil(t, advert.MaxHops, "not flooded: no hops to give, not zero")
+	assert.Nil(t, advert.FirstHops)
 
 	assert.Equal(t, pktHashText, text.GetHash())
 	assert.Equal(t, gridv1.MeshPacketKind_CHANNEL_TEXT, text.GetKind())
@@ -153,6 +157,7 @@ func TestListMeshPackets(t *testing.T) {
 	assert.True(t, text.GetFirstHeardAt().AsTime().Equal(at))
 	assert.Equal(t, int32(2), text.GetReceivers(), "A and B: not the radio with no mesh event, the retired or the forgotten one")
 	assert.Equal(t, int32(2), text.GetMaxHops().GetValue())
+	assert.Equal(t, int32(2), text.GetFirstHops().GetValue(), "the first copy's, A's at t; B's a second later had none")
 
 	for _, p := range list.GetPackets() {
 		assert.NotEqual(t, pktHashDM, p.GetHash())
@@ -368,7 +373,7 @@ func TestMeshPacketsOverHTTP(t *testing.T) {
 	var list struct {
 		Packets []struct {
 			Hash, Kind, Route, FirstHeardAt string
-			MaxHops                         *int
+			MaxHops, FirstHops              *int
 		} `json:"packets"`
 	}
 	require.Equal(t, 200, getJSON(t, url+"/api/v1/mesh/packets?kind=ADVERT", &list))
@@ -376,6 +381,7 @@ func TestMeshPacketsOverHTTP(t *testing.T) {
 	assert.Equal(t, "ADVERT", list.Packets[0].Kind)
 	assert.Equal(t, "NOT_FLOODED", list.Packets[0].Route)
 	assert.Nil(t, list.Packets[0].MaxHops)
+	assert.Nil(t, list.Packets[0].FirstHops, "not flooded: null, not 0")
 	var detail struct {
 		Copies []struct {
 			Hops *int `json:"hops"`

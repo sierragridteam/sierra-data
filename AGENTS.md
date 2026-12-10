@@ -791,6 +791,14 @@ gateway's `EmitUnpopulated` marshaler.
   pieces marked `copiesCapped`, never read whole; a packet addressed to one node is never
   listed or returned and its hash gets the 404 of an unknown one; no
   content, no sender),
+  `GET /api/v1/mesh/heard-from` (proto RPC `GetMeshHeardFrom`,
+  `internal/gridapi/mesh_heard_from.go`: per listed gateway radio, the
+  transmitters its broadcast copies came from, by last hop, with counts
+  and median signal, and one `fromSender` row for copies with no hops; the
+  rows the packets route lists and its naming rule, so never a sender or a
+  recipient; one SQL aggregate over the window, which is shortened by
+  whole hours when it holds more than `store.MeshHeardFromRowBudget`
+  rows; needs no index of its own),
   `GET /api/v1/mesh/links`, its `?node=` form for one node's links with the
   nodes they name, and `GET /api/v1/mesh/path` for a route between two sets of
   nodes, `internal/gridapi/mesh_path.go`) and `camera` (Caltrans traffic cameras,

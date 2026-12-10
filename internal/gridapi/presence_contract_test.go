@@ -172,6 +172,16 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 		}
 	}
 
+	// Who each radio heard from, whole and by place.
+	for _, place := range []string{"", "calaveras"} {
+		hf, err := g.GetMeshHeardFrom(rpcBG(), &gridv1.GetMeshHeardFromRequest{Place: place})
+		check("GetMeshHeardFrom "+place, hf, err)
+		if place == "" {
+			require.NotEmpty(t, hf.GetRadios())
+			require.NotEmpty(t, hf.Radios[0].GetHeardFrom())
+		}
+	}
+
 	// Text search, in each of its response forms.
 	indexSearch(t, s)
 	found, err := g.ListEvents(rpcBG(), &gridv1.ListEventsRequest{Q: "earthquake", Status: allStatuses})

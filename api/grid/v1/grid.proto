@@ -2579,6 +2579,62 @@ service GridService {
       }
     };
   }
+
+  // GetMeshHeardFrom answers "which nodes does each gateway radio hear
+  // directly": for each listed radio, the transmitters its copies of
+  // broadcast packets came from, counted over a window of the raw record.
+  //
+  // A flooded packet carries the key prefix of every repeater that
+  // forwarded it, and the LAST one is the repeater whose transmission the
+  // radio received: a radio link that worked, in that direction, with the
+  // signal it arrived at. A copy with no hops was received from the
+  // packet's sender itself, which the Grid never knows: those are one row,
+  // `fromSender`, not a node.
+  //
+  // What is counted, by one rule: the copies `GET /api/v1/mesh/packets`
+  // lists (adverts, channel text, channel data; never a packet addressed
+  // to one node), so every figure can be checked against that route. Of
+  // those, a copy routed direct that still carries a path is left out: its
+  // path is the route ahead of it, not where it came from. A row names a
+  // repeater or nobody: never a sender, never a recipient.
+  //
+  // A packet is a hash, once per radio in the window: `packets` counts the
+  // packets whose FIRST copy at the radio came from that transmitter, so a
+  // radio's rows add up to its `packets`; `copies` counts every copy,
+  // repeats through other repeaters included. A prefix is named as the
+  // packet route names a hop: only when it is 2 bytes or more and exactly
+  // one mesh node the events route serves carries it; otherwise `node` is
+  // `null` and `candidates` says how many do. A name is an inference.
+  //
+  // A row is what the radio RECEIVED. A node missing from a radio's rows
+  // was not heard as a last hop in the window: its packets may have
+  // arrived through another repeater first, or the radio was off (a radio
+  // with nothing recorded in the window is not in the answer;
+  // `GET /api/v1/mesh/delivery` says when each was listening). It says
+  // nothing about the other direction.
+  //
+  // This reads the raw record (about 7 days, `keptSince`). One request
+  // reads a bounded number of records: when the radios in scope recorded
+  // more in the window, `from` is moved later and `windowShortened` says
+  // so. Each radio lists at most 50 transmitters, most packets first.
+  rpc GetMeshHeardFrom(GetMeshHeardFromRequest) returns (MeshHeardFrom) {
+    option (google.api.http) = {get: "/api/v1/mesh/heard-from"};
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      tags: "Mesh"
+      responses: {
+        key: "400"
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`, or `radiusKm` outside 0 to 50."}
+      }
+      responses: {
+        key: "404"
+        value: {description: "NOT_FOUND: unknown `place`."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window."}
+      }
+    };
+  }
 }
 
 // MeshPacketKind is what a listed packet is. Only broadcasts have a kind
@@ -2694,6 +2750,11 @@ message MeshPacket {
   // and `links`, describe those records only, and the entry can differ
   // from one page to the next.
   bool copies_capped = 8;
+  // How many repeaters the packet's FIRST recorded copy had come through:
+  // the `hops` of the first entry of the detail's `copies`. `null` when
+  // that copy was not flooded. Not `maxHops`: this is one copy, the
+  // earliest, and another radio's copy can have come further.
+  google.protobuf.Int32Value first_hops = 9;
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -2716,6 +2777,96 @@ message MeshPacketNode {
   // Ids of the places the node attaches to; empty when it shares no
   // position.
   repeated string place_ids = 3;
+}
+
+// GetMeshHeardFromRequest scopes the summary.
+message GetMeshHeardFromRequest {
+  // Window start, RFC 3339. Default: 24 hours before `to`. Moved up to
+  // `keptSince` when earlier.
+  google.protobuf.Timestamp from = 1;
+  // Window end, RFC 3339, exclusive. Default: now.
+  google.protobuf.Timestamp to = 2;
+  // Optional place slug or id: only the radios of the place (chosen as on
+  // `GET /api/v1/mesh/delivery`, see `scope`).
+  string place = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"ebbetts-pass\""}];
+  // For a `place` that is a point (a town): how far from it, in kilometres,
+  // a radio may be. Default 10, at most 50.
+  double radius_km = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "10"}];
+}
+
+// MeshHeardFrom is, per gateway radio, the transmitters it received
+// broadcast packets from.
+message MeshHeardFrom {
+  // Start of what the answer covers: the requested start, moved later to
+  // where the raw record starts (`keptSince`) or to what one request reads
+  // (`windowShortened`).
+  google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
+  // End of what the answer covers, exclusive; never later than now.
+  google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
+  // The raw record is held from here on (about 7 days back). `null` while
+  // nothing has been removed yet.
+  google.protobuf.Timestamp kept_since = 3;
+  // How radios were chosen for `place`.
+  MeshDeliveryScope scope = 4 [(google.api.field_behavior) = REQUIRED];
+  // The radios in scope that recorded at least one counted copy in the
+  // window, most packets first. A listed radio that is absent recorded
+  // none: that is not "hears nobody", it may not have been listening.
+  repeated MeshHeardFromRadio radios = 5;
+  // `true` when `from` was moved later because the radios in scope
+  // recorded more in the window asked for than one request reads (whole
+  // hours are dropped from the old end). Ask for a place, or page the
+  // window with `to`.
+  bool window_shortened = 6;
+}
+
+// MeshHeardFromRadio is one gateway radio's summary.
+message MeshHeardFromRadio {
+  // The receiving radio.
+  MeshPacketNode radio = 1 [(google.api.field_behavior) = REQUIRED];
+  // Distinct packets it recorded in the window, over every transmitter
+  // (the ones past the 50 listed too): the sum of the rows' `packets`.
+  int32 packets = 2;
+  // Every counted copy it recorded: the sum of the rows' `copies`.
+  int32 copies = 3;
+  // How many different transmitters there were (prefixes, plus one for
+  // `fromSender`).
+  int32 transmitters = 4;
+  // Most `packets` first, then most `copies`; at most 50.
+  repeated MeshHeardFromTransmitter heard_from = 5;
+  // `true` when there were more than 50 transmitters: the rest are in the
+  // totals only.
+  bool truncated = 6;
+}
+
+// MeshHeardFromTransmitter is one transmitter a radio received copies
+// from: a repeater's key prefix, or the packets' own senders taken
+// together.
+message MeshHeardFromTransmitter {
+  // The key prefix the copies carry as their last hop, 2, 4 or 6 hex
+  // characters. Empty on the `fromSender` row.
+  string prefix = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"e11a\""}];
+  // The repeater, when the prefix is 2 bytes or more and exactly one mesh
+  // node the events route serves carries it: an inference. `null`
+  // otherwise, and always on a 1-byte prefix.
+  MeshPacketNode node = 2;
+  // How many mesh nodes the events route serves carry the prefix: 0 when
+  // none does, 2 or more when it is ambiguous. 0 on the `fromSender` row.
+  int32 candidates = 3;
+  // `true` on the one row for copies that had come through no repeater:
+  // received from whoever sent each packet. Not one node: the senders are
+  // not known and are not told apart.
+  bool from_sender = 4;
+  // Distinct packets whose first copy at this radio came from this
+  // transmitter.
+  int32 packets = 5;
+  // Every copy that came from it, later repeats of a packet included.
+  int32 copies = 6;
+  // Median signal-to-noise ratio of those copies, dB.
+  double snr_median = 7 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "11.9"}];
+  // Median received signal strength of those copies, dBm.
+  double rssi_median = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "-71"}];
+  // The latest of those copies.
+  google.protobuf.Timestamp last_heard_at = 9 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetMeshPacketRequest names a packet.

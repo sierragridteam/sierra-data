@@ -467,6 +467,45 @@ func TestMeshPackets_AgainstTheRealRoutes(t *testing.T) {
 		t.Errorf("scope = %q, want the radius said", s)
 	}
 
+	// Who each radio heard from directly: the same record, summed.
+	res = structured(t, srv, "grid_mesh_packets", `{"view":"heard_from"}`)
+	honest(t, res)
+	hf := res["radios"].([]interface{})
+	if len(hf) != 2 {
+		t.Fatalf("heard_from radios = %v, want the two that recorded the channel message", hf)
+	}
+	said := map[string]string{}
+	for _, v := range hf {
+		r := v.(map[string]interface{})
+		rows := r["heard_from"].([]interface{})
+		if len(rows) != 1 || r["packets"] != float64(1) {
+			t.Fatalf("%v: want one row and one packet (the direct message counts for nothing)", r)
+		}
+		said[r["gateway_radio"].(string)] = rows[0].(map[string]interface{})["from"].(string)
+	}
+	if got := said["Murphys Gateway"]; !strings.Contains(got, "prefix 8822") || !strings.Contains(got, "ambiguous: 2") || strings.Contains(got, "Twin") {
+		t.Errorf("Murphys heard from %q, want the last hop's prefix, unnamed: two nodes share it", got)
+	}
+	if got := said["Arnold Gateway"]; !strings.Contains(got, "own senders") || !strings.Contains(got, "not one node") {
+		t.Errorf("Arnold heard from %q, want the senders' row", got)
+	}
+	for _, say := range []string{"RECEIVED", "does not show the other direction", "was not heard as a last hop", "an inference", "senders"} {
+		if !strings.Contains(res["basis"].(string), say) {
+			t.Errorf("heard_from basis must say %q: %v", say, res["basis"])
+		}
+	}
+	whole, _ = json.Marshal(res)
+	if strings.Contains(string(whole), dm) || strings.Contains(strings.ToLower(string(whole)), "sent by") {
+		t.Errorf("heard_from names a direct message or a sender: %s", whole)
+	}
+	res = structured(t, srv, "grid_mesh_packets", `{"view":"heard_from","location":"murphys"}`)
+	if n := len(res["radios"].([]interface{})); n != 1 {
+		t.Errorf("murphys heard_from: %d radios, want its own", n)
+	}
+	if out := call(t, srv, "tools/call", `{"name":"grid_mesh_packets","arguments":{"view":"links"}}`); out["isError"] != true {
+		t.Errorf("an unknown view must be a tool error: %v", out)
+	}
+
 	// One packet: who received it and through what, who did not, who is unknown.
 	res = structured(t, srv, "grid_mesh_packets", `{"hash":"`+strings.ToUpper(text)+`","at":"`+p["first_heard_at"].(string)+`"}`)
 	if res["found"] != true {

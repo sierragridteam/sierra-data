@@ -853,6 +853,77 @@
         ]
       }
     },
+    "/api/v1/mesh/heard-from": {
+      "get": {
+        "summary": "GetMeshHeardFrom answers \"which nodes does each gateway radio hear\ndirectly\": for each listed radio, the transmitters its copies of\nbroadcast packets came from, counted over a window of the raw record.",
+        "description": "A flooded packet carries the key prefix of every repeater that\nforwarded it, and the LAST one is the repeater whose transmission the\nradio received: a radio link that worked, in that direction, with the\nsignal it arrived at. A copy with no hops was received from the\npacket's sender itself, which the Grid never knows: those are one row,\n`fromSender`, not a node.\n\nWhat is counted, by one rule: the copies `GET /api/v1/mesh/packets`\nlists (adverts, channel text, channel data; never a packet addressed\nto one node), so every figure can be checked against that route. Of\nthose, a copy routed direct that still carries a path is left out: its\npath is the route ahead of it, not where it came from. A row names a\nrepeater or nobody: never a sender, never a recipient.\n\nA packet is a hash, once per radio in the window: `packets` counts the\npackets whose FIRST copy at the radio came from that transmitter, so a\nradio's rows add up to its `packets`; `copies` counts every copy,\nrepeats through other repeaters included. A prefix is named as the\npacket route names a hop: only when it is 2 bytes or more and exactly\none mesh node the events route serves carries it; otherwise `node` is\n`null` and `candidates` says how many do. A name is an inference.\n\nA row is what the radio RECEIVED. A node missing from a radio's rows\nwas not heard as a last hop in the window: its packets may have\narrived through another repeater first, or the radio was off (a radio\nwith nothing recorded in the window is not in the answer;\n`GET /api/v1/mesh/delivery` says when each was listening). It says\nnothing about the other direction.\n\nThis reads the raw record (about 7 days, `keptSince`). One request\nreads a bounded number of records: when the radios in scope recorded\nmore in the window, `from` is moved later and `windowShortened` says\nso. Each radio lists at most 50 transmitters, most packets first.",
+        "operationId": "GridService_GetMeshHeardFrom",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1MeshHeardFrom"
+            }
+          },
+          "400": {
+            "description": "INVALID_ARGUMENT: `from` not before `to`, or `radiusKm` outside 0 to 50.",
+            "schema": {}
+          },
+          "404": {
+            "description": "NOT_FOUND: unknown `place`.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "description": "Window start, RFC 3339. Default: 24 hours before `to`. Moved up to\n`keptSince` when earlier.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "to",
+            "description": "Window end, RFC 3339, exclusive. Default: now.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "place",
+            "description": "Optional place slug or id: only the radios of the place (chosen as on\n`GET /api/v1/mesh/delivery`, see `scope`).",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "name": "radiusKm",
+            "description": "For a `place` that is a point (a town): how far from it, in kilometres,\na radio may be. Default 10, at most 50.",
+            "in": "query",
+            "required": false,
+            "type": "number",
+            "format": "double",
+            "x-example": 10
+          }
+        ],
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
     "/api/v1/mesh/packets": {
       "get": {
         "summary": "ListMeshPackets lists single packets SIERRA's gateway radios recorded,\nnewest first: a diagnostic for seeing how far one broadcast went. Follow\na `hash` to `GET /api/v1/mesh/packets/{hash}` for each radio's copy.",
@@ -3692,6 +3763,142 @@
       },
       "description": "MeshDetail is the MESH detail block, for one MeshCore radio node, keyed by its\nEd25519 public key.\n\nIdentity, location and reachability changes write a revision. The volatile\nsignal readings in `telemetry` change constantly without one.\n"
     },
+    "v1MeshHeardFrom": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of what the answer covers: the requested start, moved later to\nwhere the raw record starts (`keptSince`) or to what one request reads\n(`windowShortened`)."
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of what the answer covers, exclusive; never later than now."
+        },
+        "keptSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The raw record is held from here on (about 7 days back). `null` while\nnothing has been removed yet."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1MeshDeliveryScope",
+          "description": "How radios were chosen for `place`."
+        },
+        "radios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshHeardFromRadio"
+          },
+          "description": "The radios in scope that recorded at least one counted copy in the\nwindow, most packets first. A listed radio that is absent recorded\nnone: that is not \"hears nobody\", it may not have been listening."
+        },
+        "windowShortened": {
+          "type": "boolean",
+          "description": "`true` when `from` was moved later because the radios in scope\nrecorded more in the window asked for than one request reads (whole\nhours are dropped from the old end). Ask for a place, or page the\nwindow with `to`."
+        }
+      },
+      "description": "MeshHeardFrom is, per gateway radio, the transmitters it received\nbroadcast packets from.",
+      "required": [
+        "from",
+        "to",
+        "scope"
+      ]
+    },
+    "v1MeshHeardFromRadio": {
+      "type": "object",
+      "properties": {
+        "radio": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The receiving radio."
+        },
+        "packets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Distinct packets it recorded in the window, over every transmitter\n(the ones past the 50 listed too): the sum of the rows' `packets`."
+        },
+        "copies": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every counted copy it recorded: the sum of the rows' `copies`."
+        },
+        "transmitters": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many different transmitters there were (prefixes, plus one for\n`fromSender`)."
+        },
+        "heardFrom": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshHeardFromTransmitter"
+          },
+          "description": "Most `packets` first, then most `copies`; at most 50."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "`true` when there were more than 50 transmitters: the rest are in the\ntotals only."
+        }
+      },
+      "description": "MeshHeardFromRadio is one gateway radio's summary.",
+      "required": [
+        "radio"
+      ]
+    },
+    "v1MeshHeardFromTransmitter": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "example": "e11a",
+          "description": "The key prefix the copies carry as their last hop, 2, 4 or 6 hex\ncharacters. Empty on the `fromSender` row."
+        },
+        "node": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The repeater, when the prefix is 2 bytes or more and exactly one mesh\nnode the events route serves carries it: an inference. `null`\notherwise, and always on a 1-byte prefix."
+        },
+        "candidates": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many mesh nodes the events route serves carry the prefix: 0 when\nnone does, 2 or more when it is ambiguous. 0 on the `fromSender` row."
+        },
+        "fromSender": {
+          "type": "boolean",
+          "description": "`true` on the one row for copies that had come through no repeater:\nreceived from whoever sent each packet. Not one node: the senders are\nnot known and are not told apart."
+        },
+        "packets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Distinct packets whose first copy at this radio came from this\ntransmitter."
+        },
+        "copies": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every copy that came from it, later repeats of a packet included."
+        },
+        "snrMedian": {
+          "type": "number",
+          "format": "double",
+          "example": 11.9,
+          "description": "Median signal-to-noise ratio of those copies, dB."
+        },
+        "rssiMedian": {
+          "type": "number",
+          "format": "double",
+          "example": -71,
+          "description": "Median received signal strength of those copies, dBm."
+        },
+        "lastHeardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The latest of those copies."
+        }
+      },
+      "description": "MeshHeardFromTransmitter is one transmitter a radio received copies\nfrom: a repeater's key prefix, or the packets' own senders taken\ntogether.",
+      "required": [
+        "lastHeardAt"
+      ]
+    },
     "v1MeshPacket": {
       "type": "object",
       "properties": {
@@ -3732,6 +3939,11 @@
         "copiesCapped": {
           "type": "boolean",
           "description": "`true` when this hash has more records than one request reads (1,000:\none packet repeated over and over, which a flood does not do). The\nentry is then cut from the newest 1,000 up to its place in the list:\n`firstHeardAt`, `receivers` and `maxHops`, and on the detail `copies`\nand `links`, describe those records only, and the entry can differ\nfrom one page to the next."
+        },
+        "firstHops": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many repeaters the packet's FIRST recorded copy had come through:\nthe `hops` of the first entry of the detail's `copies`. `null` when\nthat copy was not flooded. Not `maxHops`: this is one copy, the\nearliest, and another radio's copy can have come further."
         }
       },
       "description": "MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:\nits header, never its content or its sender.",

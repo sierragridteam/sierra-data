@@ -39,8 +39,12 @@ func (s *Server) packetsTool() tool {
 			"in range receives (hash, kind, path). A path lists repeaters by the 1 to 3 byte key prefix the packet carries; a prefix " +
 			"is named as a node only when it is 2+ bytes and exactly one known repeater carries it, and that name is an inference. " +
 			"'unknown' radios were not listening or have an incomplete record: never count them as missed. most_hops_seen is how far " +
-			"the packet is KNOWN to have gone among SIERRA's radios, not how far it went. The record is raw and kept about 7 days.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name: only packets a gateway radio of that place recorded (a town takes the radios within 10 km). Ignored with hash"},"hours":{"type":"integer","description":"window ending now for the list. Default 24, max 168 (the record is kept about 7 days). Ignored with hash"},"hash":{"type":"string","description":"a packet's hash (16 hex characters, from the list): return that packet's detail instead of the list"},"at":{"type":"string","description":"with hash, the first_heard_at of the packet wanted (RFC 3339) when the same hash was heard more than once. Default: the newest"}}}`),
+			"the packet is KNOWN to have gone among SIERRA's radios, not how far it went. The record is raw and kept about 7 days. " +
+			"With view \"heard_from\" it answers a different question, 'which nodes does each gateway radio hear directly': per " +
+			"radio, the repeaters its copies last came through (the last hop of each path) with packet counts and median signal, " +
+			"and one row for packets heard straight from their unknown senders. That is what a radio RECEIVED over the window: a " +
+			"node not listed was not heard as a last hop, which is not a broken link, and nothing is said about the other direction.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"optional place slug/id or name: only packets a gateway radio of that place recorded (a town takes the radios within 10 km). Ignored with hash"},"hours":{"type":"integer","description":"window ending now for the list. Default 24, max 168 (the record is kept about 7 days). Ignored with hash"},"hash":{"type":"string","description":"a packet's hash (16 hex characters, from the list): return that packet's detail instead of the list"},"at":{"type":"string","description":"with hash, the first_heard_at of the packet wanted (RFC 3339) when the same hash was heard more than once. Default: the newest"},"view":{"type":"string","enum":["packets","heard_from"],"description":"packets (default): the list or one packet. heard_from: per gateway radio, who it received packets from directly over the window (location and hours apply; hash and at are ignored)"}}}`),
 		Handler:     s.handleMeshPackets,
 	}
 }
@@ -71,6 +75,9 @@ func packetSummary(p map[string]interface{}) map[string]interface{} {
 		out["most_hops_note"] = "not flooded (heard without being repeated): there are no hops to give, which is not zero hops"
 	} else {
 		out["most_hops_seen"] = int(num(p["maxHops"]))
+	}
+	if p["firstHops"] != nil {
+		out["first_copy_hops"] = int(num(p["firstHops"]))
 	}
 	if capped, _ := p["copiesCapped"].(bool); capped {
 		out["partial"] = "this hash has more records than one request reads (one packet repeated over and over): this entry is " +
@@ -116,6 +123,13 @@ func packetHopWords(h map[string]interface{}) string {
 
 func (s *Server) handleMeshPackets(ctx context.Context, args map[string]interface{}) (map[string]interface{}, error) {
 	now := s.now()
+	switch view := argStr(args, "view"); view {
+	case "", "packets":
+	case "heard_from":
+		return s.meshHeardFrom(ctx, args, now)
+	default:
+		return nil, fmt.Errorf("view %q: want packets or heard_from", view)
+	}
 	if hash := strings.ToLower(argStr(args, "hash")); hash != "" {
 		return s.meshPacketDetail(ctx, hash, argStr(args, "at"), now)
 	}

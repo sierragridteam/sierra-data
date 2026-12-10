@@ -44,7 +44,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
 | `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location); `view: "reach"` reads the same answer's `reach` |
-| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}` |
+| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}`; with `view: "heard_from"`, `/mesh/heard-from` |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),
@@ -195,3 +195,10 @@ live (`internal/gridapi/mesh_path_test.go`).
   not-found result says the hash may be a packet addressed to one node and
   that the two cases are not told apart: it must never read as "no such
   packet was sent".
+- **Heard from: what a radio received, not a link.** `grid_mesh_packets`
+  with `view: "heard_from"` (`mesh_heard_from.go`) lists the route's rows
+  per radio and computes nothing. Its `basis` must go on saying: a row is
+  what the radio RECEIVED; it does not show the other direction; a node
+  not listed was not heard as a last hop, which is not a broken link; the
+  senders' row is not one node; a name is an inference. No radios is
+  `UNKNOWN`, never "hears nobody". The route test asserts those words.

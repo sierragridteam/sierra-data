@@ -141,7 +141,7 @@ nodes?</li>
 <li><code>grid_mesh_telemetry</code> <span>a monitored node's battery and temperature trend</span></li>
 <li><code>grid_mesh_changes</code> <span>what changed on the mesh lately</span></li>
 <li><code>grid_mesh_delivery</code> <span>how well each gateway radio hears the mesh, against the other receivers; where the flooded packets came in (heard first-hand, first repeated by a node SIERRA monitors or by another, or unknown: an inference, never who sent them); and radio checks between pairs of radios</span></li>
-<li><code>grid_mesh_packets</code> <span>single broadcast packets the gateway radios recorded, and for one of them which radios received it and through which repeaters; never a direct message, its content or its sender</span></li>
+<li><code>grid_mesh_packets</code> <span>single broadcast packets the gateway radios recorded, and for one of them which radios received it and through which repeaters; also, per gateway radio, which repeaters it hears directly; never a direct message, its content or its sender</span></li>
 <li><code>search</code>, <code>fetch</code> <span>the same search, in the shape research modes expect</span></li>
 </ul>
 <p>The data is the same as the <a href="/">HTTP API</a>, with map geometry

@@ -41,6 +41,7 @@ const (
 	GridService_GetMeshDelivery_FullMethodName   = "/grid.v1.GridService/GetMeshDelivery"
 	GridService_ListMeshPackets_FullMethodName   = "/grid.v1.GridService/ListMeshPackets"
 	GridService_GetMeshPacket_FullMethodName     = "/grid.v1.GridService/GetMeshPacket"
+	GridService_GetMeshHeardFrom_FullMethodName  = "/grid.v1.GridService/GetMeshHeardFrom"
 )
 
 // GridServiceClient is the client API for GridService service.
@@ -469,6 +470,44 @@ type GridServiceClient interface {
 	// The answer for a hash that is not on record, and for one that belongs
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(ctx context.Context, in *GetMeshPacketRequest, opts ...grpc.CallOption) (*MeshPacketDetail, error)
+	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
+	// directly": for each listed radio, the transmitters its copies of
+	// broadcast packets came from, counted over a window of the raw record.
+	//
+	// A flooded packet carries the key prefix of every repeater that
+	// forwarded it, and the LAST one is the repeater whose transmission the
+	// radio received: a radio link that worked, in that direction, with the
+	// signal it arrived at. A copy with no hops was received from the
+	// packet's sender itself, which the Grid never knows: those are one row,
+	// `fromSender`, not a node.
+	//
+	// What is counted, by one rule: the copies `GET /api/v1/mesh/packets`
+	// lists (adverts, channel text, channel data; never a packet addressed
+	// to one node), so every figure can be checked against that route. Of
+	// those, a copy routed direct that still carries a path is left out: its
+	// path is the route ahead of it, not where it came from. A row names a
+	// repeater or nobody: never a sender, never a recipient.
+	//
+	// A packet is a hash, once per radio in the window: `packets` counts the
+	// packets whose FIRST copy at the radio came from that transmitter, so a
+	// radio's rows add up to its `packets`; `copies` counts every copy,
+	// repeats through other repeaters included. A prefix is named as the
+	// packet route names a hop: only when it is 2 bytes or more and exactly
+	// one mesh node the events route serves carries it; otherwise `node` is
+	// `null` and `candidates` says how many do. A name is an inference.
+	//
+	// A row is what the radio RECEIVED. A node missing from a radio's rows
+	// was not heard as a last hop in the window: its packets may have
+	// arrived through another repeater first, or the radio was off (a radio
+	// with nothing recorded in the window is not in the answer;
+	// `GET /api/v1/mesh/delivery` says when each was listening). It says
+	// nothing about the other direction.
+	//
+	// This reads the raw record (about 7 days, `keptSince`). One request
+	// reads a bounded number of records: when the radios in scope recorded
+	// more in the window, `from` is moved later and `windowShortened` says
+	// so. Each radio lists at most 50 transmitters, most packets first.
+	GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error)
 }
 
 type gridServiceClient struct {
@@ -693,6 +732,16 @@ func (c *gridServiceClient) GetMeshPacket(ctx context.Context, in *GetMeshPacket
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MeshPacketDetail)
 	err := c.cc.Invoke(ctx, GridService_GetMeshPacket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshHeardFrom)
+	err := c.cc.Invoke(ctx, GridService_GetMeshHeardFrom_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1125,6 +1174,44 @@ type GridServiceServer interface {
 	// The answer for a hash that is not on record, and for one that belongs
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(context.Context, *GetMeshPacketRequest) (*MeshPacketDetail, error)
+	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
+	// directly": for each listed radio, the transmitters its copies of
+	// broadcast packets came from, counted over a window of the raw record.
+	//
+	// A flooded packet carries the key prefix of every repeater that
+	// forwarded it, and the LAST one is the repeater whose transmission the
+	// radio received: a radio link that worked, in that direction, with the
+	// signal it arrived at. A copy with no hops was received from the
+	// packet's sender itself, which the Grid never knows: those are one row,
+	// `fromSender`, not a node.
+	//
+	// What is counted, by one rule: the copies `GET /api/v1/mesh/packets`
+	// lists (adverts, channel text, channel data; never a packet addressed
+	// to one node), so every figure can be checked against that route. Of
+	// those, a copy routed direct that still carries a path is left out: its
+	// path is the route ahead of it, not where it came from. A row names a
+	// repeater or nobody: never a sender, never a recipient.
+	//
+	// A packet is a hash, once per radio in the window: `packets` counts the
+	// packets whose FIRST copy at the radio came from that transmitter, so a
+	// radio's rows add up to its `packets`; `copies` counts every copy,
+	// repeats through other repeaters included. A prefix is named as the
+	// packet route names a hop: only when it is 2 bytes or more and exactly
+	// one mesh node the events route serves carries it; otherwise `node` is
+	// `null` and `candidates` says how many do. A name is an inference.
+	//
+	// A row is what the radio RECEIVED. A node missing from a radio's rows
+	// was not heard as a last hop in the window: its packets may have
+	// arrived through another repeater first, or the radio was off (a radio
+	// with nothing recorded in the window is not in the answer;
+	// `GET /api/v1/mesh/delivery` says when each was listening). It says
+	// nothing about the other direction.
+	//
+	// This reads the raw record (about 7 days, `keptSince`). One request
+	// reads a bounded number of records: when the radios in scope recorded
+	// more in the window, `from` is moved later and `windowShortened` says
+	// so. Each radio lists at most 50 transmitters, most packets first.
+	GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error)
 	mustEmbedUnimplementedGridServiceServer()
 }
 
@@ -1200,6 +1287,9 @@ func (UnimplementedGridServiceServer) ListMeshPackets(context.Context, *ListMesh
 }
 func (UnimplementedGridServiceServer) GetMeshPacket(context.Context, *GetMeshPacketRequest) (*MeshPacketDetail, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMeshPacket not implemented")
+}
+func (UnimplementedGridServiceServer) GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMeshHeardFrom not implemented")
 }
 func (UnimplementedGridServiceServer) mustEmbedUnimplementedGridServiceServer() {}
 func (UnimplementedGridServiceServer) testEmbeddedByValue()                     {}
@@ -1618,6 +1708,24 @@ func _GridService_GetMeshPacket_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GridService_GetMeshHeardFrom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMeshHeardFromRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).GetMeshHeardFrom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_GetMeshHeardFrom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).GetMeshHeardFrom(ctx, req.(*GetMeshHeardFromRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GridService_ServiceDesc is the grpc.ServiceDesc for GridService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1712,6 +1820,10 @@ var GridService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMeshPacket",
 			Handler:    _GridService_GetMeshPacket_Handler,
+		},
+		{
+			MethodName: "GetMeshHeardFrom",
+			Handler:    _GridService_GetMeshHeardFrom_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
