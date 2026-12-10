@@ -3511,7 +3511,8 @@ type MeshAdminTelemetry struct {
 	// is newest is shown.
 	How string `protobuf:"bytes,6,opt,name=how,proto3" json:"how,omitempty"`
 	// When the monitor read the node's status: the time the counters and
-	// gauges below are from. Equal to `lastSuccessAt` when `how` is empty.
+	// gauges below are from. Equal to `lastSuccessAt` when `how` is empty,
+	// and `null` then on a reading stored before 2026-12 (use `lastSuccessAt`).
 	// `null` when `how` is set and the monitor does not say, and on archived
 	// samples (where `lastSuccessAt` is the read).
 	ReadAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`

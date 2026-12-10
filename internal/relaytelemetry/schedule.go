@@ -448,10 +448,21 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 			if cy.start.After(ns.lastSuccess) { // not back before a push that came during the cycle
 				ns.lastSuccess = cy.start
 			}
+			// The read is reported under last_success now, so it must keep
+			// that time when a later report says it under read_at: the Grid
+			// tells a read reported again by its time.
+			ns.readAt = ns.lastSuccess
 		case !ns.lastSuccess.After(cy.start):
 			ns.lastSuccess, ns.how = cy.start, howAlive
 			if ns.sample == nil {
 				ns.sample = sample
+			}
+			if ns.readAt.IsZero() {
+				ns.readAt = readAt // restored from a state saved without it
+			}
+		default:
+			if ns.readAt.IsZero() {
+				ns.readAt = readAt
 			}
 		}
 		ns.readVia, ns.lastVia = j.viaList(), j.lastVia
@@ -495,6 +506,9 @@ func (p *Poller) restore(c meshrelay.RepeaterCredential, saved savedReading, via
 	}
 	if len(c.Poll.Reading) > 0 && !ns.lastSuccess.IsZero() {
 		ns.sample = &saved.Sample
+	}
+	if ns.how == "" {
+		ns.readAt = ns.lastSuccess // a read is reported under its last success
 	}
 	p.mu.Lock()
 	if p.repeaters[c.Pubkey] == nil {

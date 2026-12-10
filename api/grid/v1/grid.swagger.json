@@ -2768,7 +2768,7 @@
         "readAt": {
           "type": "string",
           "format": "date-time",
-          "description": "When the monitor read the node's status: the time the counters and\ngauges below are from. Equal to `lastSuccessAt` when `how` is empty.\n`null` when `how` is set and the monitor does not say, and on archived\nsamples (where `lastSuccessAt` is the read)."
+          "description": "When the monitor read the node's status: the time the counters and\ngauges below are from. Equal to `lastSuccessAt` when `how` is empty,\nand `null` then on a reading stored before 2026-12 (use `lastSuccessAt`).\n`null` when `how` is set and the monitor does not say, and on archived\nsamples (where `lastSuccessAt` is the read)."
         },
         "batteryVolts": {
           "type": "number",

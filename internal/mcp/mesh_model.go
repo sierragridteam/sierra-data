@@ -310,7 +310,9 @@ func (n meshNode) battery() (volts float64, at time.Time, ok bool) {
 	if how, _ := n.Admin["how"].(string); how == "alive" {
 		// The node answered then and nothing was read: the voltage is at
 		// least as old as the last read.
+		// With no read time stated, its age is not known: not current.
 		at = parseTime(n.Admin["readAt"])
+		return v, at, !at.IsZero()
 	}
 	if at.IsZero() {
 		at = parseTime(n.Admin["reportedAt"])
