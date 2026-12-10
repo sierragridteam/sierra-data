@@ -53,6 +53,22 @@ type MeshHeardPacket struct {
 	RSSI     int
 	Scoped   bool
 	Channel  string
+	// Sender is, for an advert (kind 4), the public key it announces (64
+	// hex); "" otherwise. Stored once a hash, in mesh_heard_adverts.
+	Sender string
+	// Message is, for a channel text packet (kind 5) of a public channel
+	// the Grid publishes, what it says; nil otherwise. Stored once a hash,
+	// in mesh_heard_messages. The caller has validated both.
+	Message *MeshHeardMessage
+}
+
+// MeshHeardMessage is a public channel text message. Sender and Text are
+// what a stranger typed into a radio: never logged, never trusted.
+type MeshHeardMessage struct {
+	Channel string // the channel's name
+	Sender  string
+	Text    string
+	SentAt  time.Time // by the sender's clock
 }
 
 // MeshHeardWindow is one stretch of listening a bridge reported, with what
@@ -186,9 +202,146 @@ func (s *Store) InsertMeshHeard(ctx context.Context, windows []MeshHeardWindow) 
 			n, _ := res.RowsAffected()
 			newPackets += n
 		}
-		return nil
+		// What the packets say, once a hash.
+		return insertHeardFacts(ctx, tx, len(rows), func(i int) (*MeshHeardPacket, int64) {
+			r := rows[i]
+			at := r.p.HeardAt.UnixMilli()
+			if from, to := r.w.From.UnixMilli(), r.w.To.UnixMilli(); to > from && at >= to {
+				at = to - 1
+			}
+			return r.p, at
+		})
 	})
 	return newWindows, newPackets, err
+}
+
+// insertHeardFacts stores what the n records just inserted say: a public
+// channel message (mesh_heard_messages) or an advert's sender
+// (mesh_heard_adverts), one row a hash, the first one given standing.
+//
+// first_heard_at is kept at the earliest record of the hash in mesh_heard,
+// whoever reported it and whether or not that record carried the fact (a
+// bridge whose host does not share messages, or that predates advert
+// senders, reports the same packet without it): a row new here is dated
+// from the records already held, and every record of this call moves an
+// older row's date back when it is earlier. A copy of a hash already held
+// costs an index probe or two and writes nothing.
+func insertHeardFacts(ctx context.Context, tx *sql.Tx, n int, rec func(i int) (*MeshHeardPacket, int64)) error {
+	type fact struct {
+		msg *MeshHeardMessage
+		key string
+	}
+	tables := []struct {
+		kind        int
+		table, cols string
+		width       int
+		facts       map[string]fact
+		first       map[string]int64 // every record of the kind: hash -> earliest
+		row         func(hash string, f fact, at int64) []any
+		what        string
+	}{
+		{kind: meshKindChannelText, table: "mesh_heard_messages", cols: "hash, first_heard_at, channel, sender, body, sent_at", width: 6,
+			row: func(h string, f fact, at int64) []any {
+				return []any{h, at, f.msg.Channel, f.msg.Sender, f.msg.Text, f.msg.SentAt.Unix()}
+			}, what: "messages"},
+		{kind: meshKindAdvert, table: "mesh_heard_adverts", cols: "hash, first_heard_at, sender", width: 3,
+			row: func(h string, f fact, at int64) []any { return []any{h, at, f.key} }, what: "advert senders"},
+	}
+	for t := range tables {
+		tables[t].facts, tables[t].first = map[string]fact{}, map[string]int64{}
+	}
+	for i := 0; i < n; i++ {
+		p, at := rec(i)
+		for t := range tables {
+			tb := &tables[t]
+			if p.Kind != tb.kind {
+				continue
+			}
+			if old, ok := tb.first[p.Hash]; !ok || at < old {
+				tb.first[p.Hash] = at
+			}
+			if _, ok := tb.facts[p.Hash]; ok {
+				continue
+			}
+			switch {
+			case tb.kind == meshKindChannelText && p.Message != nil:
+				tb.facts[p.Hash] = fact{msg: p.Message}
+			case tb.kind == meshKindAdvert && p.Sender != "":
+				tb.facts[p.Hash] = fact{key: p.Sender}
+			}
+		}
+	}
+	for _, tb := range tables {
+		// Sorted: one lock order for every writer.
+		hashes := make([]string, 0, len(tb.facts))
+		for h := range tb.facts {
+			hashes = append(hashes, h)
+		}
+		sort.Strings(hashes)
+		var fresh []string
+		for start := 0; start < len(hashes); start += heardChunk {
+			chunk := hashes[start:min(start+heardChunk, len(hashes))]
+			args := make([]any, 0, len(chunk)*tb.width)
+			var values strings.Builder
+			for i, h := range chunk {
+				if i > 0 {
+					values.WriteString(", ")
+				}
+				values.WriteString("(" + params(i*tb.width+1, tb.width) + ")")
+				args = append(args, tb.row(h, tb.facts[h], tb.first[h])...)
+			}
+			// The error carries neither the statement nor its arguments.
+			rows, err := tx.QueryContext(ctx, `INSERT INTO `+tb.table+` (`+tb.cols+`) VALUES `+values.String()+`
+				ON CONFLICT (hash) DO NOTHING RETURNING hash`, args...)
+			if err != nil {
+				return fmt.Errorf("store: inserting %d mesh heard %s: %w", len(chunk), tb.what, err)
+			}
+			for rows.Next() {
+				var h string
+				if err := rows.Scan(&h); err != nil {
+					rows.Close()
+					return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+				}
+				fresh = append(fresh, h)
+			}
+			if err := rows.Close(); err != nil {
+				return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+			}
+		}
+		// A new row: records of its hash may be held already, from a
+		// report that did not carry the fact.
+		if len(fresh) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+tb.table+` f SET first_heard_at = x.at
+				FROM (SELECT u.hash, (SELECT min(h.heard_at) FROM mesh_heard h WHERE h.hash = u.hash) AS at
+				      FROM unnest($1::text[]) AS u(hash)) x
+				WHERE f.hash = x.hash AND x.at < f.first_heard_at`, fresh); err != nil {
+				return fmt.Errorf("store: dating mesh heard %s: %w", tb.what, err)
+			}
+		}
+		// A row held: one of these records may be earlier than its date.
+		old := make([]string, 0, len(tb.first))
+		for h := range tb.first {
+			old = append(old, h)
+		}
+		sort.Strings(old)
+		ats := make([]int64, len(old))
+		for i, h := range old {
+			ats[i] = tb.first[h]
+		}
+		if len(old) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+tb.table+` f SET first_heard_at = u.at
+				FROM unnest($1::text[], $2::bigint[]) AS u(hash, at)
+				WHERE f.hash = u.hash AND u.at < f.first_heard_at`, old, ats); err != nil {
+				return fmt.Errorf("store: dating mesh heard %s: %w", tb.what, err)
+			}
+		}
+	}
+	return nil
 }
 
 type heardKey struct {
@@ -1027,9 +1180,25 @@ func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, 
 			return fmt.Errorf("store: pruning heard windows: %w", err)
 		}
 		windows, _ = res.RowsAffected()
-		return nil
+		// What the pruned packets said goes with their last record.
+		return dropHeardOrphans(ctx, tx, ms)
 	})
 	return packets, windows, used, err
+}
+
+// dropHeardOrphans deletes the message and the advert sender of every
+// hash that has no record left in mesh_heard, among those first heard
+// before `before` (unix ms; 0 for all of them). A row costs one probe of
+// mesh_heard_hash_heard_at.
+func dropHeardOrphans(ctx context.Context, tx *sql.Tx, before int64) error {
+	for _, table := range []string{"mesh_heard_messages", "mesh_heard_adverts"} {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM `+table+` f WHERE ($1::bigint = 0 OR f.first_heard_at < $1::bigint)
+			  AND NOT EXISTS (SELECT 1 FROM mesh_heard h WHERE h.hash = f.hash)`, before); err != nil {
+			return fmt.Errorf("store: pruning %s: %w", table, err)
+		}
+	}
+	return nil
 }
 
 // MeshHeardFloor is the hour below which the rollup recomputes nothing: the
@@ -1127,6 +1296,24 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("store: finding purged receivers' heard hours: %w", err)
 		}
+		// What the radio's packets said stays when another radio heard
+		// them too, dated from that radio's first record; a message or an
+		// advert sender only this radio heard goes with its rows (the
+		// orphans, below).
+		for _, f := range []struct {
+			table string
+			kind  int64
+		}{{"mesh_heard_messages", meshKindChannelText}, {"mesh_heard_adverts", meshKindAdvert}} {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+f.table+` f SET first_heard_at = x.at
+				FROM (SELECT h.hash, min(h.heard_at) AS at FROM mesh_heard h
+				      WHERE h.hash IN (SELECT hash FROM mesh_heard WHERE receiver = ANY($1) AND kind = $2)
+				        AND NOT h.receiver = ANY($1)
+				      GROUP BY h.hash) x
+				WHERE f.hash = x.hash AND f.first_heard_at <> x.at`, receivers, f.kind); err != nil {
+				return fmt.Errorf("store: redating %s of purged receivers: %w", f.table, err)
+			}
+		}
 		for _, q := range []struct {
 			sql string
 			n   *int64
@@ -1146,6 +1333,9 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		// result of them, and its own results as a receiver.
 		n, err := purgeMeshChecks(ctx, tx, receivers)
 		if err != nil {
+			return err
+		}
+		if err := dropHeardOrphans(ctx, tx, 0); err != nil {
 			return err
 		}
 		hourly += n

@@ -326,7 +326,18 @@ func meshMaintenanceConfig(cfg *config.Config) ingest.MeshMaintenance {
 		sierraNodes = append(sierraNodes, key)
 	}
 	sort.Strings(sierraNodes)
+	// Both checked at startup (LoadConfig).
+	channelHashes, _ := mc.MessageChannelNames()
+	messageChannels := make([]string, 0, len(channelHashes))
+	for name := range channelHashes {
+		messageChannels = append(messageChannels, name)
+	}
+	sort.Strings(messageChannels)
+	messageForget, _ := mc.MessageForgetRules()
 	return ingest.MeshMaintenance{
+		MessageChannels:      messageChannels,
+		MessageForgetHashes:  messageForget.Hashes,
+		MessageForgetSenders: messageForget.Senders,
 		SierraNodes:          sierraNodes,
 		HeardForget:          heardForget,
 		HeardRetention:       heardRetention,

@@ -188,7 +188,7 @@ func TestGetMeshHeardFromSharesOneComputation(t *testing.T) {
 	var mu sync.Mutex
 	runs := 0
 	release := make(chan struct{})
-	compute := func(context.Context) (store.MeshHeardFromResult, error) {
+	compute := func(context.Context) (any, error) {
 		mu.Lock()
 		runs++
 		mu.Unlock()
@@ -202,7 +202,7 @@ func TestGetMeshHeardFromSharesOneComputation(t *testing.T) {
 			defer wg.Done()
 			res, err := c.get(context.Background(), base, "k", compute)
 			assert.NoError(t, err)
-			assert.True(t, res.From.Equal(base))
+			assert.True(t, res.(store.MeshHeardFromResult).From.Equal(base))
 		}()
 	}
 	// One that gives up does not end the computation for the others.
@@ -213,7 +213,7 @@ func TestGetMeshHeardFromSharesOneComputation(t *testing.T) {
 	close(release)
 	wg.Wait()
 	assert.Equal(t, 1, runs)
-	_, err = c.get(context.Background(), base.Add(30*time.Second), "k", func(context.Context) (store.MeshHeardFromResult, error) {
+	_, err = c.get(context.Background(), base.Add(30*time.Second), "k", func(context.Context) (any, error) {
 		t.Error("computed again inside the minute")
 		return store.MeshHeardFromResult{}, nil
 	})

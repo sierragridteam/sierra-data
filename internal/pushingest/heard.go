@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -69,6 +70,26 @@ func WithMeshHeard(st HeardStore, dropped map[string]bool, retention time.Durati
 		}
 		r.heard, r.heardRetired = st, dropped
 		r.heardMaxAge = max(retention-24*time.Hour, time.Hour)
+	}
+}
+
+// WithMeshMessages says which public channels' text messages the mesh.heard
+// stream keeps: channels maps each channel's name to its 1-byte hash (2
+// hex; config MessageChannelNames), and a message on any other is dropped
+// with its record kept. forgetHashes and forgetSenders are the takedowns
+// (grid.meshcore.messageForget): a message with that packet hash, or under
+// that sender name, is not kept either. Without the option no message is
+// kept. Advert senders need no option: an advert announces itself.
+func WithMeshMessages(channels map[string]string, forgetHashes, forgetSenders []string) Option {
+	return func(r *Registry) {
+		r.heardChannels = channels
+		r.heardForgetHashes, r.heardForgetSenders = map[string]bool{}, map[string]bool{}
+		for _, h := range forgetHashes {
+			r.heardForgetHashes[h] = true
+		}
+		for _, n := range forgetSenders {
+			r.heardForgetSenders[n] = true
+		}
 	}
 }
 
@@ -156,6 +177,21 @@ type heardPacketIn struct {
 	RSSI     *int     `json:"rssi"`
 	Scoped   bool     `json:"scoped"`
 	Channel  string   `json:"channel"`
+	// Sender is an advert's announced key (64 hex) and Message a public
+	// channel's text message: the two things a record may say about its
+	// payload. Both optional; a relay that predates them sends neither.
+	Sender  string       `json:"sender"`
+	Message *heardTextIn `json:"message"`
+}
+
+// heardTextIn is a public channel message. Its sender and text are what a
+// stranger typed: they are validated, stored and served, and never put in
+// a log line, a warning or an error.
+type heardTextIn struct {
+	Channel string `json:"channel"`
+	Sender  string `json:"sender"`
+	Text    string `json:"text"`
+	SentAt  int64  `json:"sent_at"` // unix seconds, the sender's clock
 }
 
 // unavailableError marks a failure that is ours and temporary: the handler
@@ -266,6 +302,11 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 				continue
 			}
 			idxSeen[pk.Idx] = true
+			// What the record says of its payload is checked apart: a
+			// fact that is refused costs the fact, never the record.
+			if msg := r.heardFacts(&pk, p); msg != "" {
+				warn("messages[%d].packets[%d]: %s; the record is kept without it", i, j, msg)
+			}
 			w.Packets = append(w.Packets, pk)
 		}
 		windows = append(windows, w)
@@ -370,6 +411,54 @@ func checkHeardPacket(p heardPacketIn, m heardMessageIn) (store.MeshHeardPacket,
 	return store.MeshHeardPacket{Idx: *p.Idx, HeardAt: time.UnixMilli(at).UTC(), Hash: hash,
 		Kind: *p.Kind, Route: *p.Route, Hops: p.Hops, HashSize: p.HashSize, Path: path,
 		SNR: *p.SNR, RSSI: *p.RSSI, Scoped: p.Scoped, Channel: channel}, ""
+}
+
+// heardFacts sets on pk what the record p may say of its payload: an
+// advert's sender, a public channel message. It returns what was wrong
+// with a fact it refused, or "": a message this server is configured not
+// to keep (a channel not in messageChannels, a takedown) is no fault and
+// says nothing. The reason never quotes the record: a name or a text must
+// not reach the answer or a log.
+func (r *Registry) heardFacts(pk *store.MeshHeardPacket, p heardPacketIn) (problem string) {
+	if p.Sender != "" {
+		sender := strings.ToLower(p.Sender)
+		switch {
+		case pk.Kind != meshheard.KindAdvert:
+			problem = "sender is only for an advert"
+		case !meshheard.ValidSender(sender):
+			problem = "sender must be the announced public key, 64 hex characters"
+		default:
+			pk.Sender = sender
+		}
+	}
+	m := p.Message
+	if m == nil {
+		return problem
+	}
+	if pk.Kind != meshheard.KindChannelText {
+		return "message is only for a channel text packet"
+	}
+	hash, kept := r.heardChannels[m.Channel]
+	if !kept {
+		return problem // not a channel this server publishes
+	}
+	sender, okSender := meshheard.CleanText(m.Sender, meshheard.MaxSenderBytes)
+	text, okText := meshheard.CleanText(m.Text, meshheard.MaxTextBytes)
+	switch {
+	case pk.Channel != hash:
+		return "message names a channel whose hash is not the record's"
+	case !okSender:
+		return fmt.Sprintf("message sender must be 1 to %d bytes of UTF-8", meshheard.MaxSenderBytes)
+	case !okText:
+		return fmt.Sprintf("message text must be 1 to %d bytes of UTF-8", meshheard.MaxTextBytes)
+	case m.SentAt < 0 || m.SentAt > math.MaxUint32:
+		return "message sent_at must be unix seconds"
+	}
+	if r.heardForgetHashes[pk.Hash] || r.heardForgetSenders[sender] {
+		return problem // taken down
+	}
+	pk.Message = &store.MeshHeardMessage{Channel: m.Channel, Sender: sender, Text: text, SentAt: time.Unix(m.SentAt, 0).UTC()}
+	return problem
 }
 
 // isHex reports whether s is exactly n lowercase hex characters.

@@ -911,6 +911,35 @@ grid:
     # drops them, and the relay logs a warning for every report that
     # carried one.
     heardForget: []
+    # PUBLIC channels whose text messages the Grid keeps and publishes
+    # (GET /api/v1/mesh/messages, and `message` on a packet): the message's
+    # text and the sender's name AS TYPED, which nothing verifies. A name
+    # here is "Public" (the firmware's built-in channel, whose key is
+    # published) or a hashtag name ("#fire": its key derives from its
+    # name); both are readable by anyone with a radio. A private channel
+    # or a direct message cannot be named, and nothing of either is ever
+    # held. Empty (the default) keeps no message. The names must also be
+    # asked of the bridges: meshRelay.telemetry.heardChannels, same list.
+    # At most 16; spelled exactly as on the radios ("public" is another
+    # channel). Example, the five the owner decided on 2026-12-10:
+    #   messageChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
+    # REMOVING a name takes its messages down: they stop being served at
+    # once and the next mesh maintenance tick deletes them. The heard
+    # records of the packets (when, hops, signal) stay.
+    # Hosts must be told before this is turned on: a gateway host can
+    # decline (`host.share_messages = false` on their bridge).
+    messageChannels: []
+    # Takedowns: messages to remove and keep out. Each entry is
+    #   "hash:<16 hex>"    one packet's message (the `hash` the API shows)
+    #   "sender:<name>"    every message under that sender name, exactly as
+    #                      written (case and spaces matter), on every channel
+    # They stop being served at once, the ingest stops keeping them, and
+    # the next maintenance tick deletes what is stored. A sender name is
+    # whatever was typed into a radio: this removes a NAME, and anyone
+    # else using it goes with it; someone who changes their name is not
+    # covered. A malformed entry stops the server.
+    #   messageForget: ["hash:d8a02454762c254b", "sender:Ridge 2"]
+    messageForget: []
     # Nodes to count as SIERRA's in the origin split of
     # /api/v1/mesh/delivery (activity[].origin), by full public key (64
     # hex), besides the ones a monitor reads. A flooded packet counts as
@@ -1081,6 +1110,18 @@ meshRelay:
     # STAYS OFF until gateway hosts have been told what is reported and how
     # to opt out.
     heard: false
+    # PUBLIC channels whose text messages bridges are asked to read and
+    # put in their heard records (text and the sender's name as typed):
+    # "Public" or a hashtag name. Only a name is sent; the bridge derives
+    # the key, so a private channel or a direct message cannot be asked
+    # for, and the host can decline (`host.share_messages = false`).
+    # Needs `heard`. Empty (the default) asks for nothing. A name that is
+    # not a public channel's stops the relay. The Grid keeps only the
+    # channels in grid.meshcore.messageChannels: set both.
+    #   heardChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
+    # STAYS EMPTY until gateway hosts have been told that messages on
+    # these channels will be published.
+    heardChannels: []
     # Radio checks (internal/relaychecks): each paired gateway's radio sends
     # a short test message on a hashtag channel a few times a day, and the
     # relay tells the Grid each one sent (the mesh.check stream), so the

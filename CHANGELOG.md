@@ -21,6 +21,103 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (latest: public channel messages, advert senders, reach)
+
+### Added: the text of messages on listed PUBLIC channels
+
+A product decision that reverses "no content" for one narrow case. The
+Grid can now keep and serve the text messages of the public MeshCore
+channels the operator lists (`grid.meshcore.messageChannels`; the list is
+EMPTY by default, and with it empty nothing below is kept or served and
+every response is as before).
+
+- **What is read.** Only public channels: the firmware's built-in `Public`
+  channel and hashtag channels (`#fire`), which anyone with a radio can
+  read. A private channel or a direct message cannot be listed, and nothing
+  of either is read, held or served.
+- **Sender names are not verified.** `senderName` is the name the sending
+  radio put in front of the message: whatever its owner typed. Anyone can
+  use any name; it identifies no node and no person. Show it as written
+  and say so.
+- **Text is untrusted input.** It comes from the public over the air and
+  may hold markup, control-like and direction-changing (bidi) characters.
+  The API serves it as received (control characters removed); a consumer
+  MUST escape it when rendering and should isolate its direction.
+- **Retention and removal.** A message is kept as long as the raw record of
+  its packet (about 7 days). Taking a channel off the list unpublishes its
+  messages at once and deletes them at the next maintenance tick;
+  `grid.meshcore.messageForget` takes down single messages (`hash:`) or a
+  sender name (`sender:`). A gateway host can decline to share messages,
+  so the record is what the sharing radios received.
+
+### Added: `message` and `sender` on `MeshPacket`
+
+On `GET /api/v1/mesh/packets` and `/mesh/packets/{hash}`. Additive; both
+are `null` on every packet unless the following holds.
+
+- `message` `{channel, senderName, text, sentAt}`: on a `CHANNEL_TEXT`
+  packet of a listed public channel whose text a gateway shared. `sentAt`
+  is the sending radio's own clock (often wrong); `firstHeardAt` is when it
+  was received.
+- `sender` `{id, name, ...}` (a node, as on a path hop): on an `ADVERT`,
+  the node the advert announces, when the reporting bridge verified its
+  signature and the public events route serves that node. `null` for a
+  node the Grid does not list and for records from older bridges.
+- The route's description used to say "no content, no sender". That still
+  holds for every other packet: a path starts at the first repeater.
+- New filters on the list: `channel` (a listed public channel's exact
+  name; an unlisted one is a `400`) and `hasMessage=true`. Under either,
+  the list is the messages, each once at its first hearing.
+
+### Added: `GET /api/v1/mesh/messages`
+
+The same messages as a conversation, newest first, with how far each went.
+
+- Request: `from`, `to`, `place`, `radiusKm`, `channel`, `limit` (100, at
+  most 500), `before`: as on the packets route, same cursor paging
+  (`truncated`, `nextBefore`, `scanLimited`).
+- Response: `channels` (the published list; empty when no channel is kept),
+  and per message `hash`, `firstHeardAt`, `channel`, `senderName`, `text`,
+  `sentAt`, `receivers[]` `{radio, heardAt, hops, late}` (each listed
+  gateway radio's first copy; `late` past 60 s), `maxHops`, `firstHops`,
+  `copiesCapped`.
+- A radio that is not among `receivers` has no copy on record. That is not
+  a miss: the packet detail says which radios were listening.
+
+### Added: `GET /api/v1/mesh/advert-reach` and `GET /api/v1/mesh/reach-of`
+
+Which nodes the gateway radios hear, from adverts: the one kind of packet
+whose sender is known.
+
+- `advert-reach` (`from`, `to`, `place`, `radiusKm`, `limit` 100, at most
+  500): listed nodes by how many gateway radios recorded an advert of
+  theirs in a window of whole hours: `nodes[]` `{node, radios, adverts,
+  hopsMin, lastHeardAt}`, `totalNodes`, `truncated`, `radiosAsked`,
+  `windowShortened`.
+- `reach-of?node=<public key or meshcore:key>` (`from`, `to`): for one
+  node, `radios[]` `{radio, adverts, copies, hopsMedian, hopsMin, hopsMax,
+  firstHeardAt, lastHeardAt}`, with `adverts`, `advertsCapped`,
+  `radiosAsked`. `404` for a node the events route does not serve.
+- It is adverts reaching gateways, in that direction. It is not proof a
+  message to the node arrives, and a node few radios recorded is not down:
+  a repeater adverts every few hours and a radio is not always listening.
+- Both share the heard-from route's limits: answers are kept 60 s per
+  scope and window, and a `503` with `Retry-After` means ask again.
+- Named `advert-reach` because `reach` on `/mesh/delivery` is something
+  else (radio checks between gateway radios).
+
+### Changed: ingest `mesh.heard` takes two optional fields
+
+A heard record may carry `sender` (64 hex, on an advert) and `message`
+`{channel, sender, text, sent_at}` (on a channel text packet). Both are
+optional, validated again by the Grid, and a refused one costs the fact
+and never the record. Reporters that send neither are unaffected.
+
+### MCP: `grid_mesh_packets` views `messages` and `reach`
+
+`view: "messages"` (with `channel`) and `view: "reach"` (with `node`) are
+views of the routes above. The tool count is unchanged (18).
+
 ## 2026-12-10 (later still: who each gateway radio hears directly)
 
 ### Added: `GET /api/v1/mesh/heard-from`

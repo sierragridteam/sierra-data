@@ -2491,9 +2491,23 @@ service GridService {
   //
   // What an entry is: a packet's header as a radio in range receives it
   // (its hash, kind and route), when the first gateway radio recorded it
-  // and how many did. Never its content, and never who sent it: the Grid
-  // does not hold either. A channel packet's text is encrypted to the
-  // channel and is not stored.
+  // and how many did. Its content and its sender are not held, with two
+  // exceptions, each of them something any radio in range can read: an
+  // advert says which node it announces (`sender`), and a text message on
+  // one of the listed public channels carries its text and the sender's
+  // name as typed (`message`). Every other channel packet is encrypted to
+  // a channel the gateways hold no key for, and nothing of it is stored.
+  //
+  // **What is published of a message, and what never is.** Only the text
+  // messages of the PUBLIC channels this server lists (`channels` on
+  // `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+  // and hashtag channels, whose keys anyone has. Never a private channel's
+  // messages and never a direct message: the gateways cannot read those,
+  // and nothing of them is held. **A sender name is whatever was typed into
+  // the radio that sent the message. It is not verified and proves nothing
+  // about who sent it**: anyone can send under any name. The text is a
+  // stranger's too: show both as plain text, escaped, never as markup, and
+  // expect characters that change the direction of text.
   //
   // This reads the raw record, which is kept about 7 days
   // (`keptSince` says from when), not the hourly figures: `from` is moved
@@ -2521,7 +2535,7 @@ service GridService {
       tags: "Mesh"
       responses: {
         key: "400"
-        value: {description: "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; or `radiusKm` outside 0 to 50."}
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; `radiusKm` outside 0 to 50; or `channel` not one of the public channels this server publishes."}
       }
       responses: {
         key: "404"
@@ -2559,9 +2573,13 @@ service GridService {
   // `links` are the hops
   // those paths show, for drawing which nodes passed the packet to which.
   //
-  // **The sender is not known and is never guessed.** A path starts at the
-  // first repeater, not at the radio that sent the packet, and a copy with
-  // no hops was heard straight from a sender the record does not name.
+  // **The sender is never guessed.** A path starts at the first repeater,
+  // not at the radio that sent the packet, and a copy with no hops was
+  // heard straight from a sender the path does not name. The sender is
+  // known in one case only: an advert says which node it announces
+  // (`packet.sender`). A public channel message carries the NAME its
+  // sender typed (`packet.message.senderName`), which is not a node and
+  // is not verified.
   //
   // The answer for a hash that is not on record, and for one that belongs
   // to a packet addressed to one node, is the same `404`.
@@ -2656,6 +2674,147 @@ service GridService {
       }
     };
   }
+
+  // ListMeshMessages lists the text messages heard on the public channels
+  // this server publishes, newest first, each with how far it went: which
+  // gateway radios received it and over how many hops. A conversation
+  // view of the same record `GET /api/v1/mesh/packets` lists; `hash` opens
+  // a message's packet at `GET /api/v1/mesh/packets/{hash}`.
+  //
+  // **What is published of a message, and what never is.** Only the text
+  // messages of the PUBLIC channels this server lists (`channels` on
+  // `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+  // and hashtag channels, whose keys anyone has. Never a private channel's
+  // messages and never a direct message: the gateways cannot read those,
+  // and nothing of them is held. **A sender name is whatever was typed into
+  // the radio that sent the message. It is not verified and proves nothing
+  // about who sent it**: anyone can send under any name. The text is a
+  // stranger's too: show both as plain text, escaped, never as markup, and
+  // expect characters that change the direction of text.
+  //
+  // A message is listed once, where its packet was first heard: the copies
+  // of its hash from the first listed radio's up to 10 minutes after it.
+  // `receivers` are the listed radios that recorded it then, each with its
+  // first copy. A radio that is not there may not have been listening: the
+  // packet's detail says which radios were listening and have no copy, and
+  // for which nothing can be said. A message that only radios which are
+  // not listed recorded is not listed.
+  //
+  // What is NOT here: messages nobody's gateway heard, messages heard
+  // while a gateway was in use by its host (nothing is recorded then), the
+  // messages of a gateway whose host does not share messages unless
+  // another gateway heard them too, and anything older than the raw record
+  // (about 7 days, `keptSince`). So a quiet channel here is not proof of a
+  // quiet channel on the air.
+  //
+  // Paging is the packet list's: when `truncated`, pass `nextBefore` back
+  // as `before` with the same other parameters; a page can be short or
+  // empty and still `truncated` (`scanLimited`).
+  rpc ListMeshMessages(ListMeshMessagesRequest) returns (MeshMessageList) {
+    option (google.api.http) = {get: "/api/v1/mesh/messages"};
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      tags: "Mesh"
+      responses: {
+        key: "400"
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`; `limit` negative; `before` not a `nextBefore` value; `radiusKm` outside 0 to 50; or `channel` not one of the public channels this server publishes."}
+      }
+      responses: {
+        key: "404"
+        value: {description: "NOT_FOUND: unknown `place`."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window."}
+      }
+    };
+  }
+
+  // GetMeshAdvertReach answers "which nodes are heard most widely": the mesh
+  // nodes whose adverts the listed gateway radios recorded in a window,
+  // each with how many of those radios recorded one, most radios first.
+  //
+  // An advert is how a node announces itself: it is sent in the clear and
+  // carries the node's public key and a signature, which the gateway's
+  // software checks. So, unlike a path prefix, this names the node that
+  // sent the packet, for certain. Only nodes
+  // `GET /api/v1/events?layer=MESH` serves are listed and counted.
+  //
+  // What it measures is being HEARD: that a radio recorded a node's advert
+  // says the node's signal reached it, directly (`hopsMin` 0) or through
+  // repeaters. It says nothing of the other direction, and a node that
+  // rarely adverts is counted less than it is heard. A radio only records
+  // while nobody is using its gateway, so a node missing here was not
+  // necessarily out of reach. Adverts only: no message, channel or direct,
+  // is read for this.
+  //
+  // This is not the `reach` of `GET /api/v1/mesh/delivery`, which is
+  // about SIERRA's own radio checks: whether a test message one gateway
+  // radio sent arrived at the others.
+  //
+  // The window is whole hours of the raw record, shortened when it holds
+  // more records than one request reads (`windowShortened`), computed at
+  // most once a minute for the same radios and window, a few at a time: a
+  // 503 with `Retry-After` means wait and ask again. As
+  // `GET /api/v1/mesh/heard-from`.
+  rpc GetMeshAdvertReach(GetMeshAdvertReachRequest) returns (MeshAdvertReach) {
+    option (google.api.http) = {get: "/api/v1/mesh/advert-reach"};
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      tags: "Mesh"
+      responses: {
+        key: "400"
+        value: {description: "INVALID_ARGUMENT: `from` not before `to`, `limit` negative, or `radiusKm` outside 0 to 50."}
+      }
+      responses: {
+        key: "404"
+        value: {description: "NOT_FOUND: unknown `place`."}
+      }
+      responses: {
+        key: "503"
+        value: {description: "UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window."}
+      }
+    };
+  }
+
+  // GetMeshReachOf answers "which gateway radios hear this node": for one
+  // mesh node, the listed radios that recorded its adverts in a window,
+  // how many, over how many hops (median, fewest, most) and when last.
+  //
+  // The node is named by its advert, which carries its key and signature
+  // (see `GET /api/v1/mesh/advert-reach`): this is the node itself, not a prefix
+  // that several nodes could share. A radio's `hops` figures take each
+  // advert once, by the fewest hops any copy of it took to that radio; 0
+  // is the node heard directly. A radio that is not listed did not record
+  // an advert of the node in the window: it may be out of reach, or it
+  // was not listening (`GET /api/v1/mesh/delivery` says when each was),
+  // or the node did not advert. Adverts only: no message is read for this.
+  //
+  // Same window, bound, cache and 503 as `GET /api/v1/mesh/advert-reach`.
+  rpc GetMeshReachOf(GetMeshReachOfRequest) returns (MeshReachOf) {
+    option (google.api.http) = {get: "/api/v1/mesh/reach-of"};
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      tags: "Mesh"
+      responses: {
+        key: "400"
+        value: {description: "INVALID_ARGUMENT: `node` missing or not a node id or 64-character key, or `from` not before `to`."}
+      }
+      responses: {
+        key: "404"
+        value: {description: "NOT_FOUND: no mesh node with that key is served by `GET /api/v1/events?layer=MESH`."}
+      }
+      responses: {
+        key: "503"
+        value: {description: "UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait."}
+      }
+      responses: {
+        key: "504"
+        value: {description: "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window."}
+      }
+    };
+  }
 }
 
 // MeshPacketKind is what a listed packet is. Only broadcasts have a kind
@@ -2710,6 +2869,15 @@ message ListMeshPacketsRequest {
   // (newest first, then by hash) are returned, so entries first heard in
   // the same millisecond are neither repeated nor skipped.
   string before = 7;
+  // Optional: only text messages heard on this public channel, by its name
+  // as `GET /api/v1/mesh/messages` lists it in `channels` (`Public`,
+  // `#fire`; in a URL write `%23fire`). Implies `hasMessage`.
+  string channel = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"#fire\""}];
+  // Optional: only packets that carry a published message (`message` is
+  // set). Each is listed where its hash was first heard; the same hash
+  // heard again more than 10 minutes later is not listed a second time
+  // under this filter.
+  bool has_message = 9;
 }
 
 // MeshPacketList is a page of packets, newest first.
@@ -2740,7 +2908,7 @@ message MeshPacketList {
 }
 
 // MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:
-// its header, never its content or its sender.
+// its header, and of its content only what `sender` and `message` say.
 message MeshPacket {
   // The packet's hash as the firmware computes it, 16 hex characters: the
   // same at every radio that receives the packet. Any radio in range sees
@@ -2779,6 +2947,37 @@ message MeshPacket {
   // the fewest hops, then the radio with the lowest key, in the list and
   // in the detail alike.
   google.protobuf.Int32Value first_hops = 9;
+  // For a text message heard on one of the public channels this server
+  // publishes: what it says. `null` for every other packet, including a
+  // channel text packet of any other channel (its text is not held) and
+  // one no gateway reported the text of.
+  MeshPacketMessage message = 10;
+  // For an `ADVERT`: the node it announces, when that is a mesh node
+  // `GET /api/v1/events?layer=MESH` serves. The advert carries the node's
+  // key and signature, which the gateway's software checked. `null` for
+  // every other kind, for an advert of a node the Grid does not serve,
+  // and for one no gateway reported the key of.
+  MeshPacketNode sender = 11;
+}
+
+// MeshPacketMessage is a text message heard on a public channel.
+//
+// **`senderName` and `text` are what a stranger typed into a radio.** The
+// name is not verified and proves nothing about who sent the message:
+// anyone can send under any name. Show both as plain text, escaped, never
+// as markup; either can hold characters that change the direction of
+// text. Control characters have been removed.
+message MeshPacketMessage {
+  // The public channel's name: `Public` or a hashtag name.
+  string channel = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"#fire\""}];
+  // The sender's name AS WRITTEN in the message. Not verified.
+  string sender_name = 2 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"Ridge 2\""}];
+  // The message's text, at most 160 bytes.
+  string text = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"smoke seen to the north\""}];
+  // The time the message itself gives, by its sender's clock, which can
+  // be wrong by any amount (a radio with no clock set says 2024 or 1970).
+  // `firstHeardAt` is when it was received.
+  google.protobuf.Timestamp sent_at = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -2897,6 +3096,224 @@ message MeshHeardFromRow {
   double rssi_median = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "-71"}];
   // The latest of those copies.
   google.protobuf.Timestamp last_heard_at = 9 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ListMeshMessagesRequest selects public channel messages.
+message ListMeshMessagesRequest {
+  // Window start, RFC 3339. Default: 24 hours before `to`. Moved up to
+  // `keptSince` when earlier.
+  google.protobuf.Timestamp from = 1;
+  // Window end, RFC 3339, exclusive. Default: now.
+  google.protobuf.Timestamp to = 2;
+  // Optional place slug or id: only messages a radio of the place recorded
+  // (chosen as on `GET /api/v1/mesh/delivery`, see `scope`). A message's
+  // `receivers` still lists every listed radio that recorded it.
+  string place = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"ebbetts-pass\""}];
+  // For a `place` that is a point (a town): how far from it, in kilometres,
+  // a radio may be. Default 10, at most 50.
+  double radius_km = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "10"}];
+  // Optional: only this channel, by its name in `channels` (`Public`,
+  // `#fire`; in a URL write `%23fire`). Default: every published channel.
+  string channel = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"#fire\""}];
+  // Most messages to return. Default 100, at most 500 (more is read as 500).
+  int32 limit = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "100"}];
+  // Continue a list: the `nextBefore` of the page before, with the same
+  // other parameters.
+  string before = 7;
+}
+
+// MeshMessageList is a page of public channel messages, newest first.
+message MeshMessageList {
+  // Start of what the answer covers (see `MeshPacketList.from`).
+  google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
+  // End of what the answer covers, exclusive; never later than now.
+  google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
+  // The raw record is held from here on (about 7 days back). `null` while
+  // nothing has been removed yet.
+  google.protobuf.Timestamp kept_since = 3;
+  // The public channels whose messages this server publishes, by name.
+  // Empty: none, and `messages` is always empty. Messages of any other
+  // channel, private channels and direct messages are never held.
+  repeated string channels = 4;
+  // Newest first, by `firstHeardAt`, then by `hash`.
+  repeated MeshMessage messages = 5;
+  // `true` when the window holds more after these: ask again with `before`
+  // set to `nextBefore`.
+  bool truncated = 6;
+  // How radios were chosen for `place`.
+  MeshDeliveryScope scope = 7 [(google.api.field_behavior) = REQUIRED];
+  // When `truncated`: the `before` of the next page. Opaque.
+  string next_before = 8;
+  // `true` when the page was cut because the request had read as many
+  // records as one request may: `messages` can then be short or empty.
+  // Nothing is lost: follow `nextBefore`.
+  bool scan_limited = 9;
+}
+
+// MeshMessage is one text message heard on a public channel, with which
+// gateway radios received it.
+//
+// **`senderName` and `text` are what a stranger typed into a radio.** The
+// name is not verified and proves nothing about who sent the message. Show
+// both as plain text, escaped, never as markup.
+message MeshMessage {
+  // The packet's hash: `GET /api/v1/mesh/packets/{hash}` (with
+  // `firstHeardAt` as `at`) gives every radio's copy and path.
+  string hash = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"d8a02454762c254b\""}];
+  // When the first listed radio recorded it, by the relay's clock.
+  google.protobuf.Timestamp first_heard_at = 2 [(google.api.field_behavior) = REQUIRED];
+  // The public channel's name.
+  string channel = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"#fire\""}];
+  // The sender's name AS WRITTEN in the message. Not verified.
+  string sender_name = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"Ridge 2\""}];
+  // The message's text.
+  string text = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"smoke seen to the north\""}];
+  // The time the message itself gives, by its sender's clock, which can be
+  // wrong by any amount.
+  google.protobuf.Timestamp sent_at = 6 [(google.api.field_behavior) = REQUIRED];
+  // The listed radios that recorded it within 10 minutes of the first,
+  // first to hear it first; each radio once, by its first copy. Never
+  // empty.
+  repeated MeshMessageReceiver receivers = 7;
+  // The most repeaters any recorded copy had come through; `null` when it
+  // was not flooded. How far it is KNOWN to have gone.
+  google.protobuf.Int32Value max_hops = 8;
+  // The repeaters the first recorded copy had come through; `null` when
+  // that copy was not flooded.
+  google.protobuf.Int32Value first_hops = 9;
+  // `true` when the hash has more records than one request reads:
+  // `receivers` then describes the first 1,000 records of ten minutes.
+  bool copies_capped = 10;
+}
+
+// MeshMessageReceiver is one gateway radio's first copy of a message.
+message MeshMessageReceiver {
+  // The radio.
+  MeshPacketNode radio = 1 [(google.api.field_behavior) = REQUIRED];
+  // When it recorded its first copy.
+  google.protobuf.Timestamp heard_at = 2 [(google.api.field_behavior) = REQUIRED];
+  // How many repeaters that copy had come through; 0 is straight from the
+  // sender. `null` when the copy was not flooded.
+  google.protobuf.Int32Value hops = 3;
+  // `true` when that copy came more than 60 seconds after the message was
+  // first heard: it arrived, late.
+  bool late = 4;
+}
+
+// GetMeshAdvertReachRequest selects the window and the radios.
+message GetMeshAdvertReachRequest {
+  // Window start, RFC 3339, moved down to the hour. Default: 24 hours
+  // before `to`. Moved up to `keptSince` when earlier.
+  google.protobuf.Timestamp from = 1;
+  // Window end, RFC 3339, exclusive, moved down to the hour. Default: the
+  // start of the current hour.
+  google.protobuf.Timestamp to = 2;
+  // Optional place slug or id: only the radios of the place count (chosen
+  // as on `GET /api/v1/mesh/delivery`, see `scope`).
+  string place = 3 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"ebbetts-pass\""}];
+  // For a `place` that is a point (a town): how far from it, in kilometres,
+  // a radio may be. Default 10, at most 50.
+  double radius_km = 4 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "10"}];
+  // Most nodes to list. Default 100, at most 500 (more is read as 500).
+  int32 limit = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "100"}];
+}
+
+// MeshAdvertReach is the mesh nodes whose adverts the gateway radios recorded.
+message MeshAdvertReach {
+  // Start of what the answer covers: a whole hour, later than asked when
+  // `windowShortened`.
+  google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
+  // End of what the answer covers, exclusive: a whole hour.
+  google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
+  // The raw record is held from here on. `null` while nothing has been
+  // removed yet.
+  google.protobuf.Timestamp kept_since = 3;
+  // How radios were chosen for `place`.
+  MeshDeliveryScope scope = 4 [(google.api.field_behavior) = REQUIRED];
+  // How many listed radios were asked about (the ones in scope). A node's
+  // `radios` is out of this many, of which some may not have listened.
+  int32 radios_asked = 5;
+  // Most radios first, then most adverts.
+  repeated MeshAdvertReachNode nodes = 6;
+  // How many nodes there are in all; `truncated` when more than listed.
+  int32 total_nodes = 7;
+  bool truncated = 8;
+  // `true` when `from` was moved later to keep the read bounded.
+  bool window_shortened = 9;
+}
+
+// MeshAdvertReachNode is one node and how widely its adverts were recorded.
+message MeshAdvertReachNode {
+  // The node its adverts announce.
+  MeshPacketNode node = 1 [(google.api.field_behavior) = REQUIRED];
+  // How many of the radios asked about recorded an advert of it.
+  int32 radios = 2;
+  // Its distinct adverts those radios recorded.
+  int32 adverts = 3;
+  // The fewest repeaters any recorded copy had come through, to any radio:
+  // 0 means some gateway radio hears the node directly. `null` when no
+  // copy said how far it came.
+  google.protobuf.Int32Value hops_min = 4;
+  // The latest record of one of its adverts.
+  google.protobuf.Timestamp last_heard_at = 5 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetMeshReachOfRequest names a node and a window.
+message GetMeshReachOfRequest {
+  // The node: its event id (`meshcore:{public key}`) or its 64-character
+  // public key.
+  string node = 1 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "\"meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71\""}];
+  // Window start, RFC 3339, moved down to the hour. Default: 24 hours
+  // before `to`. Moved up to `keptSince` when earlier.
+  google.protobuf.Timestamp from = 2;
+  // Window end, RFC 3339, exclusive, moved down to the hour. Default: the
+  // start of the current hour.
+  google.protobuf.Timestamp to = 3;
+}
+
+// MeshReachOf is which gateway radios recorded one node's adverts.
+message MeshReachOf {
+  // Start of what the answer covers: a whole hour, later than asked when
+  // `windowShortened`.
+  google.protobuf.Timestamp from = 1 [(google.api.field_behavior) = REQUIRED];
+  // End of what the answer covers, exclusive: a whole hour.
+  google.protobuf.Timestamp to = 2 [(google.api.field_behavior) = REQUIRED];
+  // The raw record is held from here on. `null` while nothing has been
+  // removed yet.
+  google.protobuf.Timestamp kept_since = 3;
+  // The node asked about.
+  MeshPacketNode node = 4 [(google.api.field_behavior) = REQUIRED];
+  // How many listed radios were asked about.
+  int32 radios_asked = 5;
+  // The node's distinct adverts any of them recorded in the window.
+  int32 adverts = 6;
+  // `true` when the node sent more adverts than one request reads (2,000):
+  // the figures are over its newest 2,000.
+  bool adverts_capped = 7;
+  // The radios that recorded one, most adverts first. Empty: none did,
+  // which is not proof the node is out of reach.
+  repeated MeshReachRadio radios = 8;
+  // `true` when `from` was moved later to keep the read bounded.
+  bool window_shortened = 9;
+}
+
+// MeshReachRadio is one gateway radio's record of a node's adverts.
+message MeshReachRadio {
+  // The radio.
+  MeshPacketNode radio = 1 [(google.api.field_behavior) = REQUIRED];
+  // The node's distinct adverts this radio recorded.
+  int32 adverts = 2;
+  // Every record of them, repeats through other repeaters included.
+  int32 copies = 3;
+  // Over those adverts, each by the fewest hops any copy took to this
+  // radio: the median, the fewest and the most repeaters. 0 is heard
+  // directly. All three `null` when no copy said how far it came.
+  google.protobuf.DoubleValue hops_median = 4;
+  google.protobuf.Int32Value hops_min = 5;
+  google.protobuf.Int32Value hops_max = 6;
+  // The first and the latest record of one of them in the window.
+  google.protobuf.Timestamp first_heard_at = 7 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.Timestamp last_heard_at = 8 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetMeshPacketRequest names a packet.

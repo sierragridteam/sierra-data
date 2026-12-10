@@ -1806,9 +1806,15 @@ spec:
             copies, paths and the radios that did not receive it
             (`/api/v1/mesh/packets/{hash}`); with `view: "heard_from"`, per
             gateway radio the transmitters it received packets from directly
-            (`/api/v1/mesh/heard-from`). Never a packet addressed to one
-            node, its content or its sender; a radio that was not listening
-            is unknown, not missed.
+            (`/api/v1/mesh/heard-from`); with `view: "messages"`, the
+            messages of the listed public channels, text and sender name
+            as typed and unverified (`/api/v1/mesh/messages`); with
+            `view: "reach"`, nodes by how many gateway radios heard their
+            adverts (`/api/v1/mesh/advert-reach`), or with `node` the
+            radios that heard that node (`/api/v1/mesh/reach-of`). Never a
+            packet addressed to one node, and nothing of a private
+            channel; a radio that was not listening is unknown, not
+            missed.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

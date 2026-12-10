@@ -406,10 +406,14 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 	// right away instead of on the next hourly tick.
 	burnWake, wakeBurn := ingest.NewWake()
 	retiredRadios := heardDroppedRadios(appConfig.Grid.Meshcore)
+	// Validated at load (config.LoadConfig).
+	messageChannels, _ := appConfig.Grid.Meshcore.MessageChannelNames()
+	messageForget, _ := appConfig.Grid.Meshcore.MessageForgetRules()
 	pushRegistry, err := pushingest.NewRegistry(appConfig.Grid.Ingest,
 		pushingest.WithBurnLines(gridStore, burnLineIDs),
 		pushingest.WithBurnAccepted(wakeBurn),
 		pushingest.WithMeshHeard(gridStore, retiredRadios, appConfig.Grid.Meshcore.HeardRetention),
+		pushingest.WithMeshMessages(messageChannels, messageForget.Hashes, messageForget.Senders),
 		pushingest.WithMeshChecks(gridStore))
 	if err != nil {
 		return nil, fmt.Errorf("invalid grid.ingest configuration: %w", err)

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"github.com/dpup/prefab"
 
 	api "github.com/sierragridteam/sierra-data/api/v1"
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
+	"github.com/sierragridteam/sierra-meshrelay/meshproto"
 )
 
 // Config represents the complete server configuration
@@ -178,6 +181,15 @@ type MeshRelayTelemetryConfig struct {
 	// path and signal, never content, the receiver named by its radio only,
 	// ExcludeGateways left out. Off until hosts have been told.
 	Heard bool `koanf:"heard"`
+	// HeardChannels names the PUBLIC channels whose text messages bridges
+	// are asked to put in their heard records: "Public" (the firmware's
+	// built-in channel, whose key is published) or a hashtag name such as
+	// "#fire" (its key derives from its name). Only a name is sent; there
+	// is no way to ask for a private channel or a direct message. Empty by
+	// default: nothing is asked. Needs Heard. A name the relay library
+	// would not take stops the relay at startup. The Grid keeps and
+	// publishes only the channels in grid.meshcore.messageChannels.
+	HeardChannels []string `koanf:"heardChannels"`
 	// Checks has each gateway's radio send a few short test messages a day
 	// (internal/relaychecks). Off by default, and it stays off until hosts
 	// have agreed to their radios transmitting for SIERRA.
@@ -856,6 +868,26 @@ type MeshcoreConfig struct {
 	// the radio's records, which are dropped here, and logs a warning for
 	// every report that carried one.
 	HeardForget []string `koanf:"heardForget"`
+	// MessageChannels names the PUBLIC channels whose text messages the
+	// Grid keeps and publishes (text, and the sender's name as typed):
+	// "Public" or a hashtag name, the same names the relay asks its bridges
+	// for (meshRelay.telemetry.heardChannels). Empty by default: no message
+	// is kept. A message on any other channel is dropped at the ingest (its
+	// heard record stays), and the mesh maintenance tick DELETES the stored
+	// messages of a channel that is no longer listed: removing a name takes
+	// its messages down within the hour. Private channels and direct
+	// messages cannot be named. A name that is not a public channel's stops
+	// the server.
+	MessageChannels []string `koanf:"messageChannels"`
+	// MessageForget lists messages to take down and keep down: each entry
+	// is "hash:<16 hex>" (one packet's message) or "sender:<name>" (every
+	// message under that sender name, exactly as written, on every
+	// channel). The ingest stops keeping what matches and the maintenance
+	// tick deletes what is stored. The heard record of the packet (when,
+	// hops, signal) is not touched. A sender name is whatever was typed
+	// into a radio, so this removes a name, not a person: someone else
+	// using the name is removed with it.
+	MessageForget []string `koanf:"messageForget"`
 	// SierraNodes lists nodes (full public keys) to count as SIERRA's in the
 	// heard packets' origin split (/api/v1/mesh/delivery, activity[].origin)
 	// besides the ones a monitor reads. A flooded packet is "via SIERRA"
@@ -882,6 +914,86 @@ func (m MeshcoreConfig) HeardForgetKeys() (map[string]bool, error) {
 			return nil, fmt.Errorf("grid.meshcore.heardForget[%d]: must be the radio's full public key, 64 hex characters, got %q", i, k)
 		}
 		out[key] = true
+	}
+	return out, nil
+}
+
+// MessageChannelNames returns grid.meshcore.messageChannels with each
+// channel's 1-byte hash (2 hex, what a heard record carries), or an error
+// naming the first entry that is not a public channel's name.
+func (m MeshcoreConfig) MessageChannelNames() (map[string]string, error) {
+	return publicChannels("grid.meshcore.messageChannels", m.MessageChannels)
+}
+
+// HeardChannelNames returns meshRelay.telemetry.heardChannels, or an error
+// naming the first entry that is not a public channel's name. The relay
+// process checks the list with the relay library too (checkTelemetry).
+func (t MeshRelayTelemetryConfig) HeardChannelNames() ([]string, error) {
+	if _, err := publicChannels("meshRelay.telemetry.heardChannels", t.HeardChannels); err != nil {
+		return nil, err
+	}
+	return t.HeardChannels, nil
+}
+
+// publicChannels maps each name to its channel hash. A name is "Public" or
+// a hashtag name exactly as the firmware spells it: nothing is trimmed or
+// folded, since the key derives from the bytes.
+func publicChannels(setting string, names []string) (map[string]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if len(names) > meshproto.MaxHeardChannels {
+		return nil, fmt.Errorf("%s: %d names, at most %d", setting, len(names), meshproto.MaxHeardChannels)
+	}
+	out := make(map[string]string, len(names))
+	for i, name := range names {
+		key, ok := meshproto.PublicChannel(name)
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("%s[%d]: %q is listed twice", setting, i, name)
+		}
+		if !ok {
+			return nil, fmt.Errorf("%s[%d]: %q is not a public channel's name: \"Public\" or a hashtag name such as \"#fire\"", setting, i, name)
+		}
+		out[name] = hex.EncodeToString([]byte{meshproto.ChannelHash(key)})
+	}
+	return out, nil
+}
+
+// MessageForgetRules is grid.meshcore.messageForget, parsed.
+type MessageForgetRules struct {
+	// Hashes are packet hashes (16 lowercase hex) and Senders sender names
+	// as stored (control characters out, blanks trimmed).
+	Hashes  []string
+	Senders []string
+}
+
+// Empty says there is nothing to forget.
+func (r MessageForgetRules) Empty() bool { return len(r.Hashes) == 0 && len(r.Senders) == 0 }
+
+// MessageForgetRules parses grid.meshcore.messageForget, or returns an
+// error naming the first entry it cannot read (a skipped entry would leave
+// up what the config says is taken down).
+func (m MeshcoreConfig) MessageForgetRules() (MessageForgetRules, error) {
+	var out MessageForgetRules
+	for i, e := range m.MessageForget {
+		kind, value, _ := strings.Cut(e, ":")
+		switch strings.TrimSpace(kind) {
+		case "hash":
+			h := strings.ToLower(strings.TrimSpace(value))
+			if len(h) != 16 || strings.Trim(h, "0123456789abcdef") != "" {
+				return MessageForgetRules{}, fmt.Errorf("grid.meshcore.messageForget[%d]: a hash is 16 hex characters", i)
+			}
+			out.Hashes = append(out.Hashes, h)
+		case "sender":
+			name, ok := meshheard.CleanText(value, meshheard.MaxSenderBytes)
+			if !ok {
+				return MessageForgetRules{}, fmt.Errorf("grid.meshcore.messageForget[%d]: a sender name is 1 to %d bytes of text", i, meshheard.MaxSenderBytes)
+			}
+			out.Senders = append(out.Senders, name)
+		default:
+			// The entry is not echoed: it may hold a name.
+			return MessageForgetRules{}, fmt.Errorf("grid.meshcore.messageForget[%d]: must start with \"hash:\" or \"sender:\"", i)
+		}
 	}
 	return out, nil
 }
@@ -1380,6 +1492,12 @@ func LoadConfig() *Config {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.HeardForgetKeys(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.MessageChannelNames(); err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	if _, err := appConfig.Grid.Meshcore.MessageForgetRules(); err != nil {
 		log.Fatalf("Invalid configuration: %v", err)
 	}
 	if _, err := appConfig.Grid.Meshcore.SierraNodeKeys(); err != nil {

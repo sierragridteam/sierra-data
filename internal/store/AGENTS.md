@@ -640,8 +640,10 @@ them: the bridge lets go of a message once the relay has it.
 | `mesh_heard_windows` | one row per stretch a radio listened | the same |
 | `mesh_heard_hourly` | per receiver and hour: packets, distinct messages (all, flood, channel text, direct text), seconds listened, lost, the network's distinct flood, channel-text and direct-text messages (the same on every row of the hour), and the comparison: `others_packets`, `shared_packets`, `other_receivers` | for good |
 
-- **Never content.** No payload, and for a direct message no sender or
-  recipient. `receiver` is the radio's public key; no gateway name is stored.
+- **No content in these three tables.** No payload, and for a direct
+  message no sender or recipient. `receiver` is the radio's public key; no
+  gateway name is stored. The two facts that ARE kept of a payload live in
+  side tables: see "Messages and advert senders" below.
 - **Unknown is not zero.** A receiver has an hourly row when a window of some
   length reaches into the hour, or it has a packet row there. A row with
   zero packets is "listened, heard nothing"; no row is "was not listening".
@@ -911,6 +913,68 @@ the key prefix each last came through ("" for no hops), for
 - **What is counted**, and how it differs from the packets route (a
   re-sent hash, a capped hash, a check sender's echo), is in
   `meshHeardFromRows`' comment. A row is a prefix, not a node.
+
+### Messages and advert senders (`mesh_heard_messages`, `mesh_heard_adverts`, migration 0016, `mesh_messages.go`)
+
+Two facts a heard record can carry about a payload, one row per packet
+HASH (not per copy): the text of a message on a listed public channel
+(`channel`, `sender` as typed, `body`, `sent_at` in the sender's clock,
+seconds) and the public key an advert announces. Privacy rules are in the
+root `AGENTS.md` ("Public channel messages"); **never log `body` or
+`sender`**.
+
+- **Side tables, not columns on `mesh_heard`.** A column would repeat a
+  64-character key on every copy of an advert (most rows are adverts,
+  several copies each), need an index built on a populated table to find
+  a node's adverts (a plain `CREATE INDEX` there blocks the ingest), and
+  put text in rows the previous release's readers select. Measured
+  (2026-12-10, local Docker PostgreSQL, 4.63M heard rows over 7 days, 5%
+  of packets messages, the rest adverts of 300 nodes): the two tables
+  with their indexes are 6.6 MB (25k messages) and 174 MB (479k adverts)
+  beside `mesh_heard`'s 2.3 GB; the column grew the heap by 320 MB (803
+  to 1,123 MB) and its index was 83 MB more, built in 3.1 s during which
+  the table takes no writes.
+- **Cost, same dataset** (time, bytes allocated): messages list 6.4 ms /
+  3.5 MB for 100 and 13 ms / 7 MB for 500, one channel the same; a place
+  whose radio received none of them walks every message up to the scan
+  limit, 0.13 to 0.27 s / 13 to 48 MB (the most one request can do:
+  125 ms / 50 MB); a page's facts 0.5 to 1.3 ms. Reach of one node
+  7.6 ms (24 h) and 14 ms (7 d); the network list 0.58 s for 24 h and
+  1.3 s for 7 d (shortened to the row budget), 0.1 MB. The tick's purge
+  2.4 ms with nothing to do. Ingest with a fact on EVERY record: 43k to
+  46k records a second against 58k to 60k with none. Forgetting a radio
+  (48 h held): 3.6 s against 2.7 s. Pruning a day: 0.37 s.
+- **Both lists need planner statistics on `mesh_heard`.** Right after a
+  bulk load with no ANALYZE, `loadPackets`' per-hash LATERAL took a plan
+  that made the packet list 3.9 s and the message list 10 s over 24 h
+  (5 to 8 ms once analyzed). Autovacuum analyzes a table that grows
+  gradually; after a restore or a bulk import, run `ANALYZE mesh_heard`.
+- **The first fact given for a hash stands** (`ON CONFLICT DO NOTHING`);
+  a later different text under the same hash changes nothing.
+- **`first_heard_at` is the earliest raw record of the hash by any radio
+  still held, whether or not that record carried the fact** (a bridge
+  that shares no messages, an older bridge). `insertHeardFacts` keeps it
+  so in both orders: a new fact is dated from the rows already there,
+  and every later kind-4/5 record moves the date back when it is earlier.
+  The message filter of `MeshPackets` relies on it: a message is listed
+  once, at the packet whose first copy is at `first_heard_at`.
+- **Retention is the raw record's** (`dropHeardOrphans`): the prune
+  deletes facts dated before its cutoff whose hash has no raw row left;
+  a receiver purge redates facts from the other radios' rows and deletes
+  those nobody else heard. Nothing else ages them.
+- **`PurgeMeshMessages(keep, hashes, senders)`** deletes messages whose
+  channel is not in `keep` (an empty list deletes all), or named by a
+  takedown. It checks with one `EXISTS` first and opens no write
+  transaction when there is nothing to do: it runs every tick.
+- **Readers pass the channels they publish** (`MeshPacketFacts`,
+  `MeshPacketQuery.MessageChannels`): a row of a channel taken off the
+  list is not read in the minutes before the tick deletes it.
+- **Reach** (`MeshReachOf`, `MeshReach`) joins `mesh_heard_adverts` with
+  the raw advert rows. Both take heard-from's slot and row budget
+  themselves, so neither can be run without them; `MeshReachOf` reads the
+  newest `MeshReachAdvertCap` adverts of the node and at most
+  `MeshPacketHashCap + 1` copies of each. "Hops" is the fewest hops of an
+  advert's copies at a radio, over flooded copies only.
 
 ### Single packets (`mesh_packets.go`, migration 0015)
 

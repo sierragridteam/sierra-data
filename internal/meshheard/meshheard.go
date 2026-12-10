@@ -18,7 +18,10 @@ package meshheard
 
 import (
 	"math"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Stream is the ingest stream's name: POST /api/v1/ingest/mesh.heard.
@@ -92,3 +95,47 @@ func ValidReceiver(s string) bool {
 	}
 	return true
 }
+
+// A public channel message, as both ends take it (sierra-meshrelay
+// PROTOCOL.md, "Public channel messages"). The sizes are the relay
+// library's (meshproto.MaxHeardSender, MaxGroupText), in bytes.
+const (
+	MaxSenderBytes = 64
+	MaxTextBytes   = 160
+	// KindChannelText and KindAdvert are the only payload types that carry
+	// one of the two published facts: a channel text packet its message,
+	// an advert the key it announces.
+	KindAdvert      = 4
+	KindChannelText = 5
+)
+
+// CleanText returns s as the Grid stores a sender name or a message text:
+// control characters taken out (a tab or a line break becomes a space),
+// surrounding blanks trimmed. ok is false when s is not UTF-8, is longer
+// than most bytes, or holds nothing once cleaned. It keeps every other
+// character, format and direction marks included: what is stored is what a
+// stranger typed, and whoever shows it must treat it so.
+func CleanText(s string, most int) (clean string, ok bool) {
+	if len(s) > most || !utf8.ValidString(s) {
+		return "", false
+	}
+	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		var b strings.Builder
+		for _, r := range s {
+			switch {
+			case r == '\t' || r == '\n' || r == '\r':
+				b.WriteByte(' ')
+			case unicode.IsControl(r):
+			default:
+				b.WriteRune(r)
+			}
+		}
+		s = b.String()
+	}
+	s = strings.TrimSpace(s)
+	return s, s != ""
+}
+
+// ValidSender reports whether s is a node's full public key: 64 lowercase
+// hex characters (an advert's sender).
+func ValidSender(s string) bool { return ValidReceiver(s) }

@@ -44,7 +44,7 @@ arguments accept, and what the answer cannot show.
 | `grid_mesh_telemetry` | `/mesh/telemetry` |
 | `grid_mesh_changes` | `/history?layer=mesh`, `/events/{id}/timeline` |
 | `grid_mesh_delivery` | `/mesh/delivery?bucket=WINDOW` (and `/places` to resolve a location); `view: "reach"` reads the same answer's `reach` |
-| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}`; with `view: "heard_from"`, `/mesh/heard-from` |
+| `grid_mesh_packets` | `/mesh/packets` (and `/places` to resolve a location); with `hash`, `/mesh/packets/{hash}`; with `view: "heard_from"`, `/mesh/heard-from`; with `view: "messages"`, `/mesh/messages`; with `view: "reach"`, `/mesh/advert-reach`, or with `node` `/mesh/reach-of` |
 
 **When you add, rename or remove a tool**, update every list of them in the
 same change: `cmd/server/landing/mcp.html` ("What the assistant gets"),

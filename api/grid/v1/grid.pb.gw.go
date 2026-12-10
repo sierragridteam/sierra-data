@@ -946,6 +946,111 @@ func local_request_GridService_GetMeshHeardFrom_0(ctx context.Context, marshaler
 	return msg, metadata, err
 }
 
+var filter_GridService_ListMeshMessages_0 = &utilities.DoubleArray{Encoding: map[string]int{}, Base: []int(nil), Check: []int(nil)}
+
+func request_GridService_ListMeshMessages_0(ctx context.Context, marshaler runtime.Marshaler, client GridServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq ListMeshMessagesRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_ListMeshMessages_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if req.Body != nil {
+		_, _ = io.Copy(io.Discard, req.Body)
+	}
+	msg, err := client.ListMeshMessages(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
+	return msg, metadata, err
+}
+
+func local_request_GridService_ListMeshMessages_0(ctx context.Context, marshaler runtime.Marshaler, server GridServiceServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq ListMeshMessagesRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_ListMeshMessages_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	msg, err := server.ListMeshMessages(ctx, &protoReq)
+	return msg, metadata, err
+}
+
+var filter_GridService_GetMeshAdvertReach_0 = &utilities.DoubleArray{Encoding: map[string]int{}, Base: []int(nil), Check: []int(nil)}
+
+func request_GridService_GetMeshAdvertReach_0(ctx context.Context, marshaler runtime.Marshaler, client GridServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq GetMeshAdvertReachRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_GetMeshAdvertReach_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if req.Body != nil {
+		_, _ = io.Copy(io.Discard, req.Body)
+	}
+	msg, err := client.GetMeshAdvertReach(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
+	return msg, metadata, err
+}
+
+func local_request_GridService_GetMeshAdvertReach_0(ctx context.Context, marshaler runtime.Marshaler, server GridServiceServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq GetMeshAdvertReachRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_GetMeshAdvertReach_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	msg, err := server.GetMeshAdvertReach(ctx, &protoReq)
+	return msg, metadata, err
+}
+
+var filter_GridService_GetMeshReachOf_0 = &utilities.DoubleArray{Encoding: map[string]int{}, Base: []int(nil), Check: []int(nil)}
+
+func request_GridService_GetMeshReachOf_0(ctx context.Context, marshaler runtime.Marshaler, client GridServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq GetMeshReachOfRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_GetMeshReachOf_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if req.Body != nil {
+		_, _ = io.Copy(io.Discard, req.Body)
+	}
+	msg, err := client.GetMeshReachOf(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
+	return msg, metadata, err
+}
+
+func local_request_GridService_GetMeshReachOf_0(ctx context.Context, marshaler runtime.Marshaler, server GridServiceServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq GetMeshReachOfRequest
+		metadata runtime.ServerMetadata
+	)
+	if err := req.ParseForm(); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if err := runtime.PopulateQueryParameters(&protoReq, req.Form, filter_GridService_GetMeshReachOf_0); err != nil {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	msg, err := server.GetMeshReachOf(ctx, &protoReq)
+	return msg, metadata, err
+}
+
 // RegisterGridServiceHandlerServer registers the http handlers for service GridService to "mux".
 // UnaryRPC     :call GridServiceServer directly.
 // StreamingRPC :currently unsupported pending https://github.com/grpc/grpc-go/issues/906.
@@ -1412,6 +1517,66 @@ func RegisterGridServiceHandlerServer(ctx context.Context, mux *runtime.ServeMux
 		}
 		forward_GridService_GetMeshHeardFrom_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
+	mux.Handle(http.MethodGet, pattern_GridService_ListMeshMessages_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		var stream runtime.ServerTransportStream
+		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/grid.v1.GridService/ListMeshMessages", runtime.WithHTTPPathPattern("/api/v1/mesh/messages"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := local_request_GridService_ListMeshMessages_0(annotatedContext, inboundMarshaler, server, req, pathParams)
+		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_ListMeshMessages_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+	mux.Handle(http.MethodGet, pattern_GridService_GetMeshAdvertReach_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		var stream runtime.ServerTransportStream
+		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/grid.v1.GridService/GetMeshAdvertReach", runtime.WithHTTPPathPattern("/api/v1/mesh/advert-reach"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := local_request_GridService_GetMeshAdvertReach_0(annotatedContext, inboundMarshaler, server, req, pathParams)
+		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_GetMeshAdvertReach_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+	mux.Handle(http.MethodGet, pattern_GridService_GetMeshReachOf_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		var stream runtime.ServerTransportStream
+		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/grid.v1.GridService/GetMeshReachOf", runtime.WithHTTPPathPattern("/api/v1/mesh/reach-of"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := local_request_GridService_GetMeshReachOf_0(annotatedContext, inboundMarshaler, server, req, pathParams)
+		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_GetMeshReachOf_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
 
 	return nil
 }
@@ -1843,57 +2008,114 @@ func RegisterGridServiceHandlerClient(ctx context.Context, mux *runtime.ServeMux
 		}
 		forward_GridService_GetMeshHeardFrom_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
+	mux.Handle(http.MethodGet, pattern_GridService_ListMeshMessages_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grid.v1.GridService/ListMeshMessages", runtime.WithHTTPPathPattern("/api/v1/mesh/messages"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_GridService_ListMeshMessages_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_ListMeshMessages_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+	mux.Handle(http.MethodGet, pattern_GridService_GetMeshAdvertReach_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grid.v1.GridService/GetMeshAdvertReach", runtime.WithHTTPPathPattern("/api/v1/mesh/advert-reach"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_GridService_GetMeshAdvertReach_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_GetMeshAdvertReach_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+	mux.Handle(http.MethodGet, pattern_GridService_GetMeshReachOf_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/grid.v1.GridService/GetMeshReachOf", runtime.WithHTTPPathPattern("/api/v1/mesh/reach-of"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_GridService_GetMeshReachOf_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_GridService_GetMeshReachOf_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
 	return nil
 }
 
 var (
-	pattern_GridService_ListEvents_0        = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "events"}, ""))
-	pattern_GridService_GetEvent_0          = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3}, []string{"api", "v1", "events", "id"}, ""))
-	pattern_GridService_GetEventTimeline_0  = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "timeline"}, ""))
-	pattern_GridService_GetEventSamples_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "samples"}, ""))
-	pattern_GridService_ListRelatedEvents_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "related"}, ""))
-	pattern_GridService_GetEventHistory_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "history"}, ""))
-	pattern_GridService_ListHistory_0       = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "history"}, ""))
-	pattern_GridService_Search_0            = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "search"}, ""))
-	pattern_GridService_ListPlaces_0        = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "places"}, ""))
-	pattern_GridService_ResolvePlace_0      = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "places"}, "resolve"))
-	pattern_GridService_GetPlace_0          = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3}, []string{"api", "v1", "places", "place"}, ""))
-	pattern_GridService_GetPlaceSummary_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "places", "place", "summary"}, ""))
-	pattern_GridService_ListScanners_0      = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "scanners"}, ""))
-	pattern_GridService_ListCameras_0       = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "cameras"}, ""))
-	pattern_GridService_GetConditions_0     = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "conditions"}, ""))
-	pattern_GridService_ListSources_0       = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "sources"}, ""))
-	pattern_GridService_GetStats_0          = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "stats"}, ""))
-	pattern_GridService_GetRoadHistory_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "roads", "road", "history"}, ""))
-	pattern_GridService_GetMeshTelemetry_0  = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "telemetry"}, ""))
-	pattern_GridService_GetMeshDelivery_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "delivery"}, ""))
-	pattern_GridService_ListMeshPackets_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "packets"}, ""))
-	pattern_GridService_GetMeshPacket_0     = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "v1", "mesh", "packets", "hash"}, ""))
-	pattern_GridService_GetMeshHeardFrom_0  = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "heard-from"}, ""))
+	pattern_GridService_ListEvents_0         = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "events"}, ""))
+	pattern_GridService_GetEvent_0           = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3}, []string{"api", "v1", "events", "id"}, ""))
+	pattern_GridService_GetEventTimeline_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "timeline"}, ""))
+	pattern_GridService_GetEventSamples_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "samples"}, ""))
+	pattern_GridService_ListRelatedEvents_0  = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "related"}, ""))
+	pattern_GridService_GetEventHistory_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "events", "id", "history"}, ""))
+	pattern_GridService_ListHistory_0        = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "history"}, ""))
+	pattern_GridService_Search_0             = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "search"}, ""))
+	pattern_GridService_ListPlaces_0         = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "places"}, ""))
+	pattern_GridService_ResolvePlace_0       = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "places"}, "resolve"))
+	pattern_GridService_GetPlace_0           = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3}, []string{"api", "v1", "places", "place"}, ""))
+	pattern_GridService_GetPlaceSummary_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "places", "place", "summary"}, ""))
+	pattern_GridService_ListScanners_0       = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "scanners"}, ""))
+	pattern_GridService_ListCameras_0        = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "cameras"}, ""))
+	pattern_GridService_GetConditions_0      = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "conditions"}, ""))
+	pattern_GridService_ListSources_0        = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "sources"}, ""))
+	pattern_GridService_GetStats_0           = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"api", "v1", "stats"}, ""))
+	pattern_GridService_GetRoadHistory_0     = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 1, 0, 4, 1, 5, 3, 2, 4}, []string{"api", "v1", "roads", "road", "history"}, ""))
+	pattern_GridService_GetMeshTelemetry_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "telemetry"}, ""))
+	pattern_GridService_GetMeshDelivery_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "delivery"}, ""))
+	pattern_GridService_ListMeshPackets_0    = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "packets"}, ""))
+	pattern_GridService_GetMeshPacket_0      = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3, 1, 0, 4, 1, 5, 4}, []string{"api", "v1", "mesh", "packets", "hash"}, ""))
+	pattern_GridService_GetMeshHeardFrom_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "heard-from"}, ""))
+	pattern_GridService_ListMeshMessages_0   = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "messages"}, ""))
+	pattern_GridService_GetMeshAdvertReach_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "advert-reach"}, ""))
+	pattern_GridService_GetMeshReachOf_0     = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2, 2, 3}, []string{"api", "v1", "mesh", "reach-of"}, ""))
 )
 
 var (
-	forward_GridService_ListEvents_0        = runtime.ForwardResponseMessage
-	forward_GridService_GetEvent_0          = runtime.ForwardResponseMessage
-	forward_GridService_GetEventTimeline_0  = runtime.ForwardResponseMessage
-	forward_GridService_GetEventSamples_0   = runtime.ForwardResponseMessage
-	forward_GridService_ListRelatedEvents_0 = runtime.ForwardResponseMessage
-	forward_GridService_GetEventHistory_0   = runtime.ForwardResponseMessage
-	forward_GridService_ListHistory_0       = runtime.ForwardResponseMessage
-	forward_GridService_Search_0            = runtime.ForwardResponseMessage
-	forward_GridService_ListPlaces_0        = runtime.ForwardResponseMessage
-	forward_GridService_ResolvePlace_0      = runtime.ForwardResponseMessage
-	forward_GridService_GetPlace_0          = runtime.ForwardResponseMessage
-	forward_GridService_GetPlaceSummary_0   = runtime.ForwardResponseMessage
-	forward_GridService_ListScanners_0      = runtime.ForwardResponseMessage
-	forward_GridService_ListCameras_0       = runtime.ForwardResponseMessage
-	forward_GridService_GetConditions_0     = runtime.ForwardResponseMessage
-	forward_GridService_ListSources_0       = runtime.ForwardResponseMessage
-	forward_GridService_GetStats_0          = runtime.ForwardResponseMessage
-	forward_GridService_GetRoadHistory_0    = runtime.ForwardResponseMessage
-	forward_GridService_GetMeshTelemetry_0  = runtime.ForwardResponseMessage
-	forward_GridService_GetMeshDelivery_0   = runtime.ForwardResponseMessage
-	forward_GridService_ListMeshPackets_0   = runtime.ForwardResponseMessage
-	forward_GridService_GetMeshPacket_0     = runtime.ForwardResponseMessage
-	forward_GridService_GetMeshHeardFrom_0  = runtime.ForwardResponseMessage
+	forward_GridService_ListEvents_0         = runtime.ForwardResponseMessage
+	forward_GridService_GetEvent_0           = runtime.ForwardResponseMessage
+	forward_GridService_GetEventTimeline_0   = runtime.ForwardResponseMessage
+	forward_GridService_GetEventSamples_0    = runtime.ForwardResponseMessage
+	forward_GridService_ListRelatedEvents_0  = runtime.ForwardResponseMessage
+	forward_GridService_GetEventHistory_0    = runtime.ForwardResponseMessage
+	forward_GridService_ListHistory_0        = runtime.ForwardResponseMessage
+	forward_GridService_Search_0             = runtime.ForwardResponseMessage
+	forward_GridService_ListPlaces_0         = runtime.ForwardResponseMessage
+	forward_GridService_ResolvePlace_0       = runtime.ForwardResponseMessage
+	forward_GridService_GetPlace_0           = runtime.ForwardResponseMessage
+	forward_GridService_GetPlaceSummary_0    = runtime.ForwardResponseMessage
+	forward_GridService_ListScanners_0       = runtime.ForwardResponseMessage
+	forward_GridService_ListCameras_0        = runtime.ForwardResponseMessage
+	forward_GridService_GetConditions_0      = runtime.ForwardResponseMessage
+	forward_GridService_ListSources_0        = runtime.ForwardResponseMessage
+	forward_GridService_GetStats_0           = runtime.ForwardResponseMessage
+	forward_GridService_GetRoadHistory_0     = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshTelemetry_0   = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshDelivery_0    = runtime.ForwardResponseMessage
+	forward_GridService_ListMeshPackets_0    = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshPacket_0      = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshHeardFrom_0   = runtime.ForwardResponseMessage
+	forward_GridService_ListMeshMessages_0   = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshAdvertReach_0 = runtime.ForwardResponseMessage
+	forward_GridService_GetMeshReachOf_0     = runtime.ForwardResponseMessage
 )

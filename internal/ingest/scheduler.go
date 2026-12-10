@@ -73,6 +73,14 @@ type MeshMaintenance struct {
 	// rows the tick removes: grid.meshcore.heardForget. Never the retired
 	// ones, whose history stays.
 	HeardForget []string
+	// MessageChannels are the public channels whose stored messages are
+	// kept (grid.meshcore.messageChannels): the tick deletes every message
+	// of any other channel, so an empty list keeps none.
+	// MessageForgetHashes and MessageForgetSenders are the takedowns
+	// (grid.meshcore.messageForget), deleted whatever their channel.
+	MessageChannels      []string
+	MessageForgetHashes  []string
+	MessageForgetSenders []string
 	// SierraNodes are nodes (full public keys) to count as SIERRA's in
 	// the heard packets' origin split besides the ones a monitor reads
 	// (grid.meshcore.sierraNodes; heard_origin.go).
@@ -616,6 +624,16 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 	} else if purged = raw + hourly; purged > 0 {
 		logging.Infow(ctx, "Mesh maintenance: removed the heard-packet record of radios in grid.meshcore.heardForget",
 			"radios", len(s.meshMaint.HeardForget), "rawRows", raw, "hourlyRows", hourly)
+	}
+	// Messages that are not to be kept: a channel taken off the list, a
+	// takedown. Counts only: a line here never names a sender or a text.
+	if n, err := s.store.PurgeMeshMessages(ctx, s.meshMaint.MessageChannels, s.meshMaint.MessageForgetHashes, s.meshMaint.MessageForgetSenders); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: removing public channel messages that are not kept failed", "error", err)
+	} else if n > 0 {
+		logging.Infow(ctx, "Mesh maintenance: removed public channel messages of channels no longer listed or taken down "+
+			"(grid.meshcore.messageChannels, messageForget)", "messages", n,
+			"channelsKept", len(s.meshMaint.MessageChannels),
+			"takedowns", len(s.meshMaint.MessageForgetHashes)+len(s.meshMaint.MessageForgetSenders))
 	}
 	// A floor ahead of the clock (a prune that ran while the clock was
 	// wrong, or rows stamped in the future) means the hours from now to the

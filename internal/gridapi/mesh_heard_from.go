@@ -70,13 +70,42 @@ type heardFromCache struct {
 
 type heardFromEntry struct {
 	at  time.Time // by the service clock
-	res store.MeshHeardFromResult
+	res any
 }
 
 type heardFromFlight struct {
 	ready chan struct{}
-	res   store.MeshHeardFromResult
+	res   any
 	err   error
+}
+
+// cachedSummary is heardFromCache.get for one kind of summary: the routes
+// that run an aggregate under the heard-from slots (heard-from, advert
+// reach, reach of a node) share the cache, each under its own key prefix.
+// A nil cache computes.
+func cachedSummary[T any](ctx context.Context, c *heardFromCache, now time.Time, key string, compute func(context.Context) (T, error)) (T, error) {
+	if c == nil {
+		return compute(ctx)
+	}
+	res, err := c.get(ctx, now, key, func(ctx context.Context) (any, error) { return compute(ctx) })
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return res.(T), nil
+}
+
+// summaryErr maps a summary's failure: no slot is a 503 with Retry-After,
+// the route's deadline a 504.
+func summaryErr(ctx context.Context, err error) error {
+	if errors.Is(err, store.ErrMeshHeardFromBusy) {
+		_ = serverutil.SendHeader(ctx, "retry-after", heardFromRetryAfter)
+		return status.Error(codes.Unavailable, "too many summaries of the packet record are being computed; retry in a few seconds")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
+	}
+	return packetErr(ctx, err)
 }
 
 func newHeardFromCache() *heardFromCache {
@@ -87,7 +116,7 @@ func newHeardFromCache() *heardFromCache {
 // computation. The computation does not belong to the request that started
 // it (that request going away must not fail the others): it runs under its
 // own packetTimeout, and each caller waits no longer than its own context.
-func (c *heardFromCache) get(ctx context.Context, now time.Time, key string, compute func(context.Context) (store.MeshHeardFromResult, error)) (store.MeshHeardFromResult, error) {
+func (c *heardFromCache) get(ctx context.Context, now time.Time, key string, compute func(context.Context) (any, error)) (any, error) {
 	c.mu.Lock()
 	if e := c.done[key]; e != nil && !now.Before(e.at) && now.Sub(e.at) < heardFromTTL {
 		c.mu.Unlock()
@@ -120,7 +149,7 @@ func (c *heardFromCache) get(ctx context.Context, now time.Time, key string, com
 	case <-f.ready:
 		return f.res, f.err
 	case <-ctx.Done():
-		return store.MeshHeardFromResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -191,22 +220,10 @@ func (g *GridServer) GetMeshHeardFrom(ctx context.Context, req *gridv1.GetMeshHe
 	compute := func(ctx context.Context) (store.MeshHeardFromResult, error) {
 		return s.Store.MeshHeardFrom(ctx, keys, from, to, heardFromTop)
 	}
-	var res store.MeshHeardFromResult
-	if s.heardFrom != nil {
-		key := fmt.Sprintf("%d-%d-%s", from.Unix(), to.Unix(), strings.Join(keys, ","))
-		res, err = s.heardFrom.get(ctx, now, key, compute)
-	} else {
-		res, err = compute(ctx)
-	}
-	if errors.Is(err, store.ErrMeshHeardFromBusy) {
-		_ = serverutil.SendHeader(ctx, "retry-after", heardFromRetryAfter)
-		return nil, status.Error(codes.Unavailable, "too many heard-from summaries are being computed; retry in a few seconds")
-	}
+	key := fmt.Sprintf("from-%d-%d-%s", from.Unix(), to.Unix(), strings.Join(keys, ","))
+	res, err := cachedSummary(ctx, s.heardFrom, now, key, compute)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
-		}
-		return nil, packetErr(ctx, err)
+		return nil, summaryErr(ctx, err)
 	}
 	out.From, out.WindowShortened = timestamppb.New(res.From.UTC()), res.Shortened
 	got := append([]store.MeshHeardFromRadio(nil), res.Radios...) // the cached slice is shared: sort a copy

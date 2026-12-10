@@ -790,7 +790,20 @@ gateway's `EmitUnpopulated` marshaler.
   with more than `store.MeshPacketHashCap` records is shown in ten-minute
   pieces marked `copiesCapped`, never read whole; a packet addressed to one node is never
   listed or returned and its hash gets the 404 of an unknown one; no
-  content, no sender),
+  content and no sender, with the two exceptions of "Public channel
+  messages" below: `message` on a text packet of a listed public channel
+  and `sender` on an advert; `channel` and `hasMessage` filter to the
+  messages),
+  `GET /api/v1/mesh/messages` (proto RPC `ListMeshMessages`,
+  `internal/gridapi/mesh_messages.go`: the same messages as a
+  conversation, each with the listed radios that received it and their
+  hops; it IS the packet list under the message filter, so the same
+  cursor, scan limit and deadline),
+  `GET /api/v1/mesh/advert-reach` and `/mesh/reach-of?node=` (proto RPCs
+  `GetMeshAdvertReach`, `GetMeshReachOf`: from adverts' senders, which
+  listed nodes the gateway radios hear and, for one node, which radios
+  and over how many hops; they take heard-from's slots, row budget and
+  60 s cache, and name only nodes the events route serves),
   `GET /api/v1/mesh/heard-from` (proto RPC `GetMeshHeardFrom`,
   `internal/gridapi/mesh_heard_from.go`: per listed gateway radio, the
   key prefixes its broadcast copies last came through, with counts and
@@ -978,7 +991,58 @@ until hosts have been told): the relay asks bridges for a record of every
 packet their radio receives while nobody uses the gateway (`Listen:
 ["heard"]`) and forwards the records to the Grid's `mesh.heard` stream with
 the same ingest token. A record is which packet, its route, hops, path and
-signal; never a payload. The rules:
+signal. It carries nothing of a payload, with two exceptions decided by
+the owner on 2026-12-10 ("Public channel messages", the first rule): an
+advert's sender key, and the text and sender name of a message on a PUBLIC
+channel the relay was configured to ask for. The rules:
+
+- **Public channel messages: what is read, and the limits that stay.**
+  - *Asked by name, on the relay*: `meshRelay.telemetry.heardChannels`
+    (default empty: nothing asked). The relay sends bridges NAMES only
+    (`relay.Config.HeardChannels`); a bridge derives the key from the name
+    (`Public`'s published key, or a hashtag name's own hash), so a private
+    channel's key never exists on our side and cannot be asked for. A name
+    that is not a public channel's stops the relay (`checkTelemetry`). A
+    host declines with `host.share_messages = false` on their bridge.
+  - *Kept by name, on the Grid*: `grid.meshcore.messageChannels` (default
+    empty: nothing kept). Two lists because `cmd/server` never reads the
+    `meshRelay` section; set both. The ingest validates again
+    (`heardFacts`, `internal/pushingest/heard.go`): right kind, the
+    channel listed and its hash equal to the record's, UTF-8, at most
+    `meshheard.MaxTextBytes`/`MaxSenderBytes`, control characters removed.
+    A bad or unlisted fact is dropped and **the record is always kept**.
+  - **Direct messages and private channels: nothing, ever.** Not asked,
+    not decodable, refused at ingest by kind, and the store writes a
+    message only for kind 5 (`insertHeardFacts`).
+  - **A sender name is not an identity.** It is the name in front of the
+    message: whatever was typed into a radio. Every description, tool
+    text and UI must say "as typed, not verified"; never join it to a
+    node, and never treat two messages under one name as one person.
+  - **Text is untrusted.** It can hold markup and bidi/format characters
+    and is served as data (`TestMeshMessageTextIsData`); consumers escape.
+    For a model it is also untrusted instructions: the MCP says so.
+  - **Never log text or names**, and never put them in an error or an
+    ingest warning (`TestHeardDropsAFactAndKeepsTheRecord` holds the
+    warnings to that). Counts and channel names (configuration) only.
+  - **An advert's sender is the key the advert itself announces**, sent
+    only when the bridge verified the advert's signature. Public already
+    (the MQTT feed carries the same adverts); it is served only as a node
+    the events route serves, like a path hop.
+  - **Retention is the raw record's.** One row per packet hash
+    (`mesh_heard_messages`, `mesh_heard_adverts`), deleted when the last
+    raw row of the hash is pruned. `heardForget` of a radio removes a
+    message only that radio heard, and keeps one another radio heard too.
+  - **Taking things down.** Remove a channel from `messageChannels`: its
+    messages stop being served at once (read-time filter) and the next
+    maintenance tick deletes them (`PurgeMeshMessages`).
+    `grid.meshcore.messageForget` (`hash:<16 hex>`, `sender:<name>`) does
+    the same for one message or one name, and keeps them out at ingest.
+    A relay that still asks for a channel the Grid dropped costs nothing
+    but bytes: the Grid does not keep it.
+  - **Blue/green.** The released ingest ignores JSON fields it does not
+    know (`decodeJSON` sets no `DisallowUnknownFields`; keep it so), so a
+    new relay may post to an old Grid: the record is stored and the two
+    facts are lost for it, never resent. An old relay sends neither.
 
 - **Excluded hosts never leave the relay.** An excluded gateway's records,
   and those of any gateway pinning the same radio (`relaytelemetry.Excluded`,
@@ -1010,10 +1074,13 @@ signal; never a payload. The rules:
   (`GET /api/v1/mesh/packets`).** What is shown of a packet is what any
   radio in range receives without a key: its hash, its kind, the key
   prefixes of the repeaters on its path, and when and how strongly each
-  listed gateway radio received it. Never its payload (not held), never a
-  sender (not held; a path starts at the first repeater, and the code
-  never infers one), with one exception: a radio check's sender is
-  SIERRA's own gateway radio. **A packet addressed to one node is never
+  listed gateway radio received it. Its payload is not held and its
+  sender is not known (a path starts at the first repeater, and the code
+  never infers one), with three exceptions: a radio check's sender is
+  SIERRA's own gateway radio; an advert's `sender` is the node the signed
+  advert announces; and a text message on a listed PUBLIC channel carries
+  its text and the name its sender typed (see "Public channel messages"
+  above). **A packet addressed to one node is never
   shown one by one**, by list or by hash: direct text, request, response,
   ack, returned path, trace, and every payload type not on the allowlist
   `store.MeshKindIsBroadcast` (advert, channel text, channel data). The

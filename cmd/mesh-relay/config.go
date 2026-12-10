@@ -50,8 +50,15 @@ func relayConfigFrom(c config.MeshRelayConfig) (meshrelay.Config, error) {
 		// (startTelemetry): a bridge keeps records for a relay that asks.
 		listen = append(listen, meshrelay.ListenHeard)
 	}
+	var heardChannels []string
+	if c.Telemetry.Heard && c.Telemetry.Enabled() {
+		// Public channels' names only (checkTelemetry refused anything
+		// else): asked with the heard records, never without them.
+		heardChannels, _ = c.Telemetry.HeardChannelNames()
+	}
 	return meshrelay.Config{
 		Listen:        listen,
+		HeardChannels: heardChannels,
 		SecretKey:     secretKey,
 		LeaseDuration: c.LeaseDuration, LeaseIdleTimeout: c.LeaseIdleTimeout, LeaseWarning: c.LeaseWarning,
 		MaxLeaseTotal: c.MaxLeaseTotal, HelloTimeout: c.HelloTimeout, PingInterval: c.PingInterval,

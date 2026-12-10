@@ -182,6 +182,20 @@ func TestResponsesHonorFieldPresence(t *testing.T) {
 		}
 	}
 
+	// Public channel messages, and which radios hear a node's adverts.
+	for _, place := range []string{"", "calaveras"} {
+		msgs, err := g.ListMeshMessages(rpcBG(), &gridv1.ListMeshMessagesRequest{Place: place})
+		check("ListMeshMessages "+place, msgs, err)
+		require.NotEmpty(t, msgs.GetMessages())
+		require.NotEmpty(t, msgs.Messages[0].GetReceivers())
+		reach, err := g.GetMeshAdvertReach(rpcBG(), &gridv1.GetMeshAdvertReachRequest{Place: place})
+		check("GetMeshAdvertReach "+place, reach, err)
+		require.NotEmpty(t, reach.GetNodes())
+	}
+	of, err := g.GetMeshReachOf(rpcBG(), &gridv1.GetMeshReachOfRequest{Node: "meshcore:51e2" + strings.Repeat("1", 60)})
+	check("GetMeshReachOf", of, err)
+	require.NotEmpty(t, of.GetRadios())
+
 	// Text search, in each of its response forms.
 	indexSearch(t, s)
 	found, err := g.ListEvents(rpcBG(), &gridv1.ListEventsRequest{Q: "earthquake", Status: allStatuses})
@@ -340,8 +354,16 @@ func seedPresenceFixtures(t *testing.T, s *Service) {
 	require.NoError(t, err)
 	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "b", Seq: 9, From: base.Add(-95 * time.Minute),
 		To: base.Add(-85 * time.Minute), ReceivedAt: base, Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: base.Add(-90*time.Minute + time.Second),
-			Hash: "d8a02454762c254b", Kind: 5, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90}}}})
+			Hash: "d8a02454762c254b", Kind: 5, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90},
+			// A public channel message, and the advert of a node the Grid
+			// serves: a packet's `message` and `sender`, the messages
+			// list, and both reach routes.
+			{Idx: 1, HeardAt: base.Add(-89 * time.Minute), Hash: "e100000000000001", Kind: 5, Route: 1, Hops: 1, HashSize: 2, Path: "51e2", SNR: 5, RSSI: -90,
+				Message: &store.MeshHeardMessage{Channel: "Public", Sender: "Ridge 2", Text: "smoke seen to the north", SentAt: base.Add(-89 * time.Minute)}},
+			{Idx: 2, HeardAt: base.Add(-88 * time.Minute), Hash: "ad00000000000001", Kind: 4, Route: 1, Hops: 0, SNR: 5, RSSI: -90,
+				Sender: "51e2" + strings.Repeat("1", 60)}}}})
 	require.NoError(t, err)
+	s.Cfg.Grid.Meshcore.MessageChannels = []string{"Public"}
 
 	s.Cameras = &fakeCameras{cams: []cwwp2.Camera{camSoulsbyville, camPineGrove}, status: "OK", last: base}
 	s.Census = &fakeCensus{lat: 38.2552, lng: -120.3512, matched: "1 MAIN ST, ARNOLD, CA, 95223"}

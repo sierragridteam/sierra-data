@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -336,6 +337,15 @@ type MeshPacketQuery struct {
 	// (a subset of Receivers). Empty: nothing.
 	Scope []string
 	Limit int
+	// Messages keeps the packets that carry a stored public channel
+	// message of one of MessageChannels (the channels' names), each where
+	// its hash was first heard: the packet whose first copy is within
+	// MeshPacketLate of the message's first record. The same hash heard
+	// again later is another packet, which this filter does not list (the
+	// plain list does). Kinds then only matters when it excludes channel
+	// text, which leaves nothing.
+	Messages        bool
+	MessageChannels []string
 }
 
 // MeshPacketPage is a page of packets, newest first.
@@ -355,6 +365,7 @@ type MeshPacketPage struct {
 // receiver that may be read, or of one), or the radio checks.
 type packetStream struct {
 	checks   bool
+	messages bool // mesh_heard_messages by first record
 	kind     int64
 	receiver string // "" : every receiver of the query
 	cursor   int64  // rows at or before it are still to read
@@ -394,6 +405,12 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 	if len(kinds) == 0 || len(q.Receivers) == 0 || q.Limit <= 0 || !q.From.Before(q.To) || (q.Scope != nil && len(q.Scope) == 0) {
 		return page, nil
 	}
+	if q.Messages {
+		if len(q.MessageChannels) == 0 || !slices.Contains(kinds, meshKindChannelText) {
+			return page, nil
+		}
+		kinds = []int64{meshKindChannelText}
+	}
 	fromMs := q.From.UnixMilli()
 	newest := q.To.UnixMilli() - 1 // the newest FirstHeardAt wanted
 	if q.BeforeMs != 0 && q.BeforeMs < newest {
@@ -410,10 +427,18 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 	// for the checks (a check's packet starts after its send).
 	var streams []*packetStream
 	var slack int64
-	if q.ChecksOnly {
+	// msgAt is each message met: its hash and first record.
+	msgAt := map[string]int64{}
+	switch {
+	case q.Messages:
+		// A message's packet starts at its first record or up to late
+		// after it (a radio that may not be read heard it first).
+		streams = []*packetStream{{messages: true, cursor: newest}}
+		slack = late
+	case q.ChecksOnly:
 		streams = []*packetStream{{checks: true, cursor: newest + early}}
 		slack = late
-	} else {
+	default:
 		// A packet first heard by `newest` has records up to late after it
 		// (a check: early more).
 		top := newest + late + early
@@ -440,6 +465,11 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 			return false
 		case q.ChecksOnly && p.Check == nil, q.NoChecks && p.Check != nil:
 			return false
+		}
+		if q.Messages {
+			if at, ok := msgAt[p.Hash]; !ok || first < at || first > at+late {
+				return false
+			}
 		}
 		ok := false
 		for _, k := range kinds {
@@ -470,6 +500,19 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 	read := func(st *packetStream, limit int) (hashes []string, ats []int64, err error) {
 		var rows *sql.Rows
 		switch {
+		case st.messages && len(q.MessageChannels) == 1:
+			// mesh_heard_messages_channel.
+			rows, err = tx.QueryContext(ctx, `
+				SELECT hash, first_heard_at FROM mesh_heard_messages
+				WHERE channel = $1 AND first_heard_at <= $2 AND first_heard_at >= $3
+				ORDER BY first_heard_at DESC LIMIT $4`, q.MessageChannels[0], st.cursor, fromMs-late, limit)
+		case st.messages:
+			// mesh_heard_messages_first: the channels kept are nearly
+			// every row (the rest are purged within the hour).
+			rows, err = tx.QueryContext(ctx, `
+				SELECT hash, first_heard_at FROM mesh_heard_messages
+				WHERE first_heard_at <= $1 AND first_heard_at >= $2 AND channel = ANY($3)
+				ORDER BY first_heard_at DESC LIMIT $4`, st.cursor, fromMs-late, q.MessageChannels, limit)
 		case st.checks:
 			rows, err = tx.QueryContext(ctx, `
 				SELECT hash, sent_at FROM mesh_checks WHERE sent_at <= $1 AND sent_at >= $2
@@ -559,7 +602,10 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 		scanned += len(hashes)
 		ats = ats[:len(hashes)]
 		var fresh []string
-		for _, h := range hashes {
+		for i, h := range hashes {
+			if st.messages {
+				msgAt[h] = ats[i]
+			}
 			if !seen[h] {
 				seen[h] = true
 				fresh = append(fresh, h)
