@@ -59,6 +59,10 @@ func (s *Server) deliveryTool() tool {
 }
 
 func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interface{}) (map[string]interface{}, error) {
+	view := strings.ToLower(strings.TrimSpace(argStr(args, "view")))
+	if view != "" && view != "heard" && view != "reach" {
+		return nil, fmt.Errorf("view %q: want heard or reach", view)
+	}
 	hours := argInt(args, "hours")
 	if hours <= 0 {
 		hours = 24
@@ -84,14 +88,20 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		return nil, fmt.Errorf("mesh delivery unavailable: %w", err)
 	}
 	// No gateway radio in the place asked for: the places that contain it
-	// may have some. Which one was read is said in the answer.
+	// may have some. Which one was read is said in the answer. The reach
+	// view lists pairs with either end in scope, so there a place is empty
+	// only when it has no pair either: a place whose one radio sends checks
+	// and does not listen is answered as asked, not widened away.
+	nothing := func(b map[string]interface{}) bool {
+		return len(asArray(b["receivers"])) == 0 && (view != "reach" || len(asArray(b["reach"])) == 0)
+	}
 	var widened, readName, readSlug string
 	q0 := q.Get("place")
-	if asked := q0; asked != "" && len(asArray(body["receivers"])) == 0 {
+	if asked := q0; asked != "" && nothing(body) {
 		for _, p := range s.containingPlaces(ctx, asked) {
 			q.Set("place", argStr(p, "slug"))
 			wider, err := s.callAPIJSON(ctx, "/api/v1/mesh/delivery?"+q.Encode())
-			if err != nil || len(asArray(wider["receivers"])) == 0 {
+			if err != nil || nothing(wider) {
 				continue
 			}
 			body = wider
@@ -128,10 +138,6 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 			minListen/60, minCompared),
 		"not_published": "Whether a message sent from one place reaches another (view=reach gives radio checks between pairs of gateway radios, " +
 			"which is less than that), and whether traffic started in the area or passed through.",
-	}
-	view := strings.ToLower(strings.TrimSpace(argStr(args, "view")))
-	if view != "" && view != "heard" && view != "reach" {
-		return nil, fmt.Errorf("view %q: want heard or reach", view)
 	}
 	if widened != "" {
 		out["location_widened"] = widened
@@ -293,7 +299,7 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		out["answer"] = fmt.Sprintf("%d of %d gateway radios that listened in the window have a share heard. Read each as relative to the other "+
 			"receivers; %s", withShare, onRecord, sampleCaveat(thinnest))
 	}
-	reach, reachShares := reachRows(body, now)
+	reach, reachShares, reachUnverified := reachRows(body, now)
 	if view == "reach" {
 		// The reach view: the pairs, and none of the share-heard figures a
 		// reader could take for them.
@@ -310,7 +316,7 @@ func (s *Server) handleMeshDelivery(ctx context.Context, args map[string]interfa
 		if q0 != "" {
 			out["scope"] = fmt.Sprintf("pairs with at least one radio among: %s. in_scope marks a pair with only one end there.", out["scope"])
 		}
-		out["answer"] = reachAnswer(len(asArray(body["reach"])), reachShares)
+		out["answer"] = reachAnswer(len(asArray(body["reach"])), reachShares, reachUnverified)
 	} else {
 		out["radio_checks"] = fmt.Sprintf("%d pairs of gateway radios have radio checks in the window (test messages one sent, and whether the other "+
 			"received them); ask with view=reach. 0 can mean checks are switched off.", len(reach))

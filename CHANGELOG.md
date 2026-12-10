@@ -32,7 +32,16 @@ the sender sent in the window: `sender`, `senderName`, `receiver`,
 `receiverName`, `checks`, `heard`, `missed`, `unknown`, `shareDelivered`
 (`heard / (heard + missed)`, `null` under `minReachChecks` known outcomes),
 `medianHops`, `medianDelayMs` (both `null` when none was heard),
-`lastSentAt`, `senderInScope`, `receiverInScope`. Not bucketed.
+`lastSentAt`, `senderInScope`, `receiverInScope`, `senderUnverified`. Not
+bucketed.
+
+- **`senderUnverified`**: `true` when no radio has ever recorded any of the
+  sender's checks, its own radio included, over at least 8 checks in the
+  last 30 days that some receiver was listening through. A check is found
+  by a packet hash the relay works out; if a radio's firmware builds the
+  packet differently, every receiver reads as having missed everything,
+  exactly as if nobody could hear it. `shareDelivered` is `null` on such
+  rows: show them as unknown, never as 0%.
 
 - **The list is empty today**: checks are off on SIERRA's relay until
   gateway hosts have agreed to their radios transmitting.
@@ -47,7 +56,10 @@ the sender sent in the window: `sender`, `senderName`, `receiver`,
   (a mesh node, not retired, not asked to be left out).
 
 `POST /api/v1/ingest/mesh.check` is the stream behind it, for the mesh
-relay only (`MeshCheckReport` in the spec). The MCP tool
+relay only (`MeshCheckReport` in the spec). `accepted` counts the checks
+stored or already held as reported; a check whose id is already used by
+another packet, or whose packet is already held under another id, is not
+taken and is named in `warnings`. The MCP tool
 `grid_mesh_delivery` takes `view: "reach"`.
 
 ## 2026-12-10 (later: how well gateway radios hear the mesh)

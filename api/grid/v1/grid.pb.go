@@ -6234,7 +6234,7 @@ type MeshDeliveryReach struct {
 	// Checks with no known outcome. Not misses.
 	Unknown int32 `protobuf:"varint,8,opt,name=unknown,proto3" json:"unknown,omitempty"`
 	// `heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is
-	// under `minReachChecks`: unknown, not zero.
+	// under `minReachChecks`, and when `senderUnverified`: unknown, not zero.
 	ShareDelivered *wrapperspb.DoubleValue `protobuf:"bytes,9,opt,name=share_delivered,json=shareDelivered,proto3" json:"share_delivered,omitempty"`
 	// The median number of repeaters the first copy received had crossed,
 	// over the heard checks (0 is heard directly). `null` when none was heard.
@@ -6252,8 +6252,18 @@ type MeshDeliveryReach struct {
 	// Whether the receiver is in the request's `place` scope. `true` without
 	// `place`.
 	ReceiverInScope bool `protobuf:"varint,14,opt,name=receiver_in_scope,json=receiverInScope,proto3" json:"receiver_in_scope,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// `true` when no radio has ever recorded any of this sender's checks,
+	// the sender's own radio included (a repeat of its packet coming back),
+	// over at least 8 checks that some receiver was listening through in the
+	// last 30 days. A check is looked for by a packet hash the relay works
+	// out; if the radio's firmware builds the packet differently, every
+	// receiver reads as having missed every check, exactly as if nobody
+	// could hear the radio. The two cannot be told apart, so `shareDelivered`
+	// is `null` on every row of such a sender and the counts are not a
+	// measurement of reach. One record by anyone clears it.
+	SenderUnverified bool `protobuf:"varint,15,opt,name=sender_unverified,json=senderUnverified,proto3" json:"sender_unverified,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *MeshDeliveryReach) Reset() {
@@ -6380,6 +6390,13 @@ func (x *MeshDeliveryReach) GetSenderInScope() bool {
 func (x *MeshDeliveryReach) GetReceiverInScope() bool {
 	if x != nil {
 		return x.ReceiverInScope
+	}
+	return false
+}
+
+func (x *MeshDeliveryReach) GetSenderUnverified() bool {
+	if x != nil {
+		return x.SenderUnverified
 	}
 	return false
 }
@@ -12875,7 +12892,7 @@ const file_grid_proto_rawDesc = "" +
 	" \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\x129\n" +
 	"\x14min_compared_packets\x18\v \x01(\x05B\a\x92A\x04J\x0220R\x12minComparedPackets\x120\n" +
 	"\x05reach\x18\f \x03(\v2\x1a.grid.v1.MeshDeliveryReachR\x05reach\x120\n" +
-	"\x10min_reach_checks\x18\r \x01(\x05B\x06\x92A\x03J\x013R\x0eminReachChecks\"\xb3\x06\n" +
+	"\x10min_reach_checks\x18\r \x01(\x05B\x06\x92A\x03J\x013R\x0eminReachChecks\"\xe0\x06\n" +
 	"\x11MeshDeliveryReach\x12h\n" +
 	"\x06sender\x18\x01 \x01(\tBP\x92AMJK\"meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71\"R\x06sender\x12\x1f\n" +
 	"\vsender_name\x18\x02 \x01(\tR\n" +
@@ -12895,7 +12912,8 @@ const file_grid_proto_rawDesc = "" +
 	"\flast_sent_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\n" +
 	"lastSentAt\x12&\n" +
 	"\x0fsender_in_scope\x18\r \x01(\bR\rsenderInScope\x12*\n" +
-	"\x11receiver_in_scope\x18\x0e \x01(\bR\x0freceiverInScope\"\x9a\x01\n" +
+	"\x11receiver_in_scope\x18\x0e \x01(\bR\x0freceiverInScope\x12+\n" +
+	"\x11sender_unverified\x18\x0f \x01(\bR\x10senderUnverified\"\x9a\x01\n" +
 	"\x11MeshDeliveryScope\x12A\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.grid.v1.MeshDeliveryScopeKindB\r\x92A\n" +
 	"J\b\"RADIUS\"R\x04kind\x12B\n" +

@@ -26,6 +26,11 @@ const deliveryMinReachChecks = 3
 // in scope or not); a sender is listed by the same rules (a mesh event, not
 // retired, not forgotten) and need not be a receiver. With scoped set, a
 // pair is kept when either radio is inScope.
+//
+// A sender none of whose checks was ever recorded by any radio, its own
+// included (store.MeshCheckUnverifiedSenders), has senderUnverified on its
+// rows and no share: its counts stand, but 0 of N heard is not offered as
+// a measurement.
 func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers map[string]deliveryNode, inScope func(deliveryNode) bool, scoped bool) ([]*gridv1.MeshDeliveryReach, error) {
 	out := []*gridv1.MeshDeliveryReach{}
 	if !from.Before(to) {
@@ -39,6 +44,12 @@ func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers m
 		return out, nil
 	}
 	results, err := s.Store.MeshCheckResultsBetween(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	// Senders whose checks nobody has ever recorded: their pairs get no
+	// share (see MeshDeliveryReach.sender_unverified).
+	unverified, err := s.Store.MeshCheckUnverifiedSenders(ctx, s.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +160,11 @@ func (s *Service) meshReach(ctx context.Context, from, to time.Time, receivers m
 				Unknown:    int32(sent[sk] - t.heard - t.missed),
 				LastSentAt: timestamppb.New(last[sk]), SenderInScope: sIn, ReceiverInScope: rIn,
 			}
-			if known := t.heard + t.missed; known >= deliveryMinReachChecks {
+			if _, bad := unverified[sk]; bad {
+				// "Nobody hears it" and "the packet is not the one looked
+				// for" read the same: no share, and the row says why.
+				row.SenderUnverified = true
+			} else if known := t.heard + t.missed; known >= deliveryMinReachChecks {
 				row.ShareDelivered = wrapperspb.Double(float64(t.heard) / float64(known))
 			}
 			if t.heard > 0 {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -640,11 +641,39 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 	} else if written > 0 {
 		logging.Infow(ctx, "Mesh maintenance: radio check results", "checks", checks, "written", written)
 	}
+	s.logUnverifiedCheckSenders(ctx, now)
 	packets, windows, _, err = s.store.PruneMeshHeard(ctx, cutoff)
 	if err != nil {
 		logging.Errorw(ctx, "Mesh maintenance: pruning heard packets failed", "error", err)
 	}
 	return hours, packets, windows, purged
+}
+
+// logUnverifiedCheckSenders warns, every tick while it lasts, of each radio
+// whose checks no radio has ever recorded, its own included
+// (store.MeshCheckUnverifiedSenders). That is what a hash worked out wrongly
+// looks like (the relay builds the packet the firmware should; a firmware
+// that builds it differently is never matched), and nothing else would
+// notice: the API gives such a sender no share, and this is the line an
+// operator sees. It returns the radios it named.
+func (s *Scheduler) logUnverifiedCheckSenders(ctx context.Context, now time.Time) []string {
+	unverified, err := s.store.MeshCheckUnverifiedSenders(ctx, now)
+	if err != nil {
+		logging.Warnw(ctx, "Mesh maintenance: reading the radio checks' senders failed", "error", err)
+		return nil
+	}
+	radios := make([]string, 0, len(unverified))
+	for radio := range unverified {
+		radios = append(radios, radio)
+	}
+	sort.Strings(radios)
+	for _, radio := range radios {
+		logging.Warnw(ctx, "Mesh maintenance: no radio has ever recorded a check this radio sent, its own included; "+
+			"either nobody hears it or its checks are not the packets looked for (check one by hand against its firmware). "+
+			"Its reach is reported as unverified, not as 0%",
+			"radio", radio[:min(len(radio), 8)], "checksListenedThrough", unverified[radio])
+	}
+	return radios
 }
 
 // logHeardStream reports how the mesh.heard stream is doing. Its health is

@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -332,4 +333,35 @@ func TestMeshMaintenanceComputesCheckResultsBeforeThePrune(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res, 1)
 	assert.Equal(t, store.MeshCheckHeard, res[0].Outcome)
+}
+
+// A radio whose checks nobody records is named by the maintenance tick.
+func TestMeshMaintenanceNamesASenderNobodyHears(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const tx = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	const rx = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	now := start.Add(24 * time.Hour)
+	var checks []store.MeshCheck
+	for i := 0; i < store.MeshCheckSenderMinChecks; i++ {
+		checks = append(checks, store.MeshCheck{ID: fmt.Sprintf("ee%06x", i), Sender: tx, SentAt: start.Add(time.Duration(i+1) * time.Hour),
+			Hash: fmt.Sprintf("ee%014x", i), Channel: "#sierra-test", ReceivedAt: now})
+	}
+	_, err := st.InsertMeshChecks(ctx, checks)
+	require.NoError(t, err)
+	_, _, err = st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: start, To: now, ReceivedAt: now}})
+	require.NoError(t, err)
+	s := NewScheduler(st, SchedulerConfig{MeshMaintenance: MeshMaintenance{Interval: time.Hour, ObservationRetention: time.Hour,
+		RollupRetention: time.Hour, TelemetryRetention: time.Hour, HeardRetention: 7 * 24 * time.Hour}})
+	s.now = func() time.Time { return now }
+	s.safeMeshMaintenance(ctx)
+	assert.Equal(t, []string{tx}, s.logUnverifiedCheckSenders(ctx, now))
+
+	// The receiver's record of one of them arrives: verified.
+	_, _, err = st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "other", Seq: 1, From: checks[2].SentAt, To: checks[2].SentAt.Add(time.Minute),
+		ReceivedAt: now, Packets: []store.MeshHeardPacket{{Idx: 0, HeardAt: checks[2].SentAt.Add(time.Second), Hash: checks[2].Hash, Route: 1, Kind: 5, Hops: 1, SNR: 5, RSSI: -90}}}})
+	require.NoError(t, err)
+	s.safeMeshMaintenance(ctx)
+	assert.Empty(t, s.logUnverifiedCheckSenders(ctx, now))
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dpup/prefab/logging"
+
 	"github.com/sierragridteam/sierra-data/internal/meshcheck"
 	"github.com/sierragridteam/sierra-data/internal/meshheard"
 	"github.com/sierragridteam/sierra-data/internal/store"
@@ -32,7 +34,7 @@ const MeshCheckStream = meshcheck.Stream
 
 // CheckStore is what the mesh.check stream needs (satisfied by *store.Store).
 type CheckStore interface {
-	InsertMeshChecks(ctx context.Context, checks []store.MeshCheck) (int64, error)
+	InsertMeshChecks(ctx context.Context, checks []store.MeshCheck) (store.MeshCheckInsert, error)
 }
 
 // WithMeshChecks enables the mesh.check stream, staging rows in st. It uses
@@ -70,9 +72,15 @@ type checkIn struct {
 
 // ingestCheck validates one mesh.check report and stages it. Storing is
 // idempotent on the check id: `accepted` counts the checks staged or
-// already held, so a report sent twice reads the same. A check with
-// something wrong is skipped with a warning and the rest are taken; a 400
-// is the envelope's or the server's.
+// already held as reported, so a report sent twice reads the same. A check
+// with something wrong is skipped with a warning and the rest are taken; a
+// 400 is the envelope's or the server's.
+//
+// Two things are refused, warned about and NOT counted as accepted: an id
+// that is already held (or given earlier in the report) for another sender
+// or hash, which is two checks claiming one id, and a packet (sender, hash,
+// send time) already held under another id, which is a report replayed
+// under new ids. Either would otherwise count a check twice or hide one.
 func (r *Registry) ingestCheck(ctx context.Context, rep *reporter, body []byte, maxItems int) (accepted int, warnings []string, err error) {
 	if r.checks == nil {
 		return 0, nil, errors.New("mesh.check is not enabled on this server: no store is wired for it")
@@ -95,9 +103,10 @@ func (r *Registry) ingestCheck(ctx context.Context, rep *reporter, body []byte, 
 	if maxAge <= 0 {
 		maxAge = defaultHeardRetention - 24*time.Hour
 	}
-	seen := map[string]bool{}
+	type packet struct{ sender, hash string }
+	seen := map[string]packet{}
 	rows := make([]store.MeshCheck, 0, len(payload.Checks))
-	notTaken := 0
+	notTaken, repeated, conflicts := 0, 0, 0
 	for i, c := range payload.Checks {
 		sender := strings.ToLower(strings.TrimSpace(c.Sender))
 		sent := time.UnixMilli(c.SentAt).UTC()
@@ -126,18 +135,32 @@ func (r *Registry) ingestCheck(ctx context.Context, rep *reporter, body []byte, 
 			notTaken++
 			continue
 		}
-		accepted++
-		if seen[c.ID] {
-			continue // twice in one report: the first stands
+		if first, ok := seen[c.ID]; ok {
+			if first == (packet{sender, c.Hash}) {
+				repeated++ // twice in one report: the first stands
+			} else {
+				conflicts++
+			}
+			continue
 		}
-		seen[c.ID] = true
+		seen[c.ID] = packet{sender, c.Hash}
 		rows = append(rows, store.MeshCheck{ID: c.ID, Sender: sender, SentAt: sent, Hash: c.Hash, Channel: c.Channel, ReceivedAt: now})
 	}
 	if notTaken > 0 {
 		warnings = append(warnings, fmt.Sprintf("%d checks from radios this server does not take dropped", notTaken))
 	}
-	if _, err := r.checks.InsertMeshChecks(ctx, rows); err != nil {
+	res, err := r.checks.InsertMeshChecks(ctx, rows)
+	if err != nil {
 		return 0, warnings, unavailableError{fmt.Errorf("staging mesh checks: %w", err)}
+	}
+	accepted = int(res.Added+res.Same) + repeated
+	if n := conflicts + int(res.IDConflicts); n > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d checks give an id already used by a check of another sender or hash; not taken", n))
+		logging.Warnw(ctx, "Push ingest: mesh.check ids met twice for different packets; not taken", "reporter", rep.cfg.ID, "checks", n)
+	}
+	if res.Replays > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d checks repeat a packet already held under another id; not taken", res.Replays))
+		logging.Warnw(ctx, "Push ingest: mesh.check packets reported again under new ids; not taken", "reporter", rep.cfg.ID, "checks", res.Replays)
 	}
 	// Only the rate limit's clock moves. The reporter's /sources row stays
 	// with its telemetry reports, as for mesh.heard.

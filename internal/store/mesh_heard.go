@@ -490,24 +490,32 @@ func (s *Store) RollupMeshHeard(ctx context.Context, since, floor, now time.Time
 
 // heardFrozenBelow is the first hour the rollup may recompute, given the
 // prune floor (unix seconds; 0 before any prune). It is the hour AFTER the
-// one the floor stands at, once that hour has been computed. The hour at
-// the floor still has its own raw rows, but not its neighbour's: a
+// one the floor stands at, once that hour has been computed whole. The hour
+// at the floor still has its own raw rows, but not its neighbour's: a
 // receiver's copy of a packet from the last minute of the pruned hour is
 // gone, so recomputing would turn a packet it heard into one it missed. It
 // is left as it was computed while the hour before it was still raw, which
-// every hour is on the tick before the prune reaches it. Only an hour at
-// the floor that has no row at all yet (a prune that ran ahead of the
-// rollup: a wrong clock) is still computed, once, from what is left.
+// every hour is on the tick before the prune reaches it.
+//
+// "Computed whole" means a row written by a rollup that began after the
+// hour ended (updated_at is that rollup's clock). A row written while the
+// hour was still in progress holds part of it, and no row at all holds
+// nothing; both happen when a prune runs ahead of the rollup (a wrong
+// clock leaves the floor at the hour in progress). Such an hour goes on
+// being recomputed from what is left until a rollup after its end has
+// written it: partial figures frozen for good would be worse than a
+// neighbour's last minute missing.
 func heardFrozenBelow(ctx context.Context, tx *sql.Tx, prunedBefore int64) (int64, error) {
 	if prunedBefore <= 0 {
 		return 0, nil
 	}
 	hour := prunedBefore / 3600
-	var computed bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE hour = $1)`, hour*3600).Scan(&computed); err != nil {
+	var whole bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mesh_heard_hourly WHERE hour = $1 AND updated_at >= $2)`,
+		hour*3600, (hour+1)*3600).Scan(&whole); err != nil {
 		return 0, fmt.Errorf("store: reading the hour at the heard prune floor: %w", err)
 	}
-	if computed {
+	if whole {
 		return hour + 1, nil
 	}
 	return hour, nil

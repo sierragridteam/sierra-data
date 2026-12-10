@@ -17,10 +17,30 @@
 //   - The message is a fixed prefix and a random id. It names no host,
 //     gateway or place; the node puts its own advertised name in front, as
 //     it does on every channel message.
-//   - The channel is added to the node only into a free slot; a node with
-//     none is skipped. A host's channels are never overwritten.
-//   - Each radio sends at its own minute of the cycle, so two never send in
-//     the same minute.
+//   - The channel is on a host's radio only for the moment of its own
+//     send. Under the one lease the relay finds the channel or writes it
+//     to an empty slot, sends, and writes that slot back to empty if and
+//     only if it wrote it. A host that already has the channel (the same
+//     key) is used and left alone, and so receives the other gateways'
+//     checks as channel messages: its own choice. A node with no empty
+//     slot is skipped. A host's channels are never overwritten. Left on, a
+//     radio would decrypt every other gateway's check into its host's
+//     16-message offline queue and tell the host's app about each.
+//   - A removal that could not be made is owed (Remover): recorded in the
+//     relay's store BEFORE the channel is written, logged, tried again
+//     every minute before anything else, and never cancelled by turning
+//     checks off or excluding the gateway. The radio sends nothing more
+//     until it is paid. That is two writes to the node's flash per check.
+//   - Each radio has its own minute of the cycle, from its key alone: who
+//     else is paired never moves it. Two radios whose keys give the same
+//     minute take turns, one cycle each; nothing is shifted. Whatever the
+//     schedule says, a radio is never asked twice within half a period.
+//   - A send whose answer never came (a timeout, a lease that ended after
+//     the command went out) MAY have been transmitted. It is not reported:
+//     if it did not go out, every listening receiver would be given a miss
+//     that never happened, while a check left out costs one sample and
+//     biases nothing. It is logged as "may have been sent" with its id and
+//     hash, and counts as a send for the half-period rule.
 //
 // The report to the Grid carries the check id, the sending radio's key,
 // the time and the packet's hash. Never the text.
@@ -61,7 +81,8 @@ const (
 	// MaxPerDay bounds the setting: a check is airtime on a shared channel.
 	MaxPerDay = 24
 	// Spacing is the least time between two radios' sends: each radio's
-	// offset is a whole number of these, and no two share one.
+	// offset is a whole number of these, and two radios on the same one
+	// take turns.
 	Spacing = 2 * time.Minute
 	// sendGrace is how late a send may start. A send that could not start
 	// within it (the relay was down, the loop was stuck) is skipped.
@@ -80,6 +101,7 @@ const (
 // *meshrelay.Relay).
 type Sender interface {
 	SendChannelCheck(ctx context.Context, req meshrelay.ChannelCheckRequest) (meshrelay.ChannelCheck, error)
+	RemoveChannel(ctx context.Context, req meshrelay.ChannelRemoveRequest) (meshrelay.ChannelRemoval, error)
 }
 
 // Config configures a Scheduler.
@@ -110,11 +132,16 @@ type Config struct {
 type Scheduler struct {
 	cfg      Config
 	relay    Sender
-	gateways relaytelemetry.Gateways
+	gateways Store
+	// rem holds the durable state (removals owed, slots, last sends) and
+	// pays the removals before each round of sends.
+	rem *Remover
 
-	// started is when Run began: a send due before it is never made, so a
+	// started is when Run began; seen is when each radio was first in the
+	// list. A send due before its radio was seen is never made, so a
 	// restart repeats nothing.
 	started time.Time
+	seen    map[string]time.Time
 	// done is, per radio, the due time of the last send attempted or
 	// skipped.
 	done map[string]time.Time
@@ -151,7 +178,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("channel %q must be a hashtag channel's name (\"#\" and up to %d characters, no spaces)", c.Channel, meshcheck.MaxChannel-1)
 	}
 	if c.PerDay < 0 || c.PerDay > MaxPerDay {
-		return fmt.Errorf("perDay %d must be between 1 and %d", c.PerDay, MaxPerDay)
+		return fmt.Errorf("perDay %d must be between 1 and %d (unset or 0 means the default, %d)", c.PerDay, MaxPerDay, DefaultPerDay)
 	}
 	if c.QuietStart < 0 || c.QuietStart >= 24*60 || c.QuietEnd < 0 || c.QuietEnd >= 24*60 {
 		return errors.New("quiet hours must be times of day")
@@ -160,7 +187,7 @@ func (c Config) Validate() error {
 }
 
 // New builds a Scheduler. cfg must pass Validate.
-func New(cfg Config, relay Sender, gateways relaytelemetry.Gateways) *Scheduler {
+func New(cfg Config, relay Sender, gateways Store) *Scheduler {
 	if cfg.Channel == "" {
 		cfg.Channel = DefaultChannel
 	}
@@ -186,7 +213,8 @@ func New(cfg Config, relay Sender, gateways relaytelemetry.Gateways) *Scheduler 
 			return hex.EncodeToString(b)
 		}
 	}
-	return &Scheduler{cfg: cfg, relay: relay, gateways: gateways, done: map[string]time.Time{}, warned: map[string]bool{}}
+	return &Scheduler{cfg: cfg, relay: relay, gateways: gateways, rem: NewRemover(relay, gateways, cfg.Now),
+		done: map[string]time.Time{}, seen: map[string]time.Time{}, warned: map[string]bool{}}
 }
 
 // Period is the time between one radio's sends.
@@ -226,18 +254,45 @@ func (s *Scheduler) Step(ctx context.Context) {
 		logging.Warnw(ctx, "Relay radio checks: reading the gateway list failed; nothing sent or reported", "error", err)
 		return
 	}
+	// Removals owed come before anything else, for every radio, whatever
+	// the exclusions say.
+	s.rem.Step(ctx, recs)
 	radios := s.radios(recs, now)
-	offsets := Offsets(keys(radios), s.Period())
+	period := s.Period()
+	offsets := Offsets(keys(radios), period)
+	// The radios present on each place, in order: they take turns.
+	sharing := map[time.Duration][]string{}
 	for _, radio := range keys(radios) {
-		due := lastDue(now, offsets[radio], s.Period())
-		if !due.After(s.started) || !due.After(s.done[radio]) {
+		sharing[offsets[radio]] = append(sharing[offsets[radio]], radio)
+	}
+	for _, radio := range keys(radios) {
+		if _, ok := s.seen[radio]; !ok {
+			s.seen[radio] = now
+		}
+		due := lastDue(now, offsets[radio], period)
+		// A send due before the radio was first seen is never made: not
+		// after a restart, and not for a radio paired a few seconds after
+		// its minute (it may share that minute with one that just sent).
+		if !due.After(s.seen[radio]) || !due.After(s.done[radio]) {
 			continue
 		}
 		s.done[radio] = due
+		shared := sharing[offsets[radio]]
 		switch {
 		case now.Sub(due) > sendGrace:
 			logging.Infow(ctx, "Relay radio checks: a send was missed and is not made up", "radio", short(radio), "late", now.Sub(due).String())
 		case s.quiet(due):
+		case shared[turn(due, period, len(shared))] != radio:
+			logging.Infow(ctx, "Relay radio checks: two radios' keys give the same minute; they take turns, and this cycle is the other's",
+				"radio", short(radio), "sharedWith", len(shared)-1)
+		case !s.rem.loaded:
+			// Logged by the Remover: without the saved state nothing is sent.
+		case now.Sub(s.rem.st.Last[radio]) < period/2:
+			logging.Warnw(ctx, "Relay radio checks: this radio was asked to send less than half a period ago; skipped",
+				"radio", short(radio), "last", s.rem.st.Last[radio].UTC().Format(time.RFC3339))
+		case s.rem.owes(radio):
+			logging.Infow(ctx, "Relay radio checks: the check channel is still to be taken off this radio; it sends nothing until then",
+				"radio", short(radio))
 		default:
 			s.send(ctx, radio, radios[radio])
 		}
@@ -294,31 +349,41 @@ func keys(m map[string][]string) []string {
 	return out
 }
 
-// Offsets gives each radio its place in the cycle: a whole number of
-// Spacings into the period, no two radios on the same one. A radio's place
-// comes from its key, so it is the same from run to run; when two keys
-// land on one place, the later key (in order) moves to the next free one.
-// With more radios than places (period / Spacing), the extra ones share,
-// which the settings' bounds rule out below 30 radios at 24 a day.
-func Offsets(radios []string, period time.Duration) map[string]time.Duration {
+// Offset is a radio's place in the cycle: a whole number of Spacings into
+// the period, from its key alone. It is the same from run to run and does
+// not depend on which other radios are paired, so a gateway that is paired,
+// removed or excluded never moves another radio's send within a cycle (a
+// place that moved could put a radio's send time behind it and again ahead
+// of it, and the radio would send twice).
+func Offset(radio string, period time.Duration) time.Duration {
 	slots := int(period / Spacing)
 	if slots < 1 {
 		slots = 1
 	}
-	sorted := append([]string(nil), radios...)
-	sort.Strings(sorted)
-	taken := map[int]bool{}
-	out := make(map[string]time.Duration, len(sorted))
-	for _, r := range sorted {
-		sum := sha256.Sum256([]byte("sierra radio check offset:" + r))
-		slot := int(binary.BigEndian.Uint64(sum[:8]) % uint64(slots))
-		for i := 0; i < slots && taken[slot]; i++ {
-			slot = (slot + 1) % slots
-		}
-		taken[slot] = true
-		out[r] = time.Duration(slot) * Spacing
+	sum := sha256.Sum256([]byte("sierra radio check offset:" + radio))
+	return time.Duration(binary.BigEndian.Uint64(sum[:8])%uint64(slots)) * Spacing
+}
+
+// Offsets is Offset for each radio. Two radios can have the same place
+// (with 10 radios at 4 a day, about one deployment in four has such a
+// pair); they then take turns (turn) and each sends half as often. Nothing
+// is shifted to make room.
+func Offsets(radios []string, period time.Duration) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(radios))
+	for _, r := range radios {
+		out[r] = Offset(r, period)
 	}
 	return out
+}
+
+// turn is whose turn a shared place is at the send time due, among n
+// radios in key order: the cycles are counted from the Unix epoch, so the
+// answer is the same for every radio and across restarts.
+func turn(due time.Time, period time.Duration, n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return int((due.UnixNano() / int64(period)) % int64(n))
 }
 
 // lastDue is the latest send time at or before now for a radio at offset:
@@ -350,14 +415,76 @@ func (s *Scheduler) quiet(at time.Time) bool {
 // that is there. Whatever happens, this send is not tried again.
 func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 	id := s.cfg.NewID()
+	now := s.cfg.Now()
 	for _, gw := range gateways {
+		recorded := false
+		req := meshrelay.ChannelCheckRequest{Gateway: gw, Client: ClientName, Priority: meshrelay.PriorityBackground,
+			Channel: s.cfg.Channel, Text: meshcheck.Text(id), Now: s.cfg.Now,
+			// Before the channel is written to a radio that doesn't have
+			// it, the removal that will be owed is on disk. If it can't be
+			// saved, nothing is written.
+			WillAdd: func(slot int) error {
+				if err := s.rem.record(Owed{Radio: radio, Gateway: gw, Channel: s.cfg.Channel, Slot: slot, Since: now}); err != nil {
+					return err
+				}
+				recorded = true
+				return nil
+			}}
+		if slot, ok := s.rem.st.Slots[radio]; ok {
+			req.SlotHint = &slot
+		}
 		sctx, cancel := context.WithTimeout(ctx, sendTimeout)
-		res, err := s.relay.SendChannelCheck(sctx, meshrelay.ChannelCheckRequest{Gateway: gw, Client: ClientName,
-			Priority: meshrelay.PriorityBackground, Channel: s.cfg.Channel, Text: meshcheck.Text(id)})
+		res, err := s.relay.SendChannelCheck(sctx, req)
 		cancel()
+
+		// The channel first, whatever became of the send. node is the
+		// radio that answered: the one this gateway pins, unless the relay
+		// let through a node it should not have.
+		node := res.Pubkey
+		if node == "" {
+			node = radio
+		}
+		switch {
+		case res.ChannelLeft:
+			// WillAdd recorded it under the pinned radio; it is owed on
+			// the node that was written.
+			s.rem.settle(radio)
+			if err := s.rem.record(Owed{Radio: node, Gateway: gw, Channel: s.cfg.Channel, Slot: res.Slot, Since: now}); err != nil {
+				logging.Errorw(ctx, "Relay radio checks: a removal is owed and could NOT be saved", "radio", short(node), "gateway", gw,
+					"slot", res.Slot, "error", err)
+			}
+			logging.Warnw(ctx, "Relay radio checks: the check channel was written to a radio and could not be taken off again; "+
+				"a removal is owed and is tried before anything else", "radio", short(node), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel)
+		case recorded:
+			s.rem.settle(radio) // written and taken off again, or never written
+		}
+		if node != radio {
+			logging.Warnw(ctx, "Relay radio checks: the gateway's node is not the radio it pins; nothing reported", "radio", short(radio), "gateway", gw)
+			s.saveState(ctx)
+			return
+		}
+		if res.SlotKnown {
+			s.rem.st.Slots[radio] = res.Slot
+		}
+		if res.ChannelAdded {
+			logging.Infow(ctx, "Relay radio checks: wrote the check channel to a radio's empty slot for one send",
+				"radio", short(radio), "gateway", gw, "slot", res.Slot, "channel", s.cfg.Channel, "removed", !res.ChannelLeft)
+		}
+		if err == nil || res.MaybeSent {
+			s.rem.st.Last[radio] = now
+		}
+		s.saveState(ctx)
+
 		var unavailable *meshrelay.UnavailableError
 		switch {
 		case err == nil:
+		case res.MaybeSent:
+			// The command went to the node and no answer came. Not
+			// reported (see the package comment); said, with what to look
+			// for in the heard records.
+			logging.Warnw(ctx, "Relay radio checks: a check may have been sent (the node's answer never came); not reported",
+				"radio", short(radio), "gateway", gw, "check", id, "hash", res.MaybeHash, "at", res.MaybeSentAt.UTC().Format(time.RFC3339), "error", err)
+			return
 		case errors.As(err, &unavailable):
 			// Offline, paused or not this radio's gateway any more: the
 			// radio may be on another gateway that pins it.
@@ -374,23 +501,17 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 			}
 			return
 		case errors.Is(err, meshrelay.ErrLeaseEnded):
-			// Someone took the gateway mid-send. Whether the node sent is
-			// not known, so nothing is reported.
-			logging.Infow(ctx, "Relay radio checks: the gateway was taken during a send; not reported", "radio", short(radio))
+			logging.Infow(ctx, "Relay radio checks: the gateway was taken before the send; nothing was sent", "radio", short(radio))
 			return
 		default:
-			logging.Warnw(ctx, "Relay radio checks: a send failed; not reported", "radio", short(radio), "error", err)
+			logging.Warnw(ctx, "Relay radio checks: a send failed before anything was sent; not reported", "radio", short(radio), "error", err)
 			return
 		}
 		if res.Hash == "" || res.Pubkey != radio {
-			// Not the radio this gateway pins, or no hash to report it by.
 			logging.Warnw(ctx, "Relay radio checks: a send returned no usable result; not reported", "radio", short(radio))
 			return
 		}
 		delete(s.warned, radio)
-		if res.ChannelAdded {
-			logging.Infow(ctx, "Relay radio checks: added the check channel to a node's free slot", "radio", short(radio), "channel", s.cfg.Channel)
-		}
 		s.mu.Lock()
 		s.pending = append(s.pending, Check{ID: id, Sender: radio, SentAt: res.SentAt.UnixMilli(), Hash: res.Hash, Channel: s.cfg.Channel})
 		if over := len(s.pending) - maxPending; over > 0 {
@@ -402,6 +523,15 @@ func (s *Scheduler) send(ctx context.Context, radio string, gateways []string) {
 		return
 	}
 }
+
+func (s *Scheduler) saveState(ctx context.Context) {
+	if err := s.rem.save(); err != nil {
+		logging.Warnw(ctx, "Relay radio checks: saving the state failed", "error", err)
+	}
+}
+
+// Owed returns the removals owed.
+func (s *Scheduler) Owed() []Owed { return s.rem.Owed() }
 
 // Pending returns the checks waiting to be reported.
 func (s *Scheduler) Pending() []Check {

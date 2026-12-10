@@ -257,8 +257,10 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 			return fmt.Errorf("meshRelay.telemetry.checks: %w", err)
 		}
 		if !t.Heard {
-			logging.Warn(ctx, "Relay radio checks are on but meshRelay.telemetry.heard is off: "+
-				"checks will be sent and nothing will record whether they arrive")
+			// Not a warning: it would transmit from hosts' radios, and
+			// write to them, to measure nothing.
+			return errors.New("meshRelay.telemetry.checks.enabled needs meshRelay.telemetry.heard: " +
+				"checks would be sent from hosts' radios and nothing would record whether they arrive")
 		}
 	}
 	if !t.Enabled() {
@@ -301,9 +303,56 @@ func checksConfigFrom(t config.MeshRelayTelemetryConfig) (relaychecks.Config, er
 	return out, nil
 }
 
+// buildChecks decides what runs for radio checks. On (and the telemetry
+// has somewhere to report to): the scheduler, which also pays the removals
+// owed. Otherwise NO scheduler exists, so nothing can transmit, and only a
+// remover is built: a check channel left on a host's radio by an earlier
+// run is still taken off at the next lease, whatever the settings now say.
+func buildChecks(t config.MeshRelayTelemetryConfig, relay relaychecks.Sender, st relaychecks.Store) (*relaychecks.Scheduler, *relaychecks.Remover) {
+	if t.Checks.Enabled && t.Enabled() {
+		// Validated at startup (checkTelemetry).
+		if cc, err := checksConfigFrom(t); err == nil && cc.Validate() == nil && t.Heard {
+			return relaychecks.New(cc, relay, st), nil
+		}
+	}
+	return nil, relaychecks.NewRemover(relay, st, nil)
+}
+
+// startRemover pays the check-channel removals owed, for a relay that runs
+// no checks scheduler. It returns at once when nothing is owed.
+func (a *relayApp) startRemover(rem *relaychecks.Remover) (stop context.CancelFunc, done chan struct{}) {
+	ctx, cancel := context.WithCancel(a.ctx)
+	d := make(chan struct{})
+	go func() {
+		defer close(d)
+		defer func() {
+			if r := recover(); r != nil {
+				logging.Errorw(a.ctx, "Relay check-channel remover panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
+		rem.Run(ctx)
+	}()
+	return cancel, d
+}
+
+// checkStore is the relay's store as the telemetry workers use it.
+type checkStore interface {
+	relaytelemetry.Gateways
+	relaychecks.Store
+}
+
 // startTelemetry starts the poller when it is configured.
-func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gateways) {
+func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st checkStore) {
 	if !a.telemetry.Enabled() {
+		// No poller; a check channel still owed a removal is taken off all
+		// the same. It reads relay.db and leases gateways, so it is stopped
+		// where the poller would be.
+		if _, rem := buildChecks(a.telemetry, relay, st); rem != nil {
+			stop, done := a.startRemover(rem)
+			a.mu.Lock()
+			a.pollStop, a.pollDone = stop, done
+			a.mu.Unlock()
+		}
 		return
 	}
 	var reps relaytelemetry.Repeaters
@@ -331,13 +380,7 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 	if l.push != nil || l.heard != nil {
 		relay.SetListener(l)
 	}
-	var checks *relaychecks.Scheduler
-	if a.telemetry.Checks.Enabled {
-		// Validated at startup (checkTelemetry).
-		if cc, err := checksConfigFrom(a.telemetry); err == nil {
-			checks = relaychecks.New(cc, relay, st)
-		}
-	}
+	checks, remover := buildChecks(a.telemetry, relay, st)
 	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
@@ -359,6 +402,18 @@ func (a *relayApp) startTelemetry(relay *meshrelay.Relay, st relaytelemetry.Gate
 				}
 			}()
 			l.heard.Run(ctx)
+		}()
+	}
+	if remover != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					logging.Errorw(a.ctx, "Relay check-channel remover panicked; stopped", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			remover.Run(ctx)
 		}()
 	}
 	if checks != nil {

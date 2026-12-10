@@ -18,9 +18,10 @@ const SchemaVersion = 1
 const (
 	// MaxChecks bounds one report.
 	MaxChecks = 200
-	// IDBytes is how many random bytes a check id is made of; on the wire
-	// and in the message it is their lowercase hex.
-	IDBytes = 4
+	// IDBytes is how many random bytes the relay makes a check id of (64
+	// bits: an id met twice by chance is then not a thing to plan for); on
+	// the wire and in the message it is their lowercase hex.
+	IDBytes = 8
 	// TextPrefix starts every check message; the check id follows it. The
 	// text names no host, gateway or place.
 	TextPrefix = "sierra check "

@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,4 +167,99 @@ func TestChecksConfig(t *testing.T) {
 		c.Checks.Enabled = false
 		assert.NoError(t, checkTelemetry(testCtx(), c), name)
 	}
+}
+
+// Checks on with the heard record off would transmit from hosts' radios,
+// and write to them, to measure nothing: the relay does not start.
+func TestChecksNeedTheHeardRecord(t *testing.T) {
+	c := config.MeshRelayTelemetryConfig{GridURL: "https://data.sierragridteam.org", IngestToken: "x",
+		Checks: config.MeshRelayChecksConfig{Enabled: true}}
+	err := checkTelemetry(testCtx(), c)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "meshRelay.telemetry.checks.enabled needs meshRelay.telemetry.heard")
+	c.Heard = true
+	require.NoError(t, checkTelemetry(testCtx(), c))
+	// Off, heard off is nobody's business.
+	c.Heard, c.Checks.Enabled = false, false
+	require.NoError(t, checkTelemetry(testCtx(), c))
+
+	// perDay: unset is the default; a bad value says what is allowed.
+	c.Heard, c.Checks = true, config.MeshRelayChecksConfig{Enabled: true, PerDay: 0}
+	require.NoError(t, checkTelemetry(testCtx(), c))
+	c.Checks.PerDay = 30
+	assert.ErrorContains(t, checkTelemetry(testCtx(), c), "meshRelay.telemetry.checks: perDay 30 must be between 1 and 24 (unset or 0 means the default, 4)")
+}
+
+type noRelay struct{}
+
+func (noRelay) SendChannelCheck(context.Context, meshrelay.ChannelCheckRequest) (meshrelay.ChannelCheck, error) {
+	panic("a check was sent")
+}
+
+func (noRelay) RemoveChannel(context.Context, meshrelay.ChannelRemoveRequest) (meshrelay.ChannelRemoval, error) {
+	panic("a removal was asked for")
+}
+
+type noStore struct{}
+
+func (noStore) Gateways() ([]*meshrelay.GatewayRecord, error) { return nil, nil }
+func (noStore) Setting(string) ([]byte, error)                { return nil, meshrelay.ErrNotFound }
+func (noStore) SetSetting(string, []byte) error               { return nil }
+
+// With checks off no scheduler exists at all, so nothing can transmit; what
+// is built instead only takes off a channel an earlier run left on a radio,
+// and with nothing owed it returns at once.
+func TestNoChecksSchedulerWhenOff(t *testing.T) {
+	base := config.MeshRelayTelemetryConfig{Heard: true, GridURL: "https://data.sierragridteam.org", IngestToken: "x"}
+	sched, rem := buildChecks(base, noRelay{}, noStore{})
+	assert.Nil(t, sched, "checks are off")
+	require.NotNil(t, rem)
+	done := make(chan struct{})
+	go func() { rem.Run(testCtx()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the remover did not return with nothing owed")
+	}
+
+	on := base
+	on.Checks.Enabled = true
+	sched, rem = buildChecks(on, noRelay{}, noStore{})
+	assert.NotNil(t, sched)
+	assert.Nil(t, rem, "the scheduler pays the removals itself")
+
+	// On, with nowhere to report to or no heard record: no scheduler either.
+	for name, c := range map[string]config.MeshRelayTelemetryConfig{
+		"no token": {Heard: true, GridURL: "https://data.sierragridteam.org", Checks: config.MeshRelayChecksConfig{Enabled: true}},
+		"no heard": {GridURL: "https://data.sierragridteam.org", IngestToken: "x", Checks: config.MeshRelayChecksConfig{Enabled: true}},
+	} {
+		sched, rem = buildChecks(c, noRelay{}, noStore{})
+		assert.Nil(t, sched, name)
+		assert.NotNil(t, rem, name)
+	}
+}
+
+// The shipped configuration: radio checks are off, and so is the heard
+// record they need.
+func TestShippedConfigKeepsRadioChecksOff(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "prefab.yaml"))
+	require.NoError(t, err)
+	var doc struct {
+		MeshRelay struct {
+			Telemetry struct {
+				Heard  *bool `yaml:"heard"`
+				Checks struct {
+					Enabled *bool  `yaml:"enabled"`
+					Channel string `yaml:"channel"`
+					PerDay  int    `yaml:"perDay"`
+				} `yaml:"checks"`
+			} `yaml:"telemetry"`
+		} `yaml:"meshRelay"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	c := doc.MeshRelay.Telemetry.Checks
+	require.NotNil(t, c.Enabled, "meshRelay.telemetry.checks.enabled is written out")
+	assert.False(t, *c.Enabled, "radio checks ship off: they transmit from hosts' radios")
+	assert.Equal(t, "#sierra-test", c.Channel)
+	assert.Equal(t, 4, c.PerDay)
 }

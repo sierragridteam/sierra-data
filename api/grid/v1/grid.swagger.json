@@ -3328,7 +3328,7 @@
           "type": "number",
           "format": "double",
           "example": 0.857,
-          "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`: unknown, not zero."
+          "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderUnverified`: unknown, not zero."
         },
         "medianHops": {
           "type": "number",
@@ -3354,6 +3354,10 @@
         "receiverInScope": {
           "type": "boolean",
           "description": "Whether the receiver is in the request's `place` scope. `true` without\n`place`."
+        },
+        "senderUnverified": {
+          "type": "boolean",
+          "description": "`true` when no radio has ever recorded any of this sender's checks,\nthe sender's own radio included (a repeat of its packet coming back),\nover at least 8 checks that some receiver was listening through in the\nlast 30 days. A check is looked for by a packet hash the relay works\nout; if the radio's firmware builds the packet differently, every\nreceiver reads as having missed every check, exactly as if nobody\ncould hear the radio. The two cannot be told apart, so `shareDelivered`\nis `null` on every row of such a sender and the counts are not a\nmeasurement of reach. One record by anyone clears it."
         }
       },
       "description": "MeshDeliveryReach is what one gateway radio received of the radio checks\nanother sent: short test messages on a hashtag channel, a few a day, sent\nthrough the mesh like any channel message. Unlike `shareHeard`, this is a\nshare of what was SENT: the Grid knows each check went out.\n\nRead it narrowly. A check is one message, on whatever path the mesh gave\nit, at one moment; a missed check is that message not arriving, not a\nbroken link, and with a few checks a day a pair has few to go on.\nA check counts as `missed` only when the receiver was listening from the\nsend until a minute after it and lost no record then. Otherwise it is\n`unknown`: the receiver was not listening (someone was using the gateway,\nit was offline), its record of that time is incomplete, or its record has\nnot reached the Grid yet. Unknown is never \"not delivered\". The direction\nmatters: A reaching B says nothing of B reaching A.",

@@ -715,16 +715,21 @@ them: the bridge lets go of a message once the relay has it.
   past it); and one that arrives between the tick that last rolled its hour
   up and the tick that prunes it is counted only if that tick's rollup
   succeeds. The prune never deletes an hourly row.
-- **The hour AT the floor is frozen too, once it has a row**
+- **The hour AT the floor is frozen too, once it has been computed whole**
   (`heardFrozenBelow`). It still has its own raw rows but not its
   neighbour's, and a share counts a receiver's copy of a packet up to 60 s
   into the next or the previous hour: recomputed without the pruned hour's
   last minute, a packet heard at 08:59:55 here and 09:00:10 there turned
   into a miss at 09:00. So the first hour above a prune is left as it was
   last computed while the hour before it was raw (every tick rolls up
-  before it prunes). Only when that hour has no row at all (a prune that
-  ran ahead of the rollup, i.e. a wrong clock) is it computed, once, from
-  what is left. A record that arrives for it later is not counted.
+  before it prunes). "Whole" means a row written by a rollup that began
+  after the hour ended (`updated_at >= hour end`). A prune that ran ahead
+  of the rollup (a wrong clock) leaves the floor at the hour in progress,
+  whose row, if any, holds only its first minutes: freezing on "has a row"
+  kept those partial figures for good. Such an hour goes on being
+  recomputed from what is left until a rollup after its end has written
+  it, and is frozen from then on; a neighbour's last minute missing is the
+  lesser error. A record that arrives for it after that is not counted.
 - **The floor cannot run far ahead, and nothing lowers it.** A prune given a
   cutoff past all the data (one tick with the clock weeks ahead) deletes the
   data, which is accepted, but caps the cutoff at an hour past the newest
@@ -772,7 +777,7 @@ them: the bridge lets go of a message once the relay has it.
   events in one read. It relies on the rule above: a missing row is
   unknown, so it never fills one in. The raw tables are read by nothing but the rollup.
 
-### Radio checks (`mesh_checks`, `mesh_check_results`, migration 0011, `mesh_checks.go`)
+### Radio checks (`mesh_checks`, `mesh_check_results`, migrations 0011 and 0012, `mesh_checks.go`)
 
 A check is a test message a gateway radio sent (the `mesh.check` ingest
 stream stages it, like `mesh.heard`): id, sending radio's key, send time
@@ -799,8 +804,44 @@ day per radio.
   is why results stay as they were once the raw rows are gone. The cost: a
   result written as MISSED stays MISSED if a later stretch shows the
   receiver lost records then.
-- **Idempotent**: `InsertMeshChecks` is `ON CONFLICT (id) DO NOTHING`, and
-  recomputing writes nothing when nothing rose.
+- **Idempotent, and a packet is held once**: `InsertMeshChecks` is
+  `ON CONFLICT DO NOTHING` over the id AND the unique
+  `(sender, hash, sent_at)`, and says what each refused check was
+  (`MeshCheckInsert`): the same check again (`Same`), an id already held
+  for another sender or hash (`IDConflicts`), or a packet already held
+  under another id (`Replays`, a report replayed with new ids). The ingest
+  counts only new and same as accepted and warns of the other two. What is
+  held is never changed.
+- **The compute is a fixed number of statements a tick** and writes only
+  results that are new or raised: one read of the unsettled checks, one of
+  the windows, one join for every check's copies (`mesh_heard_hash`), one
+  of the results held, two batched upserts. It was one query and one upsert
+  per check and receiver: 14 s a tick at 30 radios and 24 a day (5,040
+  checks), now about 50 ms with nothing new and under a second for the
+  first run.
+- **`settled`**: a check no outcome of which can change is skipped. That is
+  one sent less than a minute above the prune floor (its raw record is no
+  longer whole), or one older than 10 minutes that every receiver heard. A
+  MISSED or UNKNOWN can still rise while the raw rows exist, so those
+  stay unsettled until the floor passes them. The one thing a settled
+  all-heard check cannot get is a row for a radio whose first record of
+  that time arrives later.
+- **`echoed`: the sender's own radio recorded a repeat of its packet.**
+  Never a result and never published as reach (it says nothing of a path),
+  but kept: it is evidence that the hash the relay worked out is the hash
+  of the packet that went out.
+- **A sender nobody has ever heard is unverified, not 0%**
+  (`MeshCheckUnverifiedSenders`). The check is looked for by a hash the
+  relay computes from what the firmware should build; a firmware that
+  builds the packet differently reads as every receiver missing every
+  check, exactly like a radio nobody can hear. So a sender with at least 8
+  checks in the last 30 days that some receiver was listening through
+  (`MeshCheckSenderMinChecks`), none recorded by anyone and none echoed, is
+  reported apart: the API gives its rows `senderUnverified` and no share,
+  the MCP says the misses are not evidence, and the maintenance tick warns
+  every time (`logUnverifiedCheckSenders`). One record by anyone clears
+  it. Under 8 such checks nothing is flagged (and a share needs 3 known
+  outcomes), so a new sender's first few checks can still read as 0%.
 - **A forgotten radio's checks go with its record**
   (`PurgeMeshHeardReceivers`): the checks it sent with every receiver's
   result of them, and its own results as a receiver. A retired radio keeps

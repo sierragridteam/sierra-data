@@ -5634,7 +5634,7 @@
         "type": "object"
       },
       "MeshCheckReport": {
-        "description": "`mesh.check` (schema_version 1): the radio checks the mesh relay\nsent (no other reporter is granted the stream). A check is a short\ntest message a gateway's radio transmitted on a hashtag channel;\nthe report says that it went out, when, and the packet's hash, so\nthat the Grid can look for it in what the other gateway radios\nrecorded (`mesh.heard`). The message's text is not part of the\nreport. The sender is its radio's public key; no gateway is named.\n\nStoring is idempotent on `id`: a check sent again stores nothing\nnew and the first copy stands, so a retry is always safe. A check\nwith something wrong (an id, key or hash that is not hex, a\n`sent_at` in the future or older than the heard record is kept) is\nskipped with a warning and the rest are stored; a well-formed\nreport is answered `202` even when every check was skipped. A\n`400` is the envelope or the server. More than 200 checks is a\n`413`. When the report could not be stored the answer is `503`\nwith `Retry-After`: keep it and send it again. The results are\npublished as `reach` on `GET /api/v1/mesh/delivery`.\n",
+        "description": "`mesh.check` (schema_version 1): the radio checks the mesh relay\nsent (no other reporter is granted the stream). A check is a short\ntest message a gateway's radio transmitted on a hashtag channel;\nthe report says that it went out, when, and the packet's hash, so\nthat the Grid can look for it in what the other gateway radios\nrecorded (`mesh.heard`). The message's text is not part of the\nreport. The sender is its radio's public key; no gateway is named.\n\nStoring is idempotent on `id`: a check sent again stores nothing\nnew and the first copy stands, so a retry is always safe. Two\nthings are not taken, are named in `warnings` and are not counted\nin `accepted`: an `id` already used by a check of another sender\nor hash, and a packet (`sender`, `hash`, `sent_at`) already held\nunder another `id`. Make ids of 64 random bits. A check\nwith something wrong (an id, key or hash that is not hex, a\n`sent_at` in the future or older than the heard record is kept) is\nskipped with a warning and the rest are stored; a well-formed\nreport is answered `202` even when every check was skipped. A\n`400` is the envelope or the server. More than 200 checks is a\n`413`. When the report could not be stored the answer is `503`\nwith `Retry-After`: keep it and send it again. The results are\npublished as `reach` on `GET /api/v1/mesh/delivery`.\n",
         "properties": {
           "checks": {
             "items": {
@@ -8862,8 +8862,12 @@
             "description": "Its node's advertised name. Never a gateway's name.",
             "type": "string"
           },
+          "senderUnverified": {
+            "description": "`true` when no radio has ever recorded any of this sender's checks,\nthe sender's own radio included (a repeat of its packet coming back),\nover at least 8 checks that some receiver was listening through in the\nlast 30 days. A check is looked for by a packet hash the relay works\nout; if the radio's firmware builds the packet differently, every\nreceiver reads as having missed every check, exactly as if nobody\ncould hear the radio. The two cannot be told apart, so `shareDelivered`\nis `null` on every row of such a sender and the counts are not a\nmeasurement of reach. One record by anyone clears it.",
+            "type": "boolean"
+          },
           "shareDelivered": {
-            "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`: unknown, not zero.",
+            "description": "`heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is\nunder `minReachChecks`, and when `senderUnverified`: unknown, not zero.",
             "example": 0.857,
             "format": "double",
             "nullable": true,
@@ -8889,6 +8893,7 @@
           "sender",
           "senderInScope",
           "senderName",
+          "senderUnverified",
           "shareDelivered",
           "unknown"
         ],

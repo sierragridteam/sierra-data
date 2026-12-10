@@ -2617,7 +2617,7 @@ message MeshDeliveryReach {
   // Checks with no known outcome. Not misses.
   int32 unknown = 8 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "1"}];
   // `heard / (heard + missed)`, 0 to 1. `null` when `heard + missed` is
-  // under `minReachChecks`: unknown, not zero.
+  // under `minReachChecks`, and when `senderUnverified`: unknown, not zero.
   google.protobuf.DoubleValue share_delivered = 9 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "0.857"}];
   // The median number of repeaters the first copy received had crossed,
   // over the heard checks (0 is heard directly). `null` when none was heard.
@@ -2635,6 +2635,16 @@ message MeshDeliveryReach {
   // Whether the receiver is in the request's `place` scope. `true` without
   // `place`.
   bool receiver_in_scope = 14;
+  // `true` when no radio has ever recorded any of this sender's checks,
+  // the sender's own radio included (a repeat of its packet coming back),
+  // over at least 8 checks that some receiver was listening through in the
+  // last 30 days. A check is looked for by a packet hash the relay works
+  // out; if the radio's firmware builds the packet differently, every
+  // receiver reads as having missed every check, exactly as if nobody
+  // could hear the radio. The two cannot be told apart, so `shareDelivered`
+  // is `null` on every row of such a sender and the counts are not a
+  // measurement of reach. One record by anyone clears it.
+  bool sender_unverified = 15;
 }
 
 // MeshDeliveryScope says which receivers a request's `place` kept.

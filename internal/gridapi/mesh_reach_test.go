@@ -155,3 +155,53 @@ func TestMeshDeliveryReach(t *testing.T) {
 	assert.Empty(t, d.GetReach())
 	assert.NotNil(t, d.Reach)
 }
+
+// A sender none of whose checks any radio has ever recorded has no share on
+// any of its rows, however many "misses" it has, and the row says why. One
+// record of one check by anyone clears it, and the misses count again.
+func TestMeshDeliveryReachSenderUnverified(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	s.Cfg.Grid.Meshcore.Enabled = true
+	dlvNode(t, s, dlvA, "Gateway A")
+	dlvNode(t, s, dlvB, "Gateway B")
+	dlvNodeAt(t, s, dlvE, "Gateway E", pointGeom(41.5, -123.5))
+	h := base.Add(-3 * time.Hour)
+	hash := func(n int) string { return "e" + string(rune('0'+n)) + "00000000000000" }
+	win := func(rx, boot string, pk ...store.MeshHeardPacket) store.MeshHeardWindow {
+		return store.MeshHeardWindow{Receiver: rx, Boot: boot, Seq: 1, From: h, To: h.Add(time.Hour), ReceivedAt: base, Packets: pk}
+	}
+	dlvRoll(t, s, base, win(dlvA, "b"), win(dlvB, "b"), win(dlvE, "b"))
+	var checks []store.MeshCheck
+	for n := 0; n < store.MeshCheckSenderMinChecks; n++ {
+		checks = append(checks, store.MeshCheck{ID: "000000f" + string(rune('0'+n)), Sender: dlvA, SentAt: h.Add(time.Duration(5*n+5) * time.Minute),
+			Hash: hash(n), Channel: "#sierra-test", ReceivedAt: base})
+	}
+	_, err := s.Store.InsertMeshChecks(ctx, checks)
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
+	g := NewGridServer(s)
+	d, err := g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
+	require.NoError(t, err)
+	for _, rx := range []string{dlvB, dlvE} {
+		r := reachPair(t, d, dlvA, rx)
+		assert.True(t, r.GetSenderUnverified())
+		assert.EqualValues(t, 8, r.GetMissed(), "the counts stand")
+		assert.Nil(t, r.ShareDelivered, "eight misses from a sender nobody has ever heard are not 0% delivered")
+	}
+
+	// E's record of one check arrives.
+	_, _, err = s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{win(dlvE, "other",
+		store.MeshHeardPacket{HeardAt: checks[3].SentAt.Add(time.Second), Hash: hash(3), Kind: 5, Route: 1, Hops: 2, SNR: 5, RSSI: -90})})
+	require.NoError(t, err)
+	_, _, err = s.Store.ComputeMeshCheckResults(ctx, base)
+	require.NoError(t, err)
+	d, err = g.GetMeshDelivery(rpcBG(), &gridv1.GetMeshDeliveryRequest{Bucket: bktWindow})
+	require.NoError(t, err)
+	ab := reachPair(t, d, dlvA, dlvB)
+	assert.False(t, ab.GetSenderUnverified())
+	require.NotNil(t, ab.ShareDelivered, "its packets are the ones looked for: B's misses are misses")
+	assert.Zero(t, ab.GetShareDelivered().GetValue())
+	assert.InDelta(t, 0.125, reachPair(t, d, dlvA, dlvE).GetShareDelivered().GetValue(), 1e-9)
+}

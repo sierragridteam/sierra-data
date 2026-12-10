@@ -1030,33 +1030,74 @@ sending radio's key, time, packet hash, never the text. The Grid matches the
 hash with what the other radios recorded (`mesh.heard`, so checks without
 `heard` measure nothing) and publishes `reach` on `GET /api/v1/mesh/delivery`.
 This is the one thing the relay does that transmits from a host's radio on
-a schedule and writes to a host's node (a channel slot). The rules:
+a schedule and writes to a host's node (a channel slot, for the moment of
+the send). Enabled without `heard` is a startup error. The rules:
 
 - **Background priority, and no catching up.** `Relay.SendChannelCheck`
   takes a background lease: a gateway in use is `ErrBusy`, a paused or
   offline one an `UnavailableError`, and that send is skipped. A send is
   tried once, within a minute of when it is due; one due before the
-  scheduler started or that the loop reached late is skipped too. So a
-  restart, an outage or a long lease never ends in a burst.
+  scheduler first saw the radio (a restart, a gateway just paired) or that
+  the loop reached late is skipped too. So a restart, an outage or a long
+  lease never ends in a burst.
 - **Exclusions are the poller's** (`relaytelemetry.Excluded`): an excluded
   gateway never sends, through any gateway pinning its radio, and a check
   its radio sent before it was excluded is dropped before the next report.
   The gateway list is read every step; if it cannot be read nothing is sent
   or reported.
-- **One radio, one minute.** Sends are spread over the day: each radio has
-  an offset into the cycle (24 h / `perDay`), a whole number of 2-minute
-  places taken from its key, and no two radios share a place (`Offsets`).
-- **The text names nobody**: `sierra check <8 hex>`. The node puts its own
-  advertised name in front, as on any channel message; the hashtag
-  channel's key derives from its name, so anyone can read it.
-- **A host's channels are never overwritten.** The channel goes into the
-  node's first empty slot and stays; a node with none sends no checks
-  (logged once).
-- **Only a send that returned is reported.** The packet hash is computed
-  by the relay (the node answers a send with OK only), and it is empty on
-  every error: a lease taken mid-send (`ErrLeaseEnded`) reports nothing,
-  because whether the node transmitted is not known.
-- **Airtime** (from the LoRa formula, not measured): about 55 bytes, 0.2 s
+- **A radio's minute comes from its key alone** (`Offset`): a whole number
+  of 2-minute places into the cycle (24 h / `perDay`), the same whoever
+  else is paired. It used to depend on the set of radios, and a gateway
+  paired mid-cycle shifted another radio's place past the clock again: one
+  radio sent twice in a period. Two radios whose keys give the same place
+  **take turns** (`turn`, by cycle number), each sending half as often;
+  nothing is shifted. About one deployment in four has such a pair at 10
+  radios and 4 a day. And whatever the schedule says, a radio asked to send
+  less than half a period ago is skipped (the last send is in the saved
+  state, so a restart or a changed `perDay` cannot double up).
+- **The text names nobody**: `sierra check <16 hex>` (the id is 64 random
+  bits). The node puts its own advertised name in front, as on any channel
+  message; the hashtag channel's key derives from its name, so anyone can
+  read it.
+- **The channel is on a host's radio only for its own send.** Under the one
+  lease: the channel is found (a host that has it, by key, is used and left
+  alone) or written to an EMPTY slot, the message is sent, and the slot is
+  written back to empty if and only if this call wrote it. A slot in use is
+  never written; a node with no empty slot sends no checks (logged once).
+  Do NOT go back to leaving the channel on: the firmware decrypts every
+  other gateway's check into the host's 16-message offline queue (evicting
+  the host's own unread channel messages when full) and pushes
+  `MSG_WAITING` to their app. A host who added the channel themselves gets
+  exactly that, by their own choice. Cost: 2 flash writes per check.
+- **A removal that fails is owed, never dropped** (`Remover`,
+  `remover.go`). The debt (radio, gateway, slot) is saved in relay.db
+  (settings key `sierra_checks`) BEFORE the channel is written, via
+  `ChannelCheckRequest.WillAdd`; if it cannot be saved nothing is written
+  or sent. It is paid before anything else on every step, retried every
+  minute, on whichever gateway has that radio now (`RemoveChannel` refuses
+  another node: there the same channel in the same slot would be the
+  host's own), and the radio sends nothing meanwhile. The add and the debt
+  are logged when they happen. **Turning checks off or excluding the
+  gateway does not cancel a debt**: with checks off `cmd/mesh-relay` builds
+  no scheduler at all (`buildChecks`) and runs only the `Remover`, which
+  returns once nothing is owed.
+- **Only a send the node answered is reported.** The packet hash is worked
+  out by the relay (the node answers a send with OK only) from the node
+  name's RAW bytes (`SelfInfo.RawName`; the cleaned-up name gave a hash no
+  receiver reports when the firmware had cut the name mid-character), and
+  the time is read by the relay just before the send command. It is empty
+  on every error. A send whose command went out and whose answer never came
+  (`MaybeSent`: a timeout, a lease taken after it) is NOT reported: had it
+  not gone out, every listening receiver would get a miss that never
+  happened, while leaving a check out costs one sample and biases nothing.
+  It is logged as "may have been sent" with its id and hash, and counts as
+  a send for the half-period rule.
+- **A wrong hash would read as 0% delivered, so the Grid watches for it.**
+  A sender none of whose checks any radio has ever recorded, its own
+  included, is `senderUnverified` on the API and warned about on every
+  maintenance tick (see `internal/store/AGENTS.md`).
+- **Airtime** (from the LoRa formula, not measured): about 55 bytes with a
+  short node name (up to 85 with a 31-byte one), 0.2 s
   at SF7/62.5 kHz to 0.6 s at SF11/250 kHz, so 1 to 2.5 s a day per
   gateway radio at 4 a day; each repeater that carries the flood sends it
   once more. `prefab.yaml` has the sum for the whole mesh.

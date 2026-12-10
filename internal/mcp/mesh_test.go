@@ -1544,6 +1544,77 @@ func TestMeshDelivery_StaleAndEmpty(t *testing.T) {
 	}
 }
 
+// The reach view widens only when the place has neither a gateway radio
+// nor a pair: a place whose pairs have one end there is answered as asked.
+func TestMeshDelivery_ReachWidensOnlyWithNoPairs(t *testing.T) {
+	g := newMeshGrid()
+	pair := map[string]interface{}{"sender": "meshcore:" + k("aa01"), "senderName": "Arnold Sender", "receiver": "meshcore:" + k("bb02"),
+		"receiverName": "Far Gateway", "checks": 4.0, "heard": 3.0, "missed": 1.0, "unknown": 0.0, "shareDelivered": 0.75,
+		"lastSentAt": ago(time.Hour), "senderInScope": true, "receiverInScope": false}
+	body := func(receivers []interface{}, reach ...interface{}) map[string]interface{} {
+		b := deliveryBody(ago(5*time.Minute), receivers, []interface{}{}, []interface{}{})
+		b["scope"] = map[string]interface{}{"kind": "ATTACHED", "radiusKm": nil}
+		b["minReachChecks"], b["reach"] = 3.0, reach
+		return b
+	}
+	radio := []interface{}{map[string]interface{}{"id": "meshcore:" + k("cc03"), "name": "Corridor Gateway",
+		"placeIds": []interface{}{"area:ebbetts-pass"}, "buckets": dlvBucket(20, 20, 82, 100, 82, 5, 0.82)}}
+	g.resolvePlaces = []interface{}{
+		map[string]interface{}{"slug": "arnold", "kind": "TOWN", "name": "Arnold, CA"},
+		map[string]interface{}{"slug": "ebbetts-pass", "kind": "AREA", "name": "Ebbetts Pass Corridor"},
+	}
+	// Arnold: no receiver in scope, one pair whose sender is there.
+	g.deliveryByPlace = map[string]map[string]interface{}{"arnold": body([]interface{}{}, pair), "ebbetts-pass": body(radio)}
+	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold","view":"reach"}`)
+	honest(t, res)
+	if _, has := res["location_widened"]; has {
+		t.Fatalf("a place with a pair was widened away: %v", res["location_widened"])
+	}
+	if pairs := res["reach"].([]interface{}); len(pairs) != 1 || pairs[0].(map[string]interface{})["from"] != "Arnold Sender" {
+		t.Errorf("reach = %v", res["reach"])
+	}
+	// The heard view of the same place has no receiver, and still widens.
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold"}`)
+	if w, _ := res["location_widened"].(string); !strings.Contains(w, "ebbetts-pass") {
+		t.Errorf("the heard view must widen: %v", res)
+	}
+	// Neither a radio nor a pair: the reach view widens, to a place that has either.
+	g.deliveryByPlace["arnold"] = body([]interface{}{})
+	g.deliveryByPlace["ebbetts-pass"] = body([]interface{}{}, pair)
+	res = structured(t, meshServer(g), "grid_mesh_delivery", `{"location":"arnold","view":"reach"}`)
+	if w, _ := res["location_widened"].(string); !strings.Contains(w, "ebbetts-pass") {
+		t.Errorf("the reach view must widen when the place has nothing: %v", res)
+	}
+	if pairs := res["reach"].([]interface{}); len(pairs) != 1 {
+		t.Errorf("reach = %v", res["reach"])
+	}
+}
+
+// A sender nobody has ever recorded: the row has no share and says the
+// misses are not evidence, and the answer counts it apart.
+func TestMeshDelivery_ReachSenderUnverified(t *testing.T) {
+	g := newMeshGrid()
+	b := deliveryBody(ago(5*time.Minute), []interface{}{}, []interface{}{}, []interface{}{})
+	b["minReachChecks"] = 3.0
+	b["reach"] = []interface{}{map[string]interface{}{"sender": "meshcore:" + k("aa01"), "senderName": "Quiet Gateway",
+		"receiver": "meshcore:" + k("bb02"), "receiverName": "Far Gateway", "checks": 9.0, "heard": 0.0, "missed": 9.0, "unknown": 0.0,
+		"shareDelivered": nil, "senderUnverified": true, "lastSentAt": ago(time.Hour), "senderInScope": true, "receiverInScope": true}}
+	g.delivery = b
+	res := structured(t, meshServer(g), "grid_mesh_delivery", `{"view":"reach"}`)
+	honest(t, res)
+	row := res["reach"].([]interface{})[0].(map[string]interface{})
+	why, _ := row["share_unknown_because"].(string)
+	if row["share_delivered"] != nil || row["sender_unverified"] != true || !strings.Contains(why, "NOT evidence") || !strings.Contains(why, "its own radio included") {
+		t.Errorf("row = %v", row)
+	}
+	if ans, _ := res["answer"].(string); !strings.HasPrefix(ans, "UNKNOWN") || !strings.Contains(ans, "sender_unverified") || !strings.Contains(ans, "not undelivered") {
+		t.Errorf("answer = %q", ans)
+	}
+	if basis, _ := res["basis"].(string); !strings.Contains(basis, "sender_unverified") {
+		t.Errorf("basis = %q", basis)
+	}
+}
+
 // A place with no gateway radio is answered from the place that contains
 // it, and the answer says which.
 func TestMeshDelivery_WidensToTheContainingPlace(t *testing.T) {

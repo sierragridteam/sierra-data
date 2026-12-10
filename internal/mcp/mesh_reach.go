@@ -19,13 +19,15 @@ func reachBasis(minChecks int) string {
 		"go on, and one more check can move the share a lot. A check is 'missed' only when the receiver was listening through it "+
 		"and lost no record; otherwise it is 'unknown' (the gateway was in use or offline, its record is incomplete or has not "+
 		"arrived yet), which is never 'not delivered'. share_delivered is heard / (heard + missed) and is null under %d checks "+
-		"with a known outcome: unknown, not 0. Direction matters: A reaching B says nothing of B reaching A. Radios, not towns: "+
+		"with a known outcome: unknown, not 0. It is also null, with sender_unverified, for a sender none of whose checks any "+
+		"radio has ever recorded (its own included): that reads the same whether nobody hears it or its checks are not the "+
+		"packets being looked for, so it is not reported as 0%%. Direction matters: A reaching B says nothing of B reaching A. Radios, not towns: "+
 		"a pair's result does not describe the places the radios are in.", minChecks)
 }
 
 // reachRows turns the API's reach list into rows a model can read: names
 // beside short ids, the share as text, why a share is missing.
-func reachRows(body map[string]interface{}, now time.Time) (rows []interface{}, withShare int) {
+func reachRows(body map[string]interface{}, now time.Time) (rows []interface{}, withShare, unverified int) {
 	minChecks := int(num(body["minReachChecks"]))
 	rows = []interface{}{}
 	node := func(r map[string]interface{}, idField, nameField string) (string, string) {
@@ -45,7 +47,15 @@ func reachRows(body map[string]interface{}, now time.Time) (rows []interface{}, 
 			"from": from, "from_short_id": fromID, "to": to, "to_short_id": toID,
 			"checks_sent": int(num(r["checks"])), "heard": heard, "missed": missed, "unknown": int(num(r["unknown"])),
 		}
-		if sh, ok := r["shareDelivered"].(float64); ok {
+		if bad, _ := r["senderUnverified"].(bool); bad {
+			unverified++
+			row["share_delivered"] = nil
+			row["sender_unverified"] = true
+			row["share_unknown_because"] = "no radio has ever recorded any of this sender's checks, its own radio included. " +
+				"Either nobody can hear it, or its checks are not the packets being looked for (the hash is worked out, and a " +
+				"firmware that builds the packet differently reads exactly like this). The two cannot be told apart, so the " +
+				"misses are NOT evidence that its messages do not arrive."
+		} else if sh, ok := r["shareDelivered"].(float64); ok {
 			withShare++
 			row["share_delivered"] = round(sh, 3)
 			row["share_delivered_text"] = fmt.Sprintf("%s (%d of %d checks with a known outcome)", shareText(sh), heard, heard+missed)
@@ -83,18 +93,23 @@ func reachRows(body map[string]interface{}, now time.Time) (rows []interface{}, 
 		}
 		rows = append(rows, row)
 	}
-	return rows, withShare
+	return rows, withShare, unverified
 }
 
 // reachAnswer is the one-line reading of the rows.
-func reachAnswer(pairs, withShare int) string {
+func reachAnswer(pairs, withShare, unverified int) string {
 	const caveat = "Each is a handful of single messages between two radios, not a measure of the link or of the places."
+	note := ""
+	if unverified > 0 {
+		note = fmt.Sprintf(" %d pairs have a sender none of whose checks any radio has ever recorded (sender_unverified): "+
+			"unknown, not undelivered.", unverified)
+	}
 	switch {
 	case pairs == 0:
 		return "UNKNOWN: no radio check was sent in the window by a listed gateway radio in scope. Checks may be switched off " +
 			"(they are until hosts agree to their radios transmitting). This says nothing about whether messages get through."
 	case withShare == 0:
-		return fmt.Sprintf("UNKNOWN: %d pairs of radios have checks in the window but none has enough with a known outcome for a share. %s", pairs, caveat)
+		return fmt.Sprintf("UNKNOWN: %d pairs of radios have checks in the window but none has enough with a known outcome for a share. %s%s", pairs, caveat, note)
 	}
-	return fmt.Sprintf("%d of %d pairs of radios have a share delivered. %s", withShare, pairs, caveat)
+	return fmt.Sprintf("%d of %d pairs of radios have a share delivered. %s%s", withShare, pairs, caveat, note)
 }

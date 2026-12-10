@@ -1144,7 +1144,11 @@ spec:
           report. The sender is its radio's public key; no gateway is named.
 
           Storing is idempotent on `id`: a check sent again stores nothing
-          new and the first copy stands, so a retry is always safe. A check
+          new and the first copy stands, so a retry is always safe. Two
+          things are not taken, are named in `warnings` and are not counted
+          in `accepted`: an `id` already used by a check of another sender
+          or hash, and a packet (`sender`, `hash`, `sent_at`) already held
+          under another `id`. Make ids of 64 random bits. A check
           with something wrong (an id, key or hash that is not hex, a
           `sent_at` in the future or older than the heard record is kept) is
           skipped with a warning and the rest are stored; a well-formed

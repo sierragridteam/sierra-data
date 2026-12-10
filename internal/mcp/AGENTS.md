@@ -127,7 +127,13 @@ its data that it is not one.
   was not listening) is never "not delivered"; a share is null under the
   API's `minReachChecks`; direction matters; it is about two radios, not
   their towns. No pairs is `UNKNOWN` (checks may be off), never "nothing
-  gets through". The route test asserts those words.
+  gets through". The route test asserts those words. A row with the API's
+  `senderUnverified` has no share and says its misses are NOT evidence
+  (nobody has ever recorded that sender, so "unheard" and "not the packet
+  looked for" cannot be told apart); the answer counts such pairs apart.
+  With a location, the reach view widens only when the place has neither a
+  receiver nor a pair: a place whose pair has one end there is answered as
+  asked.
 - A node is never named by its key alone: name plus `short_id` (the first 8
   hex), the full key only as `id` or in a `url`. A relay the catalogue does
   not hold is "uncatalogued node {short id}".

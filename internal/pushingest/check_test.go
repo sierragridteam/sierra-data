@@ -21,21 +21,35 @@ type memChecks struct {
 	fail error
 }
 
-func (m *memChecks) InsertMeshChecks(_ context.Context, checks []store.MeshCheck) (int64, error) {
+func (m *memChecks) InsertMeshChecks(_ context.Context, checks []store.MeshCheck) (store.MeshCheckInsert, error) {
+	var out store.MeshCheckInsert
 	if m.fail != nil {
-		return 0, m.fail
+		return out, m.fail
 	}
 	if m.rows == nil {
 		m.rows = map[string]store.MeshCheck{}
 	}
-	var n int64
 	for _, c := range checks {
-		if _, ok := m.rows[c.ID]; !ok {
-			m.rows[c.ID] = c
-			n++
+		if old, ok := m.rows[c.ID]; ok {
+			if old.Sender == c.Sender && old.Hash == c.Hash {
+				out.Same++
+			} else {
+				out.IDConflicts++
+			}
+			continue
 		}
+		replay := false
+		for _, old := range m.rows {
+			replay = replay || old.Sender == c.Sender && old.Hash == c.Hash && old.SentAt.Equal(c.SentAt)
+		}
+		if replay {
+			out.Replays++
+			continue
+		}
+		m.rows[c.ID] = c
+		out.Added++
 	}
-	return n, nil
+	return out, nil
 }
 
 func checkRegistry(t *testing.T, st CheckStore, streams ...string) *Registry {
@@ -53,8 +67,13 @@ func checkRegistry(t *testing.T, st CheckStore, streams ...string) *Registry {
 }
 
 func check(id string, over hp) hp {
+	// Each check is its own packet: the hash follows the id.
+	hash := "d8a02454762c254b"
+	if len(id) == 8 {
+		hash = id + id
+	}
 	c := hp{"id": id, "sender": heardRx, "sent_at": heardNow.Add(-5 * time.Minute).UnixMilli(),
-		"hash": "d8a02454762c254b", "channel": "#sierra-test"}
+		"hash": hash, "channel": "#sierra-test"}
 	for k, v := range over {
 		c[k] = v
 	}
@@ -79,22 +98,46 @@ func TestCheckStagesAndIsIdempotent(t *testing.T) {
 	c := st.rows["7f3a9c21"]
 	assert.Equal(t, heardRx, c.Sender)
 	assert.Equal(t, heardNow.Add(-5*time.Minute), c.SentAt)
-	assert.Equal(t, "d8a02454762c254b", c.Hash)
+	assert.Equal(t, "7f3a9c217f3a9c21", c.Hash)
 	assert.Equal(t, "#sierra-test", c.Channel)
 
 	// The same report again, and the same check twice in one: the answer
-	// is the same and nothing is added or rewritten.
-	w = post(r, testToken, MeshCheckStream, checkBody(t, check("7f3a9c21", hp{"hash": "0000000000000000"}), check("7f3a9c22", nil), check("7f3a9c22", nil)))
+	// counts each as held and nothing is added or rewritten.
+	w = post(r, testToken, MeshCheckStream, checkBody(t, check("7f3a9c21", nil), check("7f3a9c22", nil), check("7f3a9c22", nil)))
 	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"accepted":3`)
+	assert.NotContains(t, w.Body.String(), "not taken")
 	require.Len(t, st.rows, 2)
-	assert.Equal(t, "d8a02454762c254b", st.rows["7f3a9c21"].Hash)
 
 	// The reporter's telemetry row is untouched by this stream.
 	h := r.Health(MeshStream)
 	require.Len(t, h, 1)
 	assert.True(t, h[0].LastAcceptedAt.IsZero())
 	assert.True(t, h[0].LastAttemptAt.IsZero())
+}
+
+// An id that already names another packet, and a packet reported again
+// under a new id, are refused, warned about and not counted as accepted.
+func TestCheckIDConflictsAndReplaysAreNotAccepted(t *testing.T) {
+	st := &memChecks{}
+	r := checkRegistry(t, st)
+	w := post(r, testToken, MeshCheckStream, checkBody(t, check("7f3a9c21", nil)))
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"accepted":1`)
+
+	w = post(r, testToken, MeshCheckStream, checkBody(t,
+		check("7f3a9c21", hp{"hash": "0000000000000000"}), // the id, another packet
+		check("aa000001", hp{"hash": "7f3a9c217f3a9c21"}), // the packet, another id
+		check("aa000002", nil),                            // new
+		check("aa000002", hp{"hash": "1111111111111111"}), // its id again in the same report, another packet
+	))
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"accepted":1`)
+	assert.Contains(t, w.Body.String(), "2 checks give an id already used by a check of another sender or hash; not taken")
+	assert.Contains(t, w.Body.String(), "1 checks repeat a packet already held under another id; not taken")
+	require.Len(t, st.rows, 2)
+	assert.Equal(t, "7f3a9c217f3a9c21", st.rows["7f3a9c21"].Hash)
+	assert.Equal(t, "aa000002aa000002", st.rows["aa000002"].Hash)
 }
 
 func TestCheckValidation(t *testing.T) {

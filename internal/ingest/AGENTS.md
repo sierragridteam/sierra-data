@@ -1613,6 +1613,15 @@ prune, and a failure there skips the prune as a failed rollup does.
   skipped with a warning, a well-formed report is a 202 even with nothing
   taken, too many checks is a 413, a store failure a 503 with
   `Retry-After`, and storing is idempotent on the check id.
+- **Two things are refused, warned about and not counted in `accepted`**:
+  an id already held (or given earlier in the report) for another sender or
+  hash, and a packet (sender, hash, send time) already held under another
+  id. The first used to be counted as accepted while the second check was
+  silently lost; the second let a replayed report count every check twice.
+- The maintenance tick names, as a warning, every sender none of whose
+  checks any radio has recorded (`logUnverifiedCheckSenders`): the only
+  sign that the relay's worked-out hash does not match what a firmware
+  transmits.
 - It uses `WithMeshHeard`'s radios and age limit: nothing is taken from a
   retired or forgotten radio, and a check sent longer ago than the raw
   rows are kept (less a day) is refused, since nothing could match it.

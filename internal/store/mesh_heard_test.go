@@ -338,6 +338,53 @@ func TestMeshHeardHourAtTheFloorIsNotRecomputed(t *testing.T) {
 	assert.Equal(t, before, heardHours(t, s, heardRxA, h9, h9.Add(time.Hour))["aa@09"], "09:00 must not be recomputed without 08:59's rows")
 }
 
+// One tick with the clock weeks ahead prunes everything and leaves the
+// floor at the hour then in progress, whose row holds only its first
+// minutes. That hour is not frozen with partial figures: it goes on being
+// recomputed until a rollup that began after its end has written it, and
+// only then is it left alone.
+func TestMeshHeardFloorHourInProgressIsNotFrozen(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h10 := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	h11 := h10.Add(time.Hour)
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 1, h10, h10.Add(40*time.Minute), h10.Add(40*time.Minute), 0,
+		heardPkt(0, h10.Add(5*time.Minute), "aaaaaaaaaaaaaaaa", 1, 4))})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h10.Add(41*time.Minute))
+	require.NoError(t, err)
+	// The wrong-clock tick: the floor is capped at the next hour, 11:00.
+	_, _, used, err := s.PruneMeshHeard(ctx, h10.Add(30*24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, h11, used.UTC())
+
+	// 11:20, the clock right again: the hour's first twenty minutes.
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 2, h11, h11.Add(20*time.Minute), h11.Add(20*time.Minute), 0,
+		heardPkt(0, h11.Add(5*time.Minute), "bbbbbbbbbbbbbbbb", 1, 4))})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h11.Add(20*time.Minute))
+	require.NoError(t, err)
+	part := heardHours(t, s, heardRxA, h11, h11.Add(time.Hour))["aa@11"]
+	require.Equal(t, 1200, part.ListeningSeconds)
+
+	// The rest of the hour arrives; the 12:20 tick computes it whole.
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(heardRxA, "b", 3, h11.Add(20*time.Minute), h11.Add(60*time.Minute), h11.Add(61*time.Minute), 0,
+		heardPkt(0, h11.Add(30*time.Minute), "cccccccccccccccc", 1, 4), heardPkt(1, h11.Add(40*time.Minute), "dddddddddddddddd", 1, 4))})
+	require.NoError(t, err)
+	_, err = s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h11.Add(80*time.Minute))
+	require.NoError(t, err)
+	whole := heardHours(t, s, heardRxA, h11, h11.Add(time.Hour))["aa@11"]
+	assert.Equal(t, 3600, whole.ListeningSeconds, "the hour at the floor was frozen with its first minutes only")
+	assert.Equal(t, 3, whole.Packets)
+
+	// Now it is whole, and frozen: a later run recomputes nothing of it,
+	// and running again changes nothing (the freeze's first purpose).
+	n, err := s.RollupMeshHeard(ctx, time.Time{}, time.Time{}, h11.Add(3*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	assert.Equal(t, whole, heardHours(t, s, heardRxA, h11, h11.Add(time.Hour))["aa@11"])
+}
+
 // A bridge ends a stretch on its last packet. When that is on the hour the
 // record must stay in the hour the window covers, not open the next one
 // with a packet and no listening time.
