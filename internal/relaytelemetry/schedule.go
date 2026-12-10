@@ -92,6 +92,8 @@ type savedReading struct {
 	// How is how the last success came about when it wasn't a read
 	// (ReportEntry.How).
 	How string `json:"how,omitempty"`
+	// ReadAt is when the sample's status was read (ReportEntry.ReadAt).
+	ReadAt time.Time `json:"read_at,omitzero"`
 }
 
 // noteVia records that the radio read the repeater now, and drops radios that
@@ -359,16 +361,19 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 	}
 	// What the report keeps: the new reading, or for a renewal the one it has.
 	var sample *Sample
-	how := ""
+	how, readAt := "", cy.start
 	if res != nil {
 		sample = sampleFromCheck(*res)
 	}
 	p.mu.Lock()
 	if ns := p.repeaters[c.Pubkey]; alive {
-		how, sample = howAlive, &Sample{}
+		how, sample, readAt = howAlive, &Sample{}, time.Time{}
 		if ns != nil && ns.sample != nil {
 			kept := *ns.sample
-			sample = &kept
+			sample, readAt = &kept, ns.readAt
+			if readAt.IsZero() && ns.how == "" {
+				readAt = ns.lastSuccess
+			}
 			if ns.lastSuccess.After(cy.start) {
 				how = ns.how // a push came in during the cycle, and is newer
 			}
@@ -382,7 +387,7 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		st.Primary, st.FailedCycles, st.HibernatingSince = cy.via, 0, nil
 		j.lastVia = p.pinned[cy.via]
 		j.noteVia(j.lastVia, cy.start)
-		if b, err := json.Marshal(savedReading{Sample: *sample, ReadVia: j.via, Via: j.lastVia, Push: j.push, How: how}); err == nil {
+		if b, err := json.Marshal(savedReading{Sample: *sample, ReadVia: j.via, Via: j.lastVia, Push: j.push, How: how, ReadAt: readAt}); err == nil {
 			st.Reading = b
 		}
 	case errors.Is(cy.lastErr, meshops.ErrLoginFailed):
@@ -439,7 +444,7 @@ func (p *Poller) endCycle(ctx context.Context, j *repeaterJob, c meshrelay.Repea
 		ns.lastAttempt = cy.start
 		switch {
 		case !alive:
-			ns.sample, ns.how = sample, ""
+			ns.sample, ns.how, ns.readAt = sample, "", cy.start
 			if cy.start.After(ns.lastSuccess) { // not back before a push that came during the cycle
 				ns.lastSuccess = cy.start
 			}
@@ -481,7 +486,7 @@ func (p *Poller) restore(c meshrelay.RepeaterCredential, saved savedReading, via
 	if c.LastAttemptAt == nil {
 		return // never tried: not reported yet
 	}
-	ns := &nodeState{pubkey: c.Pubkey, name: c.Name, lastAttempt: *c.LastAttemptAt, outcome: outcomeFailed, readVia: via, lastVia: saved.Via, how: saved.How}
+	ns := &nodeState{pubkey: c.Pubkey, name: c.Name, lastAttempt: *c.LastAttemptAt, outcome: outcomeFailed, readVia: via, lastVia: saved.Via, how: saved.How, readAt: saved.ReadAt}
 	if c.LastOKAt != nil {
 		ns.lastSuccess = *c.LastOKAt
 		if c.LastError == "" {

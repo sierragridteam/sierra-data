@@ -3506,10 +3506,15 @@ type MeshAdminTelemetry struct {
 	// answered the monitor and nothing was read. For `push` and `alive` the
 	// node was reached at `lastSuccessAt`, but the values below are the latest
 	// the monitor has, not a reading taken then: the counters and most gauges
-	// are from its last read, which is older, and the battery and temperature
-	// may be from a later push. A monitor's read is preferred here over
-	// another monitor's `push` or `alive`, whichever is newer.
+	// were read at `readAt`, and the battery and temperature may be from a
+	// push since. When several monitors report a node, the one whose `readAt`
+	// is newest is shown.
 	How string `protobuf:"bytes,6,opt,name=how,proto3" json:"how,omitempty"`
+	// When the monitor read the node's status: the time the counters and
+	// gauges below are from. Equal to `lastSuccessAt` when `how` is empty.
+	// `null` when `how` is set and the monitor does not say, and on archived
+	// samples (where `lastSuccessAt` is the read).
+	ReadAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	// Battery voltage in volts. Nullable.
 	BatteryVolts *wrapperspb.DoubleValue `protobuf:"bytes,10,opt,name=battery_volts,json=batteryVolts,proto3" json:"battery_volts,omitempty"`
 	// Battery charge in percent, 0-100. Nullable. See `batteryPercentSource`.
@@ -3631,6 +3636,13 @@ func (x *MeshAdminTelemetry) GetHow() string {
 		return x.How
 	}
 	return ""
+}
+
+func (x *MeshAdminTelemetry) GetReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReadAt
+	}
+	return nil
 }
 
 func (x *MeshAdminTelemetry) GetBatteryVolts() *wrapperspb.DoubleValue {
@@ -11272,7 +11284,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x0flast_relayed_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\rlastRelayedAt\x12d\n" +
 	"\bread_via\x18\v \x03(\tBI\x92AFJD[\"6f1c0d4a9b7e2c35a8d0f4e1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5\"]R\areadViaJ\x04\b\x04\x10\x05J\x04\b\a\x10\bR\x04pathR\n" +
-	"path_nodes\"\xfe\f\n" +
+	"path_nodes\"\xb3\r\n" +
 	"\x12MeshAdminTelemetry\x12.\n" +
 	"\vreporter_id\x18\x01 \x01(\tB\r\x92A\n" +
 	"J\b\"alanpi\"R\n" +
@@ -11282,7 +11294,8 @@ const file_grid_proto_rawDesc = "" +
 	"\x0flast_success_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rlastSuccessAt\x12B\n" +
 	"\x0flast_attempt_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\rlastAttemptAt\x12Y\n" +
 	"\x03via\x18\x05 \x01(\tBG\x92ADJB\"6f1c0d4a9b7e2c35a8d0f4e1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5\"R\x03via\x12+\n" +
-	"\x03how\x18\x06 \x01(\tB\x19\x92A\x16J\x02\"\"\xf2\x02\x00\xf2\x02\x04push\xf2\x02\x05aliveR\x03how\x12L\n" +
+	"\x03how\x18\x06 \x01(\tB\x19\x92A\x16J\x02\"\"\xf2\x02\x00\xf2\x02\x04push\xf2\x02\x05aliveR\x03how\x123\n" +
+	"\aread_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12L\n" +
 	"\rbattery_volts\x18\n" +
 	" \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x043.97R\fbatteryVolts\x12P\n" +
 	"\x0fbattery_percent\x18\v \x01(\v2\x1c.google.protobuf.DoubleValueB\t\x92A\x06J\x0471.1R\x0ebatteryPercent\x12`\n" +
@@ -12433,227 +12446,228 @@ var file_grid_proto_depIdxs = []int32{
 	121, // 53: grid.v1.MeshAdminTelemetry.reported_at:type_name -> google.protobuf.Timestamp
 	121, // 54: grid.v1.MeshAdminTelemetry.last_success_at:type_name -> google.protobuf.Timestamp
 	121, // 55: grid.v1.MeshAdminTelemetry.last_attempt_at:type_name -> google.protobuf.Timestamp
-	123, // 56: grid.v1.MeshAdminTelemetry.battery_volts:type_name -> google.protobuf.DoubleValue
-	123, // 57: grid.v1.MeshAdminTelemetry.battery_percent:type_name -> google.protobuf.DoubleValue
-	123, // 58: grid.v1.MeshAdminTelemetry.temperature_c:type_name -> google.protobuf.DoubleValue
-	123, // 59: grid.v1.MeshAdminTelemetry.humidity:type_name -> google.protobuf.DoubleValue
-	123, // 60: grid.v1.MeshAdminTelemetry.pressure:type_name -> google.protobuf.DoubleValue
-	124, // 61: grid.v1.MeshAdminTelemetry.noise_floor_dbm:type_name -> google.protobuf.Int32Value
-	123, // 62: grid.v1.MeshAdminTelemetry.last_snr_db:type_name -> google.protobuf.DoubleValue
-	124, // 63: grid.v1.MeshAdminTelemetry.last_rssi_dbm:type_name -> google.protobuf.Int32Value
-	124, // 64: grid.v1.MeshAdminTelemetry.tx_queue_len:type_name -> google.protobuf.Int32Value
-	121, // 65: grid.v1.PowerDetail.estimated_restoration:type_name -> google.protobuf.Timestamp
-	121, // 66: grid.v1.PowerDetail.de_energization_start:type_name -> google.protobuf.Timestamp
-	121, // 67: grid.v1.PowerDetail.de_energization_end:type_name -> google.protobuf.Timestamp
-	121, // 68: grid.v1.PowerDetail.all_clear:type_name -> google.protobuf.Timestamp
-	7,   // 69: grid.v1.BurnStatusDetail.burn_day:type_name -> grid.v1.BurnDay
-	8,   // 70: grid.v1.BurnStatusDetail.calfire_status:type_name -> grid.v1.CalfireBurnStatus
-	9,   // 71: grid.v1.BurnStatusDetail.permission:type_name -> grid.v1.BurnPermission
-	121, // 72: grid.v1.BurnStatusDetail.calfire_effective:type_name -> google.protobuf.Timestamp
-	46,  // 73: grid.v1.BurnStatusDetail.burn_lines:type_name -> grid.v1.BurnLineReading
-	121, // 74: grid.v1.BurnStatusDetail.calfire_observed_at:type_name -> google.protobuf.Timestamp
-	41,  // 75: grid.v1.RoadSegmentDetail.beyond:type_name -> grid.v1.RoadSegmentBeyond
-	40,  // 76: grid.v1.RoadSegmentDetail.causes:type_name -> grid.v1.RoadSegmentCause
-	39,  // 77: grid.v1.RoadSegmentDetail.chains:type_name -> grid.v1.RoadSegmentChain
-	43,  // 78: grid.v1.ChainControlDetail.from:type_name -> grid.v1.ChainControlPlace
-	43,  // 79: grid.v1.ChainControlDetail.to:type_name -> grid.v1.ChainControlPlace
-	44,  // 80: grid.v1.ChainControlDetail.signs:type_name -> grid.v1.ChainControlSign
-	19,  // 81: grid.v1.ChainControlPlace.location:type_name -> grid.v1.LatLng
-	121, // 82: grid.v1.ChainControlSign.since:type_name -> google.protobuf.Timestamp
-	19,  // 83: grid.v1.ChainControlSign.location:type_name -> grid.v1.LatLng
-	4,   // 84: grid.v1.SourceHealthDetail.status:type_name -> grid.v1.SourceStatus
-	121, // 85: grid.v1.SourceHealthDetail.since:type_name -> google.protobuf.Timestamp
-	121, // 86: grid.v1.SourceHealthDetail.last_success_at:type_name -> google.protobuf.Timestamp
-	7,   // 87: grid.v1.BurnLineReading.burn_day:type_name -> grid.v1.BurnDay
-	47,  // 88: grid.v1.BurnLineReading.observation:type_name -> grid.v1.BurnObservation
-	121, // 89: grid.v1.BurnObservation.observed_at:type_name -> google.protobuf.Timestamp
-	16,  // 90: grid.v1.EventList.events:type_name -> grid.v1.Event
-	124, // 91: grid.v1.EventList.total_matches:type_name -> google.protobuf.Int32Value
-	49,  // 92: grid.v1.EventList.counts:type_name -> grid.v1.EventCount
-	119, // 93: grid.v1.EventList.matches:type_name -> grid.v1.EventList.MatchesEntry
-	52,  // 94: grid.v1.EventList.search:type_name -> grid.v1.SearchInfo
-	0,   // 95: grid.v1.EventCount.layer:type_name -> grid.v1.Layer
-	51,  // 96: grid.v1.SearchMatch.parts:type_name -> grid.v1.SearchMatchPart
-	121, // 97: grid.v1.SearchInfo.since:type_name -> google.protobuf.Timestamp
-	121, // 98: grid.v1.EventRevision.observed_at:type_name -> google.protobuf.Timestamp
-	121, // 99: grid.v1.EventRevision.ingested_at:type_name -> google.protobuf.Timestamp
-	16,  // 100: grid.v1.EventRevision.event:type_name -> grid.v1.Event
-	50,  // 101: grid.v1.EventRevision.match:type_name -> grid.v1.SearchMatch
-	11,  // 102: grid.v1.EventRevision.kind:type_name -> grid.v1.RevisionKind
-	53,  // 103: grid.v1.EventRevisionList.revisions:type_name -> grid.v1.EventRevision
-	124, // 104: grid.v1.EventRevisionList.total_matches:type_name -> google.protobuf.Int32Value
-	55,  // 105: grid.v1.EventRevisionList.collapsed:type_name -> grid.v1.EventHistoryMatch
-	52,  // 106: grid.v1.EventRevisionList.search:type_name -> grid.v1.SearchInfo
-	53,  // 107: grid.v1.EventHistoryMatch.first:type_name -> grid.v1.EventRevision
-	121, // 108: grid.v1.EventHistoryMatch.last_observed_at:type_name -> google.protobuf.Timestamp
-	23,  // 109: grid.v1.PlaceList.places:type_name -> grid.v1.Place
-	22,  // 110: grid.v1.SourceList.sources:type_name -> grid.v1.Source
-	121, // 111: grid.v1.GetRoadHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	121, // 112: grid.v1.GetRoadHistoryRequest.to:type_name -> google.protobuf.Timestamp
-	121, // 113: grid.v1.GetEventSamplesRequest.from:type_name -> google.protobuf.Timestamp
-	121, // 114: grid.v1.GetEventSamplesRequest.to:type_name -> google.protobuf.Timestamp
-	0,   // 115: grid.v1.EventSamples.layer:type_name -> grid.v1.Layer
-	121, // 116: grid.v1.EventSamples.from:type_name -> google.protobuf.Timestamp
-	121, // 117: grid.v1.EventSamples.to:type_name -> google.protobuf.Timestamp
-	61,  // 118: grid.v1.EventSamples.coverage:type_name -> grid.v1.SampleCoverage
-	62,  // 119: grid.v1.EventSamples.gaps:type_name -> grid.v1.SampleGap
-	63,  // 120: grid.v1.EventSamples.road:type_name -> grid.v1.RoadSamplePoint
-	64,  // 121: grid.v1.EventSamples.weather:type_name -> grid.v1.WeatherSamplePoint
-	121, // 122: grid.v1.SampleCoverage.first:type_name -> google.protobuf.Timestamp
-	121, // 123: grid.v1.SampleCoverage.last:type_name -> google.protobuf.Timestamp
-	121, // 124: grid.v1.SampleGap.from:type_name -> google.protobuf.Timestamp
-	121, // 125: grid.v1.SampleGap.to:type_name -> google.protobuf.Timestamp
-	121, // 126: grid.v1.RoadSamplePoint.at:type_name -> google.protobuf.Timestamp
-	123, // 127: grid.v1.RoadSamplePoint.duration_minutes:type_name -> google.protobuf.DoubleValue
-	124, // 128: grid.v1.RoadSamplePoint.duration_minutes_min:type_name -> google.protobuf.Int32Value
-	124, // 129: grid.v1.RoadSamplePoint.duration_minutes_max:type_name -> google.protobuf.Int32Value
-	123, // 130: grid.v1.RoadSamplePoint.delay_minutes:type_name -> google.protobuf.DoubleValue
-	124, // 131: grid.v1.RoadSamplePoint.delay_minutes_max:type_name -> google.protobuf.Int32Value
-	121, // 132: grid.v1.WeatherSamplePoint.at:type_name -> google.protobuf.Timestamp
-	123, // 133: grid.v1.WeatherSamplePoint.temperature_celsius:type_name -> google.protobuf.DoubleValue
-	123, // 134: grid.v1.WeatherSamplePoint.temperature_celsius_min:type_name -> google.protobuf.DoubleValue
-	123, // 135: grid.v1.WeatherSamplePoint.temperature_celsius_max:type_name -> google.protobuf.DoubleValue
-	123, // 136: grid.v1.WeatherSamplePoint.feels_like_celsius:type_name -> google.protobuf.DoubleValue
-	123, // 137: grid.v1.WeatherSamplePoint.feels_like_celsius_min:type_name -> google.protobuf.DoubleValue
-	123, // 138: grid.v1.WeatherSamplePoint.humidity_percent:type_name -> google.protobuf.DoubleValue
-	123, // 139: grid.v1.WeatherSamplePoint.wind_speed_kmh:type_name -> google.protobuf.DoubleValue
-	123, // 140: grid.v1.WeatherSamplePoint.wind_speed_kmh_max:type_name -> google.protobuf.DoubleValue
-	123, // 141: grid.v1.WeatherSamplePoint.wind_gust_kmh_max:type_name -> google.protobuf.DoubleValue
-	124, // 142: grid.v1.WeatherSamplePoint.wind_direction_degrees:type_name -> google.protobuf.Int32Value
-	123, // 143: grid.v1.WeatherSamplePoint.visibility_km:type_name -> google.protobuf.DoubleValue
-	123, // 144: grid.v1.WeatherSamplePoint.visibility_km_min:type_name -> google.protobuf.DoubleValue
-	123, // 145: grid.v1.WeatherSamplePoint.rain_mm_per_hour:type_name -> google.protobuf.DoubleValue
-	123, // 146: grid.v1.WeatherSamplePoint.rain_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
-	123, // 147: grid.v1.WeatherSamplePoint.snow_mm_per_hour:type_name -> google.protobuf.DoubleValue
-	123, // 148: grid.v1.WeatherSamplePoint.snow_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
-	65,  // 149: grid.v1.WeatherSamplePoint.conditions:type_name -> grid.v1.WeatherSampleCondition
-	121, // 150: grid.v1.RoadSample.at:type_name -> google.protobuf.Timestamp
-	124, // 151: grid.v1.RoadSample.duration_minutes:type_name -> google.protobuf.Int32Value
-	124, // 152: grid.v1.RoadSample.delay_minutes:type_name -> google.protobuf.Int32Value
-	121, // 153: grid.v1.RoadHistory.from:type_name -> google.protobuf.Timestamp
-	121, // 154: grid.v1.RoadHistory.to:type_name -> google.protobuf.Timestamp
-	66,  // 155: grid.v1.RoadHistory.samples:type_name -> grid.v1.RoadSample
-	121, // 156: grid.v1.GetMeshTelemetryRequest.from:type_name -> google.protobuf.Timestamp
-	121, // 157: grid.v1.GetMeshTelemetryRequest.to:type_name -> google.protobuf.Timestamp
-	121, // 158: grid.v1.MeshTelemetryArchive.from:type_name -> google.protobuf.Timestamp
-	121, // 159: grid.v1.MeshTelemetryArchive.to:type_name -> google.protobuf.Timestamp
-	71,  // 160: grid.v1.MeshTelemetryArchive.coverage:type_name -> grid.v1.MeshTelemetryCoverage
-	126, // 161: grid.v1.MeshTelemetryArchive.cadence_seconds:type_name -> google.protobuf.Int64Value
-	121, // 162: grid.v1.MeshTelemetryArchive.reboots:type_name -> google.protobuf.Timestamp
-	72,  // 163: grid.v1.MeshTelemetryArchive.samples:type_name -> grid.v1.MeshTelemetrySample
-	70,  // 164: grid.v1.MeshTelemetryArchive.pushed:type_name -> grid.v1.MeshPushedReading
-	121, // 165: grid.v1.MeshPushedReading.at:type_name -> google.protobuf.Timestamp
-	123, // 166: grid.v1.MeshPushedReading.battery_volts:type_name -> google.protobuf.DoubleValue
-	123, // 167: grid.v1.MeshPushedReading.temperature_c:type_name -> google.protobuf.DoubleValue
-	121, // 168: grid.v1.MeshPushedReading.received_at:type_name -> google.protobuf.Timestamp
-	121, // 169: grid.v1.MeshTelemetryCoverage.from:type_name -> google.protobuf.Timestamp
-	121, // 170: grid.v1.MeshTelemetryCoverage.to:type_name -> google.protobuf.Timestamp
-	34,  // 171: grid.v1.MeshTelemetrySample.reading:type_name -> grid.v1.MeshAdminTelemetry
-	121, // 172: grid.v1.MeshTelemetrySample.received_at:type_name -> google.protobuf.Timestamp
-	121, // 173: grid.v1.PlaceSummary.generated_at:type_name -> google.protobuf.Timestamp
-	75,  // 174: grid.v1.PlaceSummary.summary:type_name -> grid.v1.SummaryStats
-	77,  // 175: grid.v1.PlaceSummary.domains:type_name -> grid.v1.SummaryDomain
-	79,  // 176: grid.v1.PlaceSummary.sources:type_name -> grid.v1.SummarySourceHealth
-	120, // 177: grid.v1.SummaryStats.severity_counts:type_name -> grid.v1.SummaryStats.SeverityCountsEntry
-	124, // 178: grid.v1.SummaryStats.active_evacuations:type_name -> google.protobuf.Int32Value
-	76,  // 179: grid.v1.SummaryStats.top_events:type_name -> grid.v1.SummaryTopEvent
-	78,  // 180: grid.v1.SummaryDomain.headlines:type_name -> grid.v1.SummaryDomainHeadline
-	121, // 181: grid.v1.SummarySourceHealth.last_success_at:type_name -> google.protobuf.Timestamp
-	84,  // 182: grid.v1.RelatedEventList.related:type_name -> grid.v1.RelatedEvent
-	16,  // 183: grid.v1.RelatedEvent.event:type_name -> grid.v1.Event
-	12,  // 184: grid.v1.RelatedEvent.confidence:type_name -> grid.v1.RelationConfidence
-	87,  // 185: grid.v1.EventTimeline.entries:type_name -> grid.v1.TimelineEntry
-	121, // 186: grid.v1.TimelineEntry.at:type_name -> google.protobuf.Timestamp
-	14,  // 187: grid.v1.TimelineEntry.kind:type_name -> grid.v1.TimelineKind
-	13,  // 188: grid.v1.TimelineEntry.clock:type_name -> grid.v1.TimelineClock
-	93,  // 189: grid.v1.SearchResults.hits:type_name -> grid.v1.SearchHit
-	92,  // 190: grid.v1.SearchResults.totals:type_name -> grid.v1.SearchKindTotal
-	15,  // 191: grid.v1.SearchResults.unavailable:type_name -> grid.v1.SearchKind
-	52,  // 192: grid.v1.SearchResults.search:type_name -> grid.v1.SearchInfo
-	15,  // 193: grid.v1.SearchKindTotal.kind:type_name -> grid.v1.SearchKind
-	15,  // 194: grid.v1.SearchHit.kind:type_name -> grid.v1.SearchKind
-	50,  // 195: grid.v1.SearchHit.match:type_name -> grid.v1.SearchMatch
-	94,  // 196: grid.v1.SearchHit.event:type_name -> grid.v1.SearchHitEvent
-	0,   // 197: grid.v1.SearchHitEvent.layer:type_name -> grid.v1.Layer
-	2,   // 198: grid.v1.SearchHitEvent.status:type_name -> grid.v1.EventStatus
-	1,   // 199: grid.v1.SearchHitEvent.severity:type_name -> grid.v1.Severity
-	121, // 200: grid.v1.SearchHitEvent.observed_at:type_name -> google.protobuf.Timestamp
-	98,  // 201: grid.v1.ResolvePlaceResponse.query:type_name -> grid.v1.ResolveQuery
-	23,  // 202: grid.v1.ResolvePlaceResponse.places:type_name -> grid.v1.Place
-	101, // 203: grid.v1.ScannerList.scanners:type_name -> grid.v1.Scanner
-	19,  // 204: grid.v1.Camera.location:type_name -> grid.v1.LatLng
-	104, // 205: grid.v1.CameraList.cameras:type_name -> grid.v1.Camera
-	121, // 206: grid.v1.CameraList.last_source_update:type_name -> google.protobuf.Timestamp
-	121, // 207: grid.v1.WeatherConditions.observed_at:type_name -> google.protobuf.Timestamp
-	121, // 208: grid.v1.ForecastPeriod.time:type_name -> google.protobuf.Timestamp
-	124, // 209: grid.v1.ForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
-	123, // 210: grid.v1.ForecastPeriod.precipitation_mm:type_name -> google.protobuf.DoubleValue
-	123, // 211: grid.v1.ForecastPeriod.snowfall_mm:type_name -> google.protobuf.DoubleValue
-	124, // 212: grid.v1.ForecastPeriod.snow_level_meters:type_name -> google.protobuf.Int32Value
-	124, // 213: grid.v1.ForecastPeriod.sky_cover_percent:type_name -> google.protobuf.Int32Value
-	121, // 214: grid.v1.DailyForecastPeriod.start:type_name -> google.protobuf.Timestamp
-	121, // 215: grid.v1.DailyForecastPeriod.end:type_name -> google.protobuf.Timestamp
-	124, // 216: grid.v1.DailyForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
-	124, // 217: grid.v1.WeatherLocation.elevation_meters:type_name -> google.protobuf.Int32Value
-	121, // 218: grid.v1.WeatherForecast.issued_at:type_name -> google.protobuf.Timestamp
-	109, // 219: grid.v1.WeatherForecast.periods:type_name -> grid.v1.ForecastPeriod
-	121, // 220: grid.v1.WeatherForecast.peak_wind_gust_at:type_name -> google.protobuf.Timestamp
-	124, // 221: grid.v1.WeatherForecast.grid_elevation_meters:type_name -> google.protobuf.Int32Value
-	110, // 222: grid.v1.WeatherForecast.daily:type_name -> grid.v1.DailyForecastPeriod
-	107, // 223: grid.v1.Conditions.weather:type_name -> grid.v1.WeatherConditions
-	108, // 224: grid.v1.Conditions.fire_weather:type_name -> grid.v1.FireWeatherConditions
-	121, // 225: grid.v1.Conditions.last_updated:type_name -> google.protobuf.Timestamp
-	112, // 226: grid.v1.Conditions.forecast:type_name -> grid.v1.WeatherForecast
-	111, // 227: grid.v1.Conditions.locations:type_name -> grid.v1.WeatherLocation
-	4,   // 228: grid.v1.Conditions.weather_status:type_name -> grid.v1.SourceStatus
-	121, // 229: grid.v1.Stats.since:type_name -> google.protobuf.Timestamp
-	117, // 230: grid.v1.Stats.layers:type_name -> grid.v1.LayerStats
-	121, // 231: grid.v1.Stats.computed_at:type_name -> google.protobuf.Timestamp
-	0,   // 232: grid.v1.LayerStats.layer:type_name -> grid.v1.Layer
-	50,  // 233: grid.v1.EventList.MatchesEntry.value:type_name -> grid.v1.SearchMatch
-	80,  // 234: grid.v1.GridService.ListEvents:input_type -> grid.v1.ListEventsRequest
-	81,  // 235: grid.v1.GridService.GetEvent:input_type -> grid.v1.GetEventRequest
-	85,  // 236: grid.v1.GridService.GetEventTimeline:input_type -> grid.v1.GetEventTimelineRequest
-	59,  // 237: grid.v1.GridService.GetEventSamples:input_type -> grid.v1.GetEventSamplesRequest
-	82,  // 238: grid.v1.GridService.ListRelatedEvents:input_type -> grid.v1.ListRelatedEventsRequest
-	88,  // 239: grid.v1.GridService.GetEventHistory:input_type -> grid.v1.GetEventHistoryRequest
-	89,  // 240: grid.v1.GridService.ListHistory:input_type -> grid.v1.ListHistoryRequest
-	90,  // 241: grid.v1.GridService.Search:input_type -> grid.v1.SearchRequest
-	95,  // 242: grid.v1.GridService.ListPlaces:input_type -> grid.v1.ListPlacesRequest
-	97,  // 243: grid.v1.GridService.ResolvePlace:input_type -> grid.v1.ResolvePlaceRequest
-	96,  // 244: grid.v1.GridService.GetPlace:input_type -> grid.v1.GetPlaceRequest
-	73,  // 245: grid.v1.GridService.GetPlaceSummary:input_type -> grid.v1.GetPlaceSummaryRequest
-	100, // 246: grid.v1.GridService.ListScanners:input_type -> grid.v1.ListScannersRequest
-	103, // 247: grid.v1.GridService.ListCameras:input_type -> grid.v1.ListCamerasRequest
-	106, // 248: grid.v1.GridService.GetConditions:input_type -> grid.v1.GetConditionsRequest
-	114, // 249: grid.v1.GridService.ListSources:input_type -> grid.v1.ListSourcesRequest
-	115, // 250: grid.v1.GridService.GetStats:input_type -> grid.v1.GetStatsRequest
-	58,  // 251: grid.v1.GridService.GetRoadHistory:input_type -> grid.v1.GetRoadHistoryRequest
-	68,  // 252: grid.v1.GridService.GetMeshTelemetry:input_type -> grid.v1.GetMeshTelemetryRequest
-	48,  // 253: grid.v1.GridService.ListEvents:output_type -> grid.v1.EventList
-	16,  // 254: grid.v1.GridService.GetEvent:output_type -> grid.v1.Event
-	86,  // 255: grid.v1.GridService.GetEventTimeline:output_type -> grid.v1.EventTimeline
-	60,  // 256: grid.v1.GridService.GetEventSamples:output_type -> grid.v1.EventSamples
-	83,  // 257: grid.v1.GridService.ListRelatedEvents:output_type -> grid.v1.RelatedEventList
-	54,  // 258: grid.v1.GridService.GetEventHistory:output_type -> grid.v1.EventRevisionList
-	54,  // 259: grid.v1.GridService.ListHistory:output_type -> grid.v1.EventRevisionList
-	91,  // 260: grid.v1.GridService.Search:output_type -> grid.v1.SearchResults
-	56,  // 261: grid.v1.GridService.ListPlaces:output_type -> grid.v1.PlaceList
-	99,  // 262: grid.v1.GridService.ResolvePlace:output_type -> grid.v1.ResolvePlaceResponse
-	23,  // 263: grid.v1.GridService.GetPlace:output_type -> grid.v1.Place
-	74,  // 264: grid.v1.GridService.GetPlaceSummary:output_type -> grid.v1.PlaceSummary
-	102, // 265: grid.v1.GridService.ListScanners:output_type -> grid.v1.ScannerList
-	105, // 266: grid.v1.GridService.ListCameras:output_type -> grid.v1.CameraList
-	113, // 267: grid.v1.GridService.GetConditions:output_type -> grid.v1.Conditions
-	57,  // 268: grid.v1.GridService.ListSources:output_type -> grid.v1.SourceList
-	116, // 269: grid.v1.GridService.GetStats:output_type -> grid.v1.Stats
-	67,  // 270: grid.v1.GridService.GetRoadHistory:output_type -> grid.v1.RoadHistory
-	69,  // 271: grid.v1.GridService.GetMeshTelemetry:output_type -> grid.v1.MeshTelemetryArchive
-	253, // [253:272] is the sub-list for method output_type
-	234, // [234:253] is the sub-list for method input_type
-	234, // [234:234] is the sub-list for extension type_name
-	234, // [234:234] is the sub-list for extension extendee
-	0,   // [0:234] is the sub-list for field type_name
+	121, // 56: grid.v1.MeshAdminTelemetry.read_at:type_name -> google.protobuf.Timestamp
+	123, // 57: grid.v1.MeshAdminTelemetry.battery_volts:type_name -> google.protobuf.DoubleValue
+	123, // 58: grid.v1.MeshAdminTelemetry.battery_percent:type_name -> google.protobuf.DoubleValue
+	123, // 59: grid.v1.MeshAdminTelemetry.temperature_c:type_name -> google.protobuf.DoubleValue
+	123, // 60: grid.v1.MeshAdminTelemetry.humidity:type_name -> google.protobuf.DoubleValue
+	123, // 61: grid.v1.MeshAdminTelemetry.pressure:type_name -> google.protobuf.DoubleValue
+	124, // 62: grid.v1.MeshAdminTelemetry.noise_floor_dbm:type_name -> google.protobuf.Int32Value
+	123, // 63: grid.v1.MeshAdminTelemetry.last_snr_db:type_name -> google.protobuf.DoubleValue
+	124, // 64: grid.v1.MeshAdminTelemetry.last_rssi_dbm:type_name -> google.protobuf.Int32Value
+	124, // 65: grid.v1.MeshAdminTelemetry.tx_queue_len:type_name -> google.protobuf.Int32Value
+	121, // 66: grid.v1.PowerDetail.estimated_restoration:type_name -> google.protobuf.Timestamp
+	121, // 67: grid.v1.PowerDetail.de_energization_start:type_name -> google.protobuf.Timestamp
+	121, // 68: grid.v1.PowerDetail.de_energization_end:type_name -> google.protobuf.Timestamp
+	121, // 69: grid.v1.PowerDetail.all_clear:type_name -> google.protobuf.Timestamp
+	7,   // 70: grid.v1.BurnStatusDetail.burn_day:type_name -> grid.v1.BurnDay
+	8,   // 71: grid.v1.BurnStatusDetail.calfire_status:type_name -> grid.v1.CalfireBurnStatus
+	9,   // 72: grid.v1.BurnStatusDetail.permission:type_name -> grid.v1.BurnPermission
+	121, // 73: grid.v1.BurnStatusDetail.calfire_effective:type_name -> google.protobuf.Timestamp
+	46,  // 74: grid.v1.BurnStatusDetail.burn_lines:type_name -> grid.v1.BurnLineReading
+	121, // 75: grid.v1.BurnStatusDetail.calfire_observed_at:type_name -> google.protobuf.Timestamp
+	41,  // 76: grid.v1.RoadSegmentDetail.beyond:type_name -> grid.v1.RoadSegmentBeyond
+	40,  // 77: grid.v1.RoadSegmentDetail.causes:type_name -> grid.v1.RoadSegmentCause
+	39,  // 78: grid.v1.RoadSegmentDetail.chains:type_name -> grid.v1.RoadSegmentChain
+	43,  // 79: grid.v1.ChainControlDetail.from:type_name -> grid.v1.ChainControlPlace
+	43,  // 80: grid.v1.ChainControlDetail.to:type_name -> grid.v1.ChainControlPlace
+	44,  // 81: grid.v1.ChainControlDetail.signs:type_name -> grid.v1.ChainControlSign
+	19,  // 82: grid.v1.ChainControlPlace.location:type_name -> grid.v1.LatLng
+	121, // 83: grid.v1.ChainControlSign.since:type_name -> google.protobuf.Timestamp
+	19,  // 84: grid.v1.ChainControlSign.location:type_name -> grid.v1.LatLng
+	4,   // 85: grid.v1.SourceHealthDetail.status:type_name -> grid.v1.SourceStatus
+	121, // 86: grid.v1.SourceHealthDetail.since:type_name -> google.protobuf.Timestamp
+	121, // 87: grid.v1.SourceHealthDetail.last_success_at:type_name -> google.protobuf.Timestamp
+	7,   // 88: grid.v1.BurnLineReading.burn_day:type_name -> grid.v1.BurnDay
+	47,  // 89: grid.v1.BurnLineReading.observation:type_name -> grid.v1.BurnObservation
+	121, // 90: grid.v1.BurnObservation.observed_at:type_name -> google.protobuf.Timestamp
+	16,  // 91: grid.v1.EventList.events:type_name -> grid.v1.Event
+	124, // 92: grid.v1.EventList.total_matches:type_name -> google.protobuf.Int32Value
+	49,  // 93: grid.v1.EventList.counts:type_name -> grid.v1.EventCount
+	119, // 94: grid.v1.EventList.matches:type_name -> grid.v1.EventList.MatchesEntry
+	52,  // 95: grid.v1.EventList.search:type_name -> grid.v1.SearchInfo
+	0,   // 96: grid.v1.EventCount.layer:type_name -> grid.v1.Layer
+	51,  // 97: grid.v1.SearchMatch.parts:type_name -> grid.v1.SearchMatchPart
+	121, // 98: grid.v1.SearchInfo.since:type_name -> google.protobuf.Timestamp
+	121, // 99: grid.v1.EventRevision.observed_at:type_name -> google.protobuf.Timestamp
+	121, // 100: grid.v1.EventRevision.ingested_at:type_name -> google.protobuf.Timestamp
+	16,  // 101: grid.v1.EventRevision.event:type_name -> grid.v1.Event
+	50,  // 102: grid.v1.EventRevision.match:type_name -> grid.v1.SearchMatch
+	11,  // 103: grid.v1.EventRevision.kind:type_name -> grid.v1.RevisionKind
+	53,  // 104: grid.v1.EventRevisionList.revisions:type_name -> grid.v1.EventRevision
+	124, // 105: grid.v1.EventRevisionList.total_matches:type_name -> google.protobuf.Int32Value
+	55,  // 106: grid.v1.EventRevisionList.collapsed:type_name -> grid.v1.EventHistoryMatch
+	52,  // 107: grid.v1.EventRevisionList.search:type_name -> grid.v1.SearchInfo
+	53,  // 108: grid.v1.EventHistoryMatch.first:type_name -> grid.v1.EventRevision
+	121, // 109: grid.v1.EventHistoryMatch.last_observed_at:type_name -> google.protobuf.Timestamp
+	23,  // 110: grid.v1.PlaceList.places:type_name -> grid.v1.Place
+	22,  // 111: grid.v1.SourceList.sources:type_name -> grid.v1.Source
+	121, // 112: grid.v1.GetRoadHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	121, // 113: grid.v1.GetRoadHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	121, // 114: grid.v1.GetEventSamplesRequest.from:type_name -> google.protobuf.Timestamp
+	121, // 115: grid.v1.GetEventSamplesRequest.to:type_name -> google.protobuf.Timestamp
+	0,   // 116: grid.v1.EventSamples.layer:type_name -> grid.v1.Layer
+	121, // 117: grid.v1.EventSamples.from:type_name -> google.protobuf.Timestamp
+	121, // 118: grid.v1.EventSamples.to:type_name -> google.protobuf.Timestamp
+	61,  // 119: grid.v1.EventSamples.coverage:type_name -> grid.v1.SampleCoverage
+	62,  // 120: grid.v1.EventSamples.gaps:type_name -> grid.v1.SampleGap
+	63,  // 121: grid.v1.EventSamples.road:type_name -> grid.v1.RoadSamplePoint
+	64,  // 122: grid.v1.EventSamples.weather:type_name -> grid.v1.WeatherSamplePoint
+	121, // 123: grid.v1.SampleCoverage.first:type_name -> google.protobuf.Timestamp
+	121, // 124: grid.v1.SampleCoverage.last:type_name -> google.protobuf.Timestamp
+	121, // 125: grid.v1.SampleGap.from:type_name -> google.protobuf.Timestamp
+	121, // 126: grid.v1.SampleGap.to:type_name -> google.protobuf.Timestamp
+	121, // 127: grid.v1.RoadSamplePoint.at:type_name -> google.protobuf.Timestamp
+	123, // 128: grid.v1.RoadSamplePoint.duration_minutes:type_name -> google.protobuf.DoubleValue
+	124, // 129: grid.v1.RoadSamplePoint.duration_minutes_min:type_name -> google.protobuf.Int32Value
+	124, // 130: grid.v1.RoadSamplePoint.duration_minutes_max:type_name -> google.protobuf.Int32Value
+	123, // 131: grid.v1.RoadSamplePoint.delay_minutes:type_name -> google.protobuf.DoubleValue
+	124, // 132: grid.v1.RoadSamplePoint.delay_minutes_max:type_name -> google.protobuf.Int32Value
+	121, // 133: grid.v1.WeatherSamplePoint.at:type_name -> google.protobuf.Timestamp
+	123, // 134: grid.v1.WeatherSamplePoint.temperature_celsius:type_name -> google.protobuf.DoubleValue
+	123, // 135: grid.v1.WeatherSamplePoint.temperature_celsius_min:type_name -> google.protobuf.DoubleValue
+	123, // 136: grid.v1.WeatherSamplePoint.temperature_celsius_max:type_name -> google.protobuf.DoubleValue
+	123, // 137: grid.v1.WeatherSamplePoint.feels_like_celsius:type_name -> google.protobuf.DoubleValue
+	123, // 138: grid.v1.WeatherSamplePoint.feels_like_celsius_min:type_name -> google.protobuf.DoubleValue
+	123, // 139: grid.v1.WeatherSamplePoint.humidity_percent:type_name -> google.protobuf.DoubleValue
+	123, // 140: grid.v1.WeatherSamplePoint.wind_speed_kmh:type_name -> google.protobuf.DoubleValue
+	123, // 141: grid.v1.WeatherSamplePoint.wind_speed_kmh_max:type_name -> google.protobuf.DoubleValue
+	123, // 142: grid.v1.WeatherSamplePoint.wind_gust_kmh_max:type_name -> google.protobuf.DoubleValue
+	124, // 143: grid.v1.WeatherSamplePoint.wind_direction_degrees:type_name -> google.protobuf.Int32Value
+	123, // 144: grid.v1.WeatherSamplePoint.visibility_km:type_name -> google.protobuf.DoubleValue
+	123, // 145: grid.v1.WeatherSamplePoint.visibility_km_min:type_name -> google.protobuf.DoubleValue
+	123, // 146: grid.v1.WeatherSamplePoint.rain_mm_per_hour:type_name -> google.protobuf.DoubleValue
+	123, // 147: grid.v1.WeatherSamplePoint.rain_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
+	123, // 148: grid.v1.WeatherSamplePoint.snow_mm_per_hour:type_name -> google.protobuf.DoubleValue
+	123, // 149: grid.v1.WeatherSamplePoint.snow_mm_per_hour_max:type_name -> google.protobuf.DoubleValue
+	65,  // 150: grid.v1.WeatherSamplePoint.conditions:type_name -> grid.v1.WeatherSampleCondition
+	121, // 151: grid.v1.RoadSample.at:type_name -> google.protobuf.Timestamp
+	124, // 152: grid.v1.RoadSample.duration_minutes:type_name -> google.protobuf.Int32Value
+	124, // 153: grid.v1.RoadSample.delay_minutes:type_name -> google.protobuf.Int32Value
+	121, // 154: grid.v1.RoadHistory.from:type_name -> google.protobuf.Timestamp
+	121, // 155: grid.v1.RoadHistory.to:type_name -> google.protobuf.Timestamp
+	66,  // 156: grid.v1.RoadHistory.samples:type_name -> grid.v1.RoadSample
+	121, // 157: grid.v1.GetMeshTelemetryRequest.from:type_name -> google.protobuf.Timestamp
+	121, // 158: grid.v1.GetMeshTelemetryRequest.to:type_name -> google.protobuf.Timestamp
+	121, // 159: grid.v1.MeshTelemetryArchive.from:type_name -> google.protobuf.Timestamp
+	121, // 160: grid.v1.MeshTelemetryArchive.to:type_name -> google.protobuf.Timestamp
+	71,  // 161: grid.v1.MeshTelemetryArchive.coverage:type_name -> grid.v1.MeshTelemetryCoverage
+	126, // 162: grid.v1.MeshTelemetryArchive.cadence_seconds:type_name -> google.protobuf.Int64Value
+	121, // 163: grid.v1.MeshTelemetryArchive.reboots:type_name -> google.protobuf.Timestamp
+	72,  // 164: grid.v1.MeshTelemetryArchive.samples:type_name -> grid.v1.MeshTelemetrySample
+	70,  // 165: grid.v1.MeshTelemetryArchive.pushed:type_name -> grid.v1.MeshPushedReading
+	121, // 166: grid.v1.MeshPushedReading.at:type_name -> google.protobuf.Timestamp
+	123, // 167: grid.v1.MeshPushedReading.battery_volts:type_name -> google.protobuf.DoubleValue
+	123, // 168: grid.v1.MeshPushedReading.temperature_c:type_name -> google.protobuf.DoubleValue
+	121, // 169: grid.v1.MeshPushedReading.received_at:type_name -> google.protobuf.Timestamp
+	121, // 170: grid.v1.MeshTelemetryCoverage.from:type_name -> google.protobuf.Timestamp
+	121, // 171: grid.v1.MeshTelemetryCoverage.to:type_name -> google.protobuf.Timestamp
+	34,  // 172: grid.v1.MeshTelemetrySample.reading:type_name -> grid.v1.MeshAdminTelemetry
+	121, // 173: grid.v1.MeshTelemetrySample.received_at:type_name -> google.protobuf.Timestamp
+	121, // 174: grid.v1.PlaceSummary.generated_at:type_name -> google.protobuf.Timestamp
+	75,  // 175: grid.v1.PlaceSummary.summary:type_name -> grid.v1.SummaryStats
+	77,  // 176: grid.v1.PlaceSummary.domains:type_name -> grid.v1.SummaryDomain
+	79,  // 177: grid.v1.PlaceSummary.sources:type_name -> grid.v1.SummarySourceHealth
+	120, // 178: grid.v1.SummaryStats.severity_counts:type_name -> grid.v1.SummaryStats.SeverityCountsEntry
+	124, // 179: grid.v1.SummaryStats.active_evacuations:type_name -> google.protobuf.Int32Value
+	76,  // 180: grid.v1.SummaryStats.top_events:type_name -> grid.v1.SummaryTopEvent
+	78,  // 181: grid.v1.SummaryDomain.headlines:type_name -> grid.v1.SummaryDomainHeadline
+	121, // 182: grid.v1.SummarySourceHealth.last_success_at:type_name -> google.protobuf.Timestamp
+	84,  // 183: grid.v1.RelatedEventList.related:type_name -> grid.v1.RelatedEvent
+	16,  // 184: grid.v1.RelatedEvent.event:type_name -> grid.v1.Event
+	12,  // 185: grid.v1.RelatedEvent.confidence:type_name -> grid.v1.RelationConfidence
+	87,  // 186: grid.v1.EventTimeline.entries:type_name -> grid.v1.TimelineEntry
+	121, // 187: grid.v1.TimelineEntry.at:type_name -> google.protobuf.Timestamp
+	14,  // 188: grid.v1.TimelineEntry.kind:type_name -> grid.v1.TimelineKind
+	13,  // 189: grid.v1.TimelineEntry.clock:type_name -> grid.v1.TimelineClock
+	93,  // 190: grid.v1.SearchResults.hits:type_name -> grid.v1.SearchHit
+	92,  // 191: grid.v1.SearchResults.totals:type_name -> grid.v1.SearchKindTotal
+	15,  // 192: grid.v1.SearchResults.unavailable:type_name -> grid.v1.SearchKind
+	52,  // 193: grid.v1.SearchResults.search:type_name -> grid.v1.SearchInfo
+	15,  // 194: grid.v1.SearchKindTotal.kind:type_name -> grid.v1.SearchKind
+	15,  // 195: grid.v1.SearchHit.kind:type_name -> grid.v1.SearchKind
+	50,  // 196: grid.v1.SearchHit.match:type_name -> grid.v1.SearchMatch
+	94,  // 197: grid.v1.SearchHit.event:type_name -> grid.v1.SearchHitEvent
+	0,   // 198: grid.v1.SearchHitEvent.layer:type_name -> grid.v1.Layer
+	2,   // 199: grid.v1.SearchHitEvent.status:type_name -> grid.v1.EventStatus
+	1,   // 200: grid.v1.SearchHitEvent.severity:type_name -> grid.v1.Severity
+	121, // 201: grid.v1.SearchHitEvent.observed_at:type_name -> google.protobuf.Timestamp
+	98,  // 202: grid.v1.ResolvePlaceResponse.query:type_name -> grid.v1.ResolveQuery
+	23,  // 203: grid.v1.ResolvePlaceResponse.places:type_name -> grid.v1.Place
+	101, // 204: grid.v1.ScannerList.scanners:type_name -> grid.v1.Scanner
+	19,  // 205: grid.v1.Camera.location:type_name -> grid.v1.LatLng
+	104, // 206: grid.v1.CameraList.cameras:type_name -> grid.v1.Camera
+	121, // 207: grid.v1.CameraList.last_source_update:type_name -> google.protobuf.Timestamp
+	121, // 208: grid.v1.WeatherConditions.observed_at:type_name -> google.protobuf.Timestamp
+	121, // 209: grid.v1.ForecastPeriod.time:type_name -> google.protobuf.Timestamp
+	124, // 210: grid.v1.ForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
+	123, // 211: grid.v1.ForecastPeriod.precipitation_mm:type_name -> google.protobuf.DoubleValue
+	123, // 212: grid.v1.ForecastPeriod.snowfall_mm:type_name -> google.protobuf.DoubleValue
+	124, // 213: grid.v1.ForecastPeriod.snow_level_meters:type_name -> google.protobuf.Int32Value
+	124, // 214: grid.v1.ForecastPeriod.sky_cover_percent:type_name -> google.protobuf.Int32Value
+	121, // 215: grid.v1.DailyForecastPeriod.start:type_name -> google.protobuf.Timestamp
+	121, // 216: grid.v1.DailyForecastPeriod.end:type_name -> google.protobuf.Timestamp
+	124, // 217: grid.v1.DailyForecastPeriod.precipitation_probability_percent:type_name -> google.protobuf.Int32Value
+	124, // 218: grid.v1.WeatherLocation.elevation_meters:type_name -> google.protobuf.Int32Value
+	121, // 219: grid.v1.WeatherForecast.issued_at:type_name -> google.protobuf.Timestamp
+	109, // 220: grid.v1.WeatherForecast.periods:type_name -> grid.v1.ForecastPeriod
+	121, // 221: grid.v1.WeatherForecast.peak_wind_gust_at:type_name -> google.protobuf.Timestamp
+	124, // 222: grid.v1.WeatherForecast.grid_elevation_meters:type_name -> google.protobuf.Int32Value
+	110, // 223: grid.v1.WeatherForecast.daily:type_name -> grid.v1.DailyForecastPeriod
+	107, // 224: grid.v1.Conditions.weather:type_name -> grid.v1.WeatherConditions
+	108, // 225: grid.v1.Conditions.fire_weather:type_name -> grid.v1.FireWeatherConditions
+	121, // 226: grid.v1.Conditions.last_updated:type_name -> google.protobuf.Timestamp
+	112, // 227: grid.v1.Conditions.forecast:type_name -> grid.v1.WeatherForecast
+	111, // 228: grid.v1.Conditions.locations:type_name -> grid.v1.WeatherLocation
+	4,   // 229: grid.v1.Conditions.weather_status:type_name -> grid.v1.SourceStatus
+	121, // 230: grid.v1.Stats.since:type_name -> google.protobuf.Timestamp
+	117, // 231: grid.v1.Stats.layers:type_name -> grid.v1.LayerStats
+	121, // 232: grid.v1.Stats.computed_at:type_name -> google.protobuf.Timestamp
+	0,   // 233: grid.v1.LayerStats.layer:type_name -> grid.v1.Layer
+	50,  // 234: grid.v1.EventList.MatchesEntry.value:type_name -> grid.v1.SearchMatch
+	80,  // 235: grid.v1.GridService.ListEvents:input_type -> grid.v1.ListEventsRequest
+	81,  // 236: grid.v1.GridService.GetEvent:input_type -> grid.v1.GetEventRequest
+	85,  // 237: grid.v1.GridService.GetEventTimeline:input_type -> grid.v1.GetEventTimelineRequest
+	59,  // 238: grid.v1.GridService.GetEventSamples:input_type -> grid.v1.GetEventSamplesRequest
+	82,  // 239: grid.v1.GridService.ListRelatedEvents:input_type -> grid.v1.ListRelatedEventsRequest
+	88,  // 240: grid.v1.GridService.GetEventHistory:input_type -> grid.v1.GetEventHistoryRequest
+	89,  // 241: grid.v1.GridService.ListHistory:input_type -> grid.v1.ListHistoryRequest
+	90,  // 242: grid.v1.GridService.Search:input_type -> grid.v1.SearchRequest
+	95,  // 243: grid.v1.GridService.ListPlaces:input_type -> grid.v1.ListPlacesRequest
+	97,  // 244: grid.v1.GridService.ResolvePlace:input_type -> grid.v1.ResolvePlaceRequest
+	96,  // 245: grid.v1.GridService.GetPlace:input_type -> grid.v1.GetPlaceRequest
+	73,  // 246: grid.v1.GridService.GetPlaceSummary:input_type -> grid.v1.GetPlaceSummaryRequest
+	100, // 247: grid.v1.GridService.ListScanners:input_type -> grid.v1.ListScannersRequest
+	103, // 248: grid.v1.GridService.ListCameras:input_type -> grid.v1.ListCamerasRequest
+	106, // 249: grid.v1.GridService.GetConditions:input_type -> grid.v1.GetConditionsRequest
+	114, // 250: grid.v1.GridService.ListSources:input_type -> grid.v1.ListSourcesRequest
+	115, // 251: grid.v1.GridService.GetStats:input_type -> grid.v1.GetStatsRequest
+	58,  // 252: grid.v1.GridService.GetRoadHistory:input_type -> grid.v1.GetRoadHistoryRequest
+	68,  // 253: grid.v1.GridService.GetMeshTelemetry:input_type -> grid.v1.GetMeshTelemetryRequest
+	48,  // 254: grid.v1.GridService.ListEvents:output_type -> grid.v1.EventList
+	16,  // 255: grid.v1.GridService.GetEvent:output_type -> grid.v1.Event
+	86,  // 256: grid.v1.GridService.GetEventTimeline:output_type -> grid.v1.EventTimeline
+	60,  // 257: grid.v1.GridService.GetEventSamples:output_type -> grid.v1.EventSamples
+	83,  // 258: grid.v1.GridService.ListRelatedEvents:output_type -> grid.v1.RelatedEventList
+	54,  // 259: grid.v1.GridService.GetEventHistory:output_type -> grid.v1.EventRevisionList
+	54,  // 260: grid.v1.GridService.ListHistory:output_type -> grid.v1.EventRevisionList
+	91,  // 261: grid.v1.GridService.Search:output_type -> grid.v1.SearchResults
+	56,  // 262: grid.v1.GridService.ListPlaces:output_type -> grid.v1.PlaceList
+	99,  // 263: grid.v1.GridService.ResolvePlace:output_type -> grid.v1.ResolvePlaceResponse
+	23,  // 264: grid.v1.GridService.GetPlace:output_type -> grid.v1.Place
+	74,  // 265: grid.v1.GridService.GetPlaceSummary:output_type -> grid.v1.PlaceSummary
+	102, // 266: grid.v1.GridService.ListScanners:output_type -> grid.v1.ScannerList
+	105, // 267: grid.v1.GridService.ListCameras:output_type -> grid.v1.CameraList
+	113, // 268: grid.v1.GridService.GetConditions:output_type -> grid.v1.Conditions
+	57,  // 269: grid.v1.GridService.ListSources:output_type -> grid.v1.SourceList
+	116, // 270: grid.v1.GridService.GetStats:output_type -> grid.v1.Stats
+	67,  // 271: grid.v1.GridService.GetRoadHistory:output_type -> grid.v1.RoadHistory
+	69,  // 272: grid.v1.GridService.GetMeshTelemetry:output_type -> grid.v1.MeshTelemetryArchive
+	254, // [254:273] is the sub-list for method output_type
+	235, // [235:254] is the sub-list for method input_type
+	235, // [235:235] is the sub-list for extension type_name
+	235, // [235:235] is the sub-list for extension extendee
+	0,   // [0:235] is the sub-list for field type_name
 }
 
 func init() { file_grid_proto_init() }

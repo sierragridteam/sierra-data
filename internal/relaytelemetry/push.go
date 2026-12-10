@@ -358,11 +358,17 @@ func (p *Poller) Push(push meshrelay.Push) {
 	if reading.TemperatureC != nil {
 		s.TemperatureC = reading.TemperatureC
 	}
+	if ns.how == "" && ns.readAt.IsZero() {
+		ns.readAt = ns.lastSuccess // the sample was read then
+	}
 	ns.sample, ns.how = &s, howPush
 	if now.After(ns.lastSuccess) {
 		ns.lastAttempt, ns.lastSuccess = now, now
 	}
 	ns.outcome = outcomeOK
+	for len(ns.pushes) > 0 && now.Sub(ns.pushes[0].at) >= time.Hour {
+		ns.pushes = ns.pushes[1:]
+	}
 	if len(ns.pushes) < 64 {
 		ns.pushes = append(ns.pushes, pushed{at: now, volts: reading.Voltage, celsius: reading.TemperatureC})
 	}

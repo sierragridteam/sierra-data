@@ -870,6 +870,7 @@ spec:
           reporterId: {type: string, example: alanpi}
           reportedAt: {type: string, format: date-time}
           lastSuccessAt: {type: string, format: date-time}
+          how: {type: string, enum: [push, alive], description: "Present when `lastSuccessAt` was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). The values are then older than `lastSuccessAt`; see `mesh.telemetry.admin` on the event."}
           batteryVolts: {type: number}
           batteryPercent: {type: number}
           batteryPercentSource: {type: string, example: estimated}
@@ -1064,6 +1065,20 @@ spec:
           full_evts: {type: integer, format: int64, nullable: true}
           recv_errors: {type: integer, format: int64, nullable: true}
           online: {type: boolean, nullable: true, description: "Accepted and logged, but not used; reachability comes from last_success."}
+          read_via: {type: array, items: {type: string}, description: "Ids of the monitor's own radios that have read this node. Optional; at most 16."}
+          via: {type: string, description: "The one of them that took this reading. Optional."}
+          how: {type: string, enum: [push, alive], description: "What last_success was when it was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). Optional; absent is a read."}
+          read_at: {type: integer, format: int64, nullable: true, description: "With `how`: unix seconds of the read the entry's values come from. Optional."}
+          pushes:
+            type: array
+            description: "What the node sent the monitor by itself lately; repeat recent ones in every report, each is archived once. Optional; at most 32. One with an `at` ahead of the server's clock or over a day old is ignored."
+            items:
+              type: object
+              required: [at]
+              properties:
+                at: {type: integer, format: int64, description: "Unix seconds when the monitor received it."}
+                battery_voltage: {type: number, nullable: true}
+                temperature_c: {type: number, nullable: true}
       MeshPacketReport:
         type: object
         description: |

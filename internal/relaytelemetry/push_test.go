@@ -151,10 +151,13 @@ func TestPushUpdatesTheReading(t *testing.T) {
 	require.Len(t, e.Pushes, 1)
 	assert.Equal(t, t0.Add(20*time.Minute).Unix(), e.Pushes[0].At)
 	assert.InDelta(t, 3.71, *e.Pushes[0].BatteryVoltage, 1e-9)
+	assert.Equal(t, t0.Unix(), *e.ReadAt)
 	h.run(56 * time.Minute) // a renewal: the entry is "alive" now
 	e = h.entry()
 	assert.Equal(t, "alive", e.How)
 	require.Len(t, e.Pushes, 1)
+	require.NotNil(t, e.ReadAt, "the values are still the first read's")
+	assert.Equal(t, t0.Unix(), *e.ReadAt)
 
 	// The next status read is a read again.
 	h.reps.mv = 3650
@@ -385,6 +388,8 @@ func TestPushStateSurvivesARestart(t *testing.T) {
 	h2.at(60 * time.Minute)
 	assert.Empty(t, h2.calls(), "nothing is due")
 	after := h2.entry()
+	require.NotNil(t, after.ReadAt)
+	assert.Equal(t, t0.Unix(), *after.ReadAt, "nor forget when it was read")
 	assert.Equal(t, "alive", after.How, "a renewal doesn't turn into a read")
 	assert.Equal(t, *before.LastSuccess, *after.LastSuccess)
 	h2.now = t0.Add(70 * time.Minute)

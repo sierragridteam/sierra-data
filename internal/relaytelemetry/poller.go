@@ -152,8 +152,11 @@ type nodeState struct {
 	name        string
 	lastAttempt time.Time
 	lastSuccess time.Time
-	sample      *Sample // last successful reading; nil if never reached
-	outcome     string  // last poll outcome, to log changes only
+	// readAt is when the sample's status was read, for a shared repeater
+	// whose last success may be something else (how). Zero: lastSuccess.
+	readAt  time.Time
+	sample  *Sample // last successful reading; nil if never reached
+	outcome string  // last poll outcome, to log changes only
 	// Shared repeaters: the last signed advert a gateway's node stored for
 	// it, and the one the Grid last accepted (forwarded only on change).
 	// Gateway nodes: the node's own advert from this poll's read (nil after a

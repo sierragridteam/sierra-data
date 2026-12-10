@@ -2763,7 +2763,12 @@
             "push",
             "alive"
           ],
-          "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent telemetry by itself (MeshCore 1.19 and later). `alive`: the node\nanswered the monitor and nothing was read. For `push` and `alive` the\nnode was reached at `lastSuccessAt`, but the values below are the latest\nthe monitor has, not a reading taken then: the counters and most gauges\nare from its last read, which is older, and the battery and temperature\nmay be from a later push. A monitor's read is preferred here over\nanother monitor's `push` or `alive`, whichever is newer."
+          "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent telemetry by itself (MeshCore 1.19 and later). `alive`: the node\nanswered the monitor and nothing was read. For `push` and `alive` the\nnode was reached at `lastSuccessAt`, but the values below are the latest\nthe monitor has, not a reading taken then: the counters and most gauges\nwere read at `readAt`, and the battery and temperature may be from a\npush since. When several monitors report a node, the one whose `readAt`\nis newest is shown."
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the monitor read the node's status: the time the counters and\ngauges below are from. Equal to `lastSuccessAt` when `how` is empty.\n`null` when `how` is set and the monitor does not say, and on archived\nsamples (where `lastSuccessAt` is the read)."
         },
         "batteryVolts": {
           "type": "number",

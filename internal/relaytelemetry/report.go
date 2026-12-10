@@ -77,9 +77,13 @@ type ReportEntry struct {
 	// repeater sent telemetry by itself) or "alive" (it answered, nothing was
 	// read). The values are then the latest known, not a read at that time.
 	How string `json:"how,omitempty"`
+	// ReadAt is when the status the entry's counters come from was read,
+	// when that isn't last_success (unix seconds).
+	ReadAt *int64 `json:"read_at,omitempty"`
 	// Pushes is what the repeater sent by itself in the last hour (the
-	// newest reportedPushes). Every report repeats them, so one that doesn't
-	// reach the Grid loses nothing; the Grid stores each once.
+	// newest reportedPushes). Every report repeats them, so a report that
+	// doesn't reach the Grid is made up for by the next; the Grid stores
+	// each once. They aren't saved: a restart loses the ones not yet sent.
 	Pushes []ReportPush `json:"pushes,omitempty"`
 }
 
@@ -121,6 +125,9 @@ func (p *Poller) Report() Report {
 		}
 		e := ReportEntry{ID: st.pubkey, Name: st.name, LastAttempt: unix(st.lastAttempt),
 			LastSuccess: unix(st.lastSuccess), Online: st.outcome == outcomeOK, How: st.how}
+		if st.how != "" && !st.readAt.IsZero() {
+			e.ReadAt = unix(st.readAt)
+		}
 		now := p.cfg.Now()
 		for i, ps := range st.pushes {
 			if now.Sub(ps.at) < time.Hour && len(st.pushes)-i <= reportedPushes && (ps.volts != nil || ps.celsius != nil) {

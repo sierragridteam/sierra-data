@@ -35,8 +35,12 @@ relay's setting is off), so today's responses differ only by the new keys.
   telemetry by itself; `"alive"` when it answered the monitor without being
   read. For `push` and `alive` the node was reached at `lastSuccessAt`, but
   the values are the latest the monitor has, not a reading taken then: the
-  counters are from its last read, which is older. Archived samples always
-  have `how: ""`.
+  counters are from its last read, at the new `readAt` (equal to
+  `lastSuccessAt` for a read; `null` when a monitor does not say). When
+  several monitors report a node, the event shows the one whose read is
+  newest (it was the one whose last success was newest, which is the same
+  thing for monitors that only read). Archived samples always have
+  `how: ""`.
 - `GET /api/v1/mesh/telemetry` has two new keys. `pushed` lists what the node
   sent by itself in the window: `{at, reporterId, batteryVolts, temperatureC,
   receivedAt}`, either value `null` when that push did not carry it.
@@ -45,7 +49,7 @@ relay's setting is off), so today's responses differ only by the new keys.
   so a client that computes rates from `samples` needs no change. Draw
   `pushed` as extra points on a battery or temperature line.
 - `POST /api/v1/ingest/mesh.repeater` accepts two optional keys per repeater,
-  `how` and `pushes`; see the reporter guide.
+  `how`, `read_at` and `pushes`; see the reporter guide.
 
 ## 2026-11-30 (mesh links are single radio hops; a node's neighbors are related to it)
 

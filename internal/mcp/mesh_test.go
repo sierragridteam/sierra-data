@@ -1246,3 +1246,61 @@ func TestMeshNode_ActivityAndMonitorAreApart(t *testing.T) {
 		t.Error("a node silent on the mesh and not answering its monitor should alarm")
 	}
 }
+
+// A monitor's last success that read nothing (the node only answered, or
+// sent its telemetry by itself) is not presented as a read: the values keep
+// the time they were read.
+func TestMeshNodeReadingSaysWhenItWasNotARead(t *testing.T) {
+	eq := func(what string, got, want interface{}) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s = %v, want %v", what, got, want)
+		}
+	}
+	has := func(what string, got interface{}, want string) {
+		t.Helper()
+		if text, _ := got.(string); !strings.Contains(text, want) {
+			t.Errorf("%s = %q, want it to say %q", what, text, want)
+		}
+	}
+	names := func(string) string { return "" }
+	n := meshNode{Type: "repeater", Reachability: "REACHABLE", Admin: map[string]interface{}{
+		"reporterId": "relay", "lastSuccessAt": ago(2 * time.Minute), "lastAttemptAt": ago(2 * time.Minute),
+		"how": "alive", "readAt": ago(100 * time.Minute), "batteryVolts": 3.9, "noiseFloorDbm": -110.0,
+	}}
+	r := n.reading(meshNow)
+	eq("reached_at", r["reached_at"], stamp(meshNow.Add(-2*time.Minute)))
+	eq("read_at", r["read_at"], stamp(meshNow.Add(-100*time.Minute)))
+	eq("is_current", r["is_current"], false)
+	has("note", r["note"], "answered a request")
+	has("note", r["note"], "last full read")
+
+	m := n.monitor(meshNow, names)
+	eq("last_reached_at", m["last_reached_at"], stamp(meshNow.Add(-2*time.Minute)))
+	eq("last_read_at", m["last_read_at"], stamp(meshNow.Add(-100*time.Minute)))
+
+	// An answer says nothing about the battery; a push is the battery.
+	_, when, _ := n.battery()
+	eq("battery time (alive)", when.Unix(), meshNow.Add(-100*time.Minute).Unix())
+	n.Admin["how"] = "push"
+	_, when, _ = n.battery()
+	eq("battery time (push)", when.Unix(), meshNow.Add(-2*time.Minute).Unix())
+	has("note", n.reading(meshNow)["note"], "sent telemetry by itself")
+
+	// No read time stated: nothing is claimed about when.
+	delete(n.Admin, "readAt")
+	r = n.reading(meshNow)
+	if _, ok := r["read_at"]; ok {
+		t.Errorf("read_at = %v with no read time stated", r["read_at"])
+	}
+	has("note", r["note"], "when is not known")
+	eq("last_read_at", n.monitor(meshNow, names)["last_read_at"], nil)
+
+	// A read is as it was.
+	delete(n.Admin, "how")
+	r = n.reading(meshNow)
+	eq("read_at", r["read_at"], stamp(meshNow.Add(-2*time.Minute)))
+	if _, ok := r["reached_at"]; ok {
+		t.Error("a read has no reached_at")
+	}
+}

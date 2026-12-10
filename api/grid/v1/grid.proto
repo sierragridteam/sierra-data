@@ -1178,13 +1178,18 @@ message MeshAdminTelemetry {
   // answered the monitor and nothing was read. For `push` and `alive` the
   // node was reached at `lastSuccessAt`, but the values below are the latest
   // the monitor has, not a reading taken then: the counters and most gauges
-  // are from its last read, which is older, and the battery and temperature
-  // may be from a later push. A monitor's read is preferred here over
-  // another monitor's `push` or `alive`, whichever is newer.
+  // were read at `readAt`, and the battery and temperature may be from a
+  // push since. When several monitors report a node, the one whose `readAt`
+  // is newest is shown.
   string how = 6 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
     example: "\"\""
     enum: ["", "push", "alive"]
   }];
+  // When the monitor read the node's status: the time the counters and
+  // gauges below are from. Equal to `lastSuccessAt` when `how` is empty.
+  // `null` when `how` is set and the monitor does not say, and on archived
+  // samples (where `lastSuccessAt` is the read).
+  google.protobuf.Timestamp read_at = 7;
 
   // Battery voltage in volts. Nullable.
   google.protobuf.DoubleValue battery_volts = 10 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "3.97"}];

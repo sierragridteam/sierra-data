@@ -4852,6 +4852,14 @@
           "batteryVolts": {
             "type": "number"
           },
+          "how": {
+            "description": "Present when `lastSuccessAt` was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). The values are then older than `lastSuccessAt`; see `mesh.telemetry.admin` on the event.",
+            "enum": [
+              "push",
+              "alive"
+            ],
+            "type": "string"
+          },
           "lastSuccessAt": {
             "format": "date-time",
             "type": "string"
@@ -5788,6 +5796,14 @@
             "nullable": true,
             "type": "integer"
           },
+          "how": {
+            "description": "What last_success was when it was not a read of the node's status: the node sent telemetry by itself (`push`) or only answered (`alive`). Optional; absent is a read.",
+            "enum": [
+              "push",
+              "alive"
+            ],
+            "type": "string"
+          },
           "humidity": {
             "nullable": true,
             "type": "number"
@@ -5843,6 +5859,44 @@
             "nullable": true,
             "type": "number"
           },
+          "pushes": {
+            "description": "What the node sent the monitor by itself lately; repeat recent ones in every report, each is archived once. Optional; at most 32. One with an `at` ahead of the server's clock or over a day old is ignored.",
+            "items": {
+              "properties": {
+                "at": {
+                  "description": "Unix seconds when the monitor received it.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "battery_voltage": {
+                  "nullable": true,
+                  "type": "number"
+                },
+                "temperature_c": {
+                  "nullable": true,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "read_at": {
+            "description": "With `how`: unix seconds of the read the entry's values come from. Optional.",
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
+          "read_via": {
+            "description": "Ids of the monitor's own radios that have read this node. Optional; at most 16.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "recv_direct": {
             "format": "int64",
             "nullable": true,
@@ -5885,6 +5939,10 @@
             "format": "int64",
             "nullable": true,
             "type": "integer"
+          },
+          "via": {
+            "description": "The one of them that took this reading. Optional.",
+            "type": "string"
           }
         },
         "required": [
@@ -7850,7 +7908,7 @@
             "type": "string"
           },
           "how": {
-            "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent telemetry by itself (MeshCore 1.19 and later). `alive`: the node\nanswered the monitor and nothing was read. For `push` and `alive` the\nnode was reached at `lastSuccessAt`, but the values below are the latest\nthe monitor has, not a reading taken then: the counters and most gauges\nare from its last read, which is older, and the battery and temperature\nmay be from a later push. A monitor's read is preferred here over\nanother monitor's `push` or `alive`, whichever is newer.",
+            "description": "What `lastSuccessAt` was, when it was not a read of the node's status.\nEmpty string: a read, and every value below is from it. `push`: the node\nsent telemetry by itself (MeshCore 1.19 and later). `alive`: the node\nanswered the monitor and nothing was read. For `push` and `alive` the\nnode was reached at `lastSuccessAt`, but the values below are the latest\nthe monitor has, not a reading taken then: the counters and most gauges\nwere read at `readAt`, and the battery and temperature may be from a\npush since. When several monitors report a node, the one whose `readAt`\nis newest is shown.",
             "enum": [
               "",
               "push",
@@ -7915,6 +7973,12 @@
             "format": "double",
             "nullable": true,
             "type": "number"
+          },
+          "readAt": {
+            "description": "When the monitor read the node's status: the time the counters and\ngauges below are from. Equal to `lastSuccessAt` when `how` is empty.\n`null` when `how` is set and the monitor does not say, and on archived\nsamples (where `lastSuccessAt` is the read).",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
           },
           "recvDirect": {
             "description": "Direct-routed packets received since boot.",
@@ -8002,6 +8066,7 @@
           "packetsReceived",
           "packetsSent",
           "pressure",
+          "readAt",
           "recvDirect",
           "recvErrors",
           "recvFlood",

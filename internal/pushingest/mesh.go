@@ -182,6 +182,11 @@ type meshRepeaterIn struct {
 	// values are the latest the monitor has, not a read at last_success.
 	// Optional; absent or empty is a read.
 	How string `json:"how"`
+	// ReadAt is when the status the entry's values come from was read, for
+	// an entry whose how says last_success was something else (unix
+	// seconds). Optional; without it such an entry's values have no known
+	// time and are never preferred over, or archived as, a read.
+	ReadAt *int64 `json:"read_at"`
 	// Pushes is what the node sent by itself lately. Optional. Repeating one
 	// in later reports is harmless and expected: the next report may be the
 	// first to get through.
@@ -196,6 +201,9 @@ type meshPushIn struct {
 
 // maxPushes bounds the pushed readings one entry may carry.
 const maxPushes = 32
+
+// maxPushAge is how old a pushed reading may be when it is reported.
+const maxPushAge = 24 * time.Hour
 
 // ingestMesh parses, validates and buffers one mesh.repeater report. It returns
 // the number of accepted and rejected nodes plus per-node warnings; a malformed
@@ -258,16 +266,26 @@ func (r *Registry) ingestMesh(_ context.Context, rep *reporter, body []byte, max
 			nr.Telemetry = adminProto(in, nr)
 			nr.Telemetry.Via = last
 			switch how := strings.ToLower(strings.TrimSpace(in.How)); how {
-			case "", HowPush, HowAlive:
+			case "":
+				nr.Telemetry.ReadAt = nr.Telemetry.LastSuccessAt
+			case HowPush, HowAlive:
 				nr.Telemetry.How = how
+				if at := clampPast(unixOrZero(in.ReadAt), nr.LastSuccess); !at.IsZero() {
+					nr.Telemetry.ReadAt = timestamppb.New(at)
+				}
 			default:
+				nr.Telemetry.ReadAt = nr.Telemetry.LastSuccessAt
 				warnings = append(warnings, fmt.Sprintf("repeaters[%d]: how %q is not \"push\" or \"alive\"; taken as a read", i, in.How))
 			}
 		}
 		badPushes := 0
 		for _, pi := range in.Pushes {
-			at := clampPast(unixOrZero(pi.At), now)
-			if at.IsZero() || (pi.BatteryVoltage == nil && pi.TemperatureC == nil) || len(nr.Pushed) >= maxPushes {
+			// A time ahead of ours is left for a later report, when it has
+			// passed: clamping it to now would store the push again under
+			// each report's time. One older than a day is not recent.
+			at := unixOrZero(pi.At)
+			if at.IsZero() || at.After(now) || now.Sub(at) > maxPushAge ||
+				(pi.BatteryVoltage == nil && pi.TemperatureC == nil) || len(nr.Pushed) >= maxPushes {
 				badPushes++
 				continue
 			}
@@ -275,7 +293,8 @@ func (r *Registry) ingestMesh(_ context.Context, rep *reporter, body []byte, max
 		}
 		if badPushes > 0 {
 			warnings = append(warnings, fmt.Sprintf(
-				"repeaters[%d]: %d pushes entries have no at, no value, or exceed the limit of %d; ignored", i, badPushes, maxPushes))
+				"repeaters[%d]: %d pushes entries have no at, an at ahead of this server's clock or over a day old, no value, or exceed the limit of %d; ignored",
+				i, badPushes, maxPushes))
 		}
 		all := in.ReadVia
 		if last != "" {
