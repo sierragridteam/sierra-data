@@ -933,14 +933,14 @@ grid:
     # already given may be cached for 30 seconds, and the tasks of the
     # previous release answer from the old list until they have drained. The heard
     # records of the packets (when, hops, signal) stay.
-    # Hosts must be told before this is turned on: a gateway host can
-    # decline (`host.share_messages = false` on their bridge).
+    # On since 2026-12-11 (owner's decision). A gateway host can decline
+    # (`host.share_messages = false` on their bridge).
     # ADVERT SENDERS are not under this list and have no switch of their
     # own: whenever a heard record carries an advert payload that verifies
     # (its hash and the announced key's signature), the Grid stores which
     # node the advert announces, with this list and the relay's
     # heardChannels both empty. It is what advert-reach and reach-of read.
-    messageChannels: []
+    messageChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
     # Takedowns: messages to remove and keep out. Each entry is
     #   "hash:<16 hex>"    one packet's message (the `hash` the API shows)
     #   "sender:<name>"    every message under that sender name, on every
@@ -1151,9 +1151,9 @@ meshRelay:
     # not a public channel's stops the relay. The Grid keeps only the
     # channels in grid.meshcore.messageChannels: set both.
     #   heardChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
-    # STAYS EMPTY until gateway hosts have been told that messages on
-    # these channels will be published.
-    heardChannels: []
+    # On since 2026-12-11 (owner's decision: public channels only, bridges
+    # default to sharing; a host declines with host.share_messages = false).
+    heardChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
     # Radio checks (internal/relaychecks): each paired gateway's radio sends
     # a short test message on a hashtag channel a few times a day, and the
     # relay tells the Grid each one sent (the mesh.check stream), so the
