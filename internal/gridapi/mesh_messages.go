@@ -14,6 +14,7 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/meshcore"
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -60,7 +61,7 @@ func (r messageRules) listed() string {
 }
 
 func (r messageRules) forgotten(hash string, m store.MeshHeardMessage) bool {
-	return r.forgetHashes[hash] || r.forgetSenders[m.Sender]
+	return r.forgetHashes[hash] || r.forgetSenders[meshheard.SenderKey(m.Sender)]
 }
 
 // messageRules reads grid.meshcore.messageChannels and messageForget. Both

@@ -40,14 +40,23 @@ every response is as before).
   use any name; it identifies no node and no person. Show it as written
   and say so.
 - **Text is untrusted input.** It comes from the public over the air and
-  may hold markup, control-like and direction-changing (bidi) characters.
-  The API serves it as received (control characters removed); a consumer
-  MUST escape it when rendering and should isolate its direction.
+  may hold markup. Characters a reader cannot see are removed from the
+  name and the text before a message is kept (Unicode control and format
+  characters: direction overrides, zero-width spaces and joiners; line
+  and paragraph separators), the same set the relay refuses; a name or
+  text with nothing else is not kept. Everything visible is served as
+  sent: a consumer MUST escape it when rendering.
 - **Retention and removal.** A message is kept as long as the raw record of
   its packet (about 7 days). Taking a channel off the list unpublishes its
-  messages at once and deletes them at the next maintenance tick;
-  `grid.meshcore.messageForget` takes down single messages (`hash:`) or a
-  sender name (`sender:`). A gateway host can decline to share messages,
+  messages once that configuration is deployed (a response already served
+  may be cached for 30 seconds, and a task of the previous release answers
+  from the old list until it has drained) and deletes them at the next
+  maintenance tick; `grid.meshcore.messageForget` takes down single
+  messages (`hash:`) or a sender name (`sender:`). A name is matched
+  however it was typed: case, spacing, invisible characters, compatibility
+  forms (NFKC) and punctuation at its end make no difference. A lookalike
+  letter from another script (a Cyrillic "м" for "m") is a different
+  name: take such a message down by its hash. A gateway host can decline to share messages,
   so the record is what the sharing radios received.
 
 ### Added: `message` and `sender` on `MeshPacket`
@@ -101,8 +110,14 @@ whose sender is known.
 - It is adverts reaching gateways, in that direction. It is not proof a
   message to the node arrives, and a node few radios recorded is not down:
   a repeater adverts every few hours and a radio is not always listening.
-- Both share the heard-from route's limits: answers are kept 60 s per
-  scope and window, and a `503` with `Retry-After` means ask again.
+- `advert-reach` shares the heard-from route's limits: it reads its whole
+  window, at most two such summaries are computed at a time, and a request
+  that would wait gets `503` with `Retry-After`. Answers are kept 60 s per
+  scope and whole-hour window, so ask for the default window (no `from`,
+  no `to`) and you are served the kept answer. `reach-of` is a cheap read
+  with a limit of its own and is not refused because those are busy. The
+  two count an advert the same way (a radio's record of it inside the
+  window), so their `adverts` agree.
 - Named `advert-reach` because `reach` on `/mesh/delivery` is something
   else (radio checks between gateway radios).
 

@@ -17,6 +17,9 @@
 package meshheard
 
 import (
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
 	"math"
 	"strings"
 	"time"
@@ -109,31 +112,73 @@ const (
 	KindChannelText = 5
 )
 
-// CleanText returns s as the Grid stores a sender name or a message text:
-// control characters taken out (a tab or a line break becomes a space),
-// surrounding blanks trimmed. ok is false when s is not UTF-8, is longer
-// than most bytes, or holds nothing once cleaned. It keeps every other
-// character, format and direction marks included: what is stored is what a
-// stranger typed, and whoever shows it must treat it so.
+// unseen says whether a rune is one a reader cannot see for what it is: a
+// control character (Unicode Cc), a format character (Cf: the marks that
+// reverse a text's direction, zero-width spaces and joiners) or a line or
+// paragraph separator (Zl, Zp). It is the relay library's own set
+// (meshproto's unseen): the two ends must take out the same characters, or
+// what one end lets through the other would publish.
+func unseen(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
+
+// CleanText is a sender name or a message text as the Grid keeps it: s
+// without the characters a reader cannot see for what they are (unseen),
+// a tab, a line break or a line or paragraph separator turned into a
+// space, and trimmed. ok is false when s is over most bytes, is not UTF-8
+// or has nothing left: then nothing is kept of it. Markup, quotes and
+// every visible character stay as they are: the text is data, and escaping
+// it is for whoever shows it. Taking out a zero-width joiner splits an
+// emoji made of several into its parts.
 func CleanText(s string, most int) (clean string, ok bool) {
 	if len(s) > most || !utf8.ValidString(s) {
 		return "", false
 	}
-	if strings.IndexFunc(s, unicode.IsControl) >= 0 {
-		var b strings.Builder
-		for _, r := range s {
-			switch {
-			case r == '\t' || r == '\n' || r == '\r':
-				b.WriteByte(' ')
-			case unicode.IsControl(r):
-			default:
-				b.WriteRune(r)
-			}
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r' || unicode.In(r, unicode.Zl, unicode.Zp):
+			return ' '
+		case unseen(r):
+			return -1
 		}
-		s = b.String()
-	}
+		return r
+	}, s)
 	s = strings.TrimSpace(s)
 	return s, s != ""
+}
+
+// SenderKey is the form of a sender name that takedowns compare
+// (grid.meshcore.messageForget "sender:"), so that the same name typed a
+// little differently is the same name: compatibility-normalised (NFKC:
+// full-width letters, ligatures, a no-break space), case-folded, without
+// unseen characters, every run of white space one space, trimmed, and
+// without punctuation at its end ("Tom." and "Tom!!" are "tom"). A name
+// that is nothing but punctuation keeps it.
+//
+// What it cannot do: letters of another script that look the same (a
+// Cyrillic "м" for a Latin "m") are different letters, and no folding makes
+// them one without also joining names that are different. For those the
+// exact tool is a takedown by hash.
+func SenderKey(name string) string {
+	s := norm.NFKC.String(cases.Fold().String(norm.NFKC.String(name)))
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		switch {
+		case unicode.IsSpace(r):
+			space = true
+		case unseen(r):
+		default:
+			if space && b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			space = false
+			b.WriteRune(r)
+		}
+	}
+	s = b.String()
+	if t := strings.TrimRightFunc(s, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) }); t != "" {
+		return t
+	}
+	return s
 }
 
 // ValidSender reports whether s is a node's full public key: 64 lowercase

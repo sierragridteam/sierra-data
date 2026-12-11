@@ -403,7 +403,7 @@ func TestMeshMaintenancePurgesMessagesThatAreNotKept(t *testing.T) {
 	}
 	tick(MeshMaintenance{MessageChannels: []string{"#fire", "#sierras"}})
 	assert.Equal(t, 4, held())
-	tick(MeshMaintenance{MessageChannels: []string{"#fire"}, MessageForgetSenders: []string{"Takedown Tom"},
+	tick(MeshMaintenance{MessageChannels: []string{"#fire"}, MessageForgetSenders: []string{"takedown tom"},
 		MessageForgetHashes: []string{"e400000000000000"}})
 	msgs, _, err := st.MeshPacketFacts(ctx, hashes, []string{"#fire", "#sierras"})
 	require.NoError(t, err)

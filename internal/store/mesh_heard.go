@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 )
 
 // What gateway radios heard (the mesh.heard ingest stream; migration 0010).
@@ -240,9 +242,9 @@ func insertHeardFacts(ctx context.Context, tx *sql.Tx, n int, rec func(i int) (*
 		row         func(hash string, f fact, at int64) []any
 		what        string
 	}{
-		{kind: meshKindChannelText, table: "mesh_heard_messages", cols: "hash, first_heard_at, channel, sender, body, sent_at", width: 6,
+		{kind: meshKindChannelText, table: "mesh_heard_messages", cols: "hash, first_heard_at, channel, sender, sender_key, body, sent_at", width: 7,
 			row: func(h string, f fact, at int64) []any {
-				return []any{h, at, f.msg.Channel, f.msg.Sender, f.msg.Text, f.msg.SentAt.Unix()}
+				return []any{h, at, f.msg.Channel, f.msg.Sender, meshheard.SenderKey(f.msg.Sender), f.msg.Text, f.msg.SentAt.Unix()}
 			}, what: "messages"},
 		{kind: meshKindAdvert, table: "mesh_heard_adverts", cols: "hash, first_heard_at, sender", width: 3,
 			row: func(h string, f fact, at int64) []any { return []any{h, at, f.key} }, what: "advert senders"},

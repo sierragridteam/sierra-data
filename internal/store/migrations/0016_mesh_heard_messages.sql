@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS mesh_heard_messages (
     first_heard_at BIGINT NOT NULL,
     channel        TEXT NOT NULL,   -- the channel's name: "Public", "#fire"
     sender         TEXT NOT NULL,   -- as typed; proves nothing
+    sender_key     TEXT NOT NULL DEFAULT '',  -- meshheard.SenderKey(sender): what a "sender:" takedown compares
     body           TEXT NOT NULL,
     sent_at        BIGINT NOT NULL  -- unix seconds, by the sender's clock
 );

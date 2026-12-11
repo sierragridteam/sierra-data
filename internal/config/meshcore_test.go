@@ -133,9 +133,10 @@ func TestMeshcoreMessageForgetRules(t *testing.T) {
 	if len(rules.Hashes) != 1 || rules.Hashes[0] != "d8a02454762c254b" {
 		t.Errorf("hashes: %v", rules.Hashes)
 	}
-	// A name is matched as the ingest stores it: control characters out,
-	// blanks trimmed; a colon in a name is part of the name.
-	if len(rules.Senders) != 2 || rules.Senders[0] != "Ridge 2" || rules.Senders[1] != "a:b" {
+	// A name is compared by its key (meshheard.SenderKey): case, spacing
+	// and unseen characters do not make another name; a colon in a name is
+	// part of the name.
+	if len(rules.Senders) != 2 || rules.Senders[0] != "ridge 2" || rules.Senders[1] != "a:b" {
 		t.Errorf("senders: %q", rules.Senders)
 	}
 	if r, err := (MeshcoreConfig{}).MessageForgetRules(); err != nil || !r.Empty() {

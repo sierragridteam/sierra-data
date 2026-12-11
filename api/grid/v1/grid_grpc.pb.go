@@ -431,8 +431,11 @@ type GridServiceClient interface {
 	// and nothing of them is held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
-	// stranger's too: show both as plain text, escaped, never as markup, and
-	// expect characters that change the direction of text.
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
@@ -542,9 +545,18 @@ type GridServiceClient interface {
 	// was covered. One request reads a bounded number of records: when the
 	// radios in scope recorded more in the window, `from` is moved later and
 	// `windowShortened` says so. Each radio lists at most 50 rows, most
-	// packets first. An answer is computed at most once a minute for the
-	// same radios and window, and only a few are computed at a time: a 503
-	// with `Retry-After` means wait and ask again.
+	// packets first.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
 	GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error)
 	// ListMeshMessages lists the text messages heard on the public channels
 	// this server publishes, newest first, each with how far it went: which
@@ -560,8 +572,11 @@ type GridServiceClient interface {
 	// and nothing of them is held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
-	// stranger's too: show both as plain text, escaped, never as markup, and
-	// expect characters that change the direction of text.
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// A message is listed once, where its packet was first heard: the copies
 	// of its hash from the first listed radio's up to 10 minutes after it.
@@ -605,10 +620,19 @@ type GridServiceClient interface {
 	// radio sent arrived at the others.
 	//
 	// The window is whole hours of the raw record, shortened when it holds
-	// more records than one request reads (`windowShortened`), computed at
-	// most once a minute for the same radios and window, a few at a time: a
-	// 503 with `Retry-After` means wait and ask again. As
+	// more records than one request reads (`windowShortened`), as on
 	// `GET /api/v1/mesh/heard-from`.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
 	GetMeshAdvertReach(ctx context.Context, in *GetMeshAdvertReachRequest, opts ...grpc.CallOption) (*MeshAdvertReach, error)
 	// GetMeshReachOf answers "which gateway radios hear this node": for one
 	// mesh node, the listed radios that recorded its adverts in a window,
@@ -623,7 +647,15 @@ type GridServiceClient interface {
 	// was not listening (`GET /api/v1/mesh/delivery` says when each was),
 	// or the node did not advert. Adverts only: no message is read for this.
 	//
-	// Same window, bound, cache and 503 as `GET /api/v1/mesh/advert-reach`.
+	// The window is whole hours of the raw record (default the 24 before
+	// the current hour) and is never shortened: one node's adverts are few,
+	// so this is a cheap read that does not wait behind the summaries of
+	// `GET /api/v1/mesh/advert-reach` and `/mesh/heard-from`. It counts an
+	// advert as they do: a radio's record of it inside the window, whenever
+	// the advert was first heard, so `adverts` here and there agree. At most
+	// the newest 2,000 adverts are counted (`advertsCapped`). An answer is
+	// kept about a minute per node, radios and window; a `503` with
+	// `Retry-After` is possible and rare.
 	GetMeshReachOf(ctx context.Context, in *GetMeshReachOfRequest, opts ...grpc.CallOption) (*MeshReachOf, error)
 }
 
@@ -1279,8 +1311,11 @@ type GridServiceServer interface {
 	// and nothing of them is held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
-	// stranger's too: show both as plain text, escaped, never as markup, and
-	// expect characters that change the direction of text.
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
@@ -1390,9 +1425,18 @@ type GridServiceServer interface {
 	// was covered. One request reads a bounded number of records: when the
 	// radios in scope recorded more in the window, `from` is moved later and
 	// `windowShortened` says so. Each radio lists at most 50 rows, most
-	// packets first. An answer is computed at most once a minute for the
-	// same radios and window, and only a few are computed at a time: a 503
-	// with `Retry-After` means wait and ask again.
+	// packets first.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
 	GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error)
 	// ListMeshMessages lists the text messages heard on the public channels
 	// this server publishes, newest first, each with how far it went: which
@@ -1408,8 +1452,11 @@ type GridServiceServer interface {
 	// and nothing of them is held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
-	// stranger's too: show both as plain text, escaped, never as markup, and
-	// expect characters that change the direction of text.
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// A message is listed once, where its packet was first heard: the copies
 	// of its hash from the first listed radio's up to 10 minutes after it.
@@ -1453,10 +1500,19 @@ type GridServiceServer interface {
 	// radio sent arrived at the others.
 	//
 	// The window is whole hours of the raw record, shortened when it holds
-	// more records than one request reads (`windowShortened`), computed at
-	// most once a minute for the same radios and window, a few at a time: a
-	// 503 with `Retry-After` means wait and ask again. As
+	// more records than one request reads (`windowShortened`), as on
 	// `GET /api/v1/mesh/heard-from`.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
 	GetMeshAdvertReach(context.Context, *GetMeshAdvertReachRequest) (*MeshAdvertReach, error)
 	// GetMeshReachOf answers "which gateway radios hear this node": for one
 	// mesh node, the listed radios that recorded its adverts in a window,
@@ -1471,7 +1527,15 @@ type GridServiceServer interface {
 	// was not listening (`GET /api/v1/mesh/delivery` says when each was),
 	// or the node did not advert. Adverts only: no message is read for this.
 	//
-	// Same window, bound, cache and 503 as `GET /api/v1/mesh/advert-reach`.
+	// The window is whole hours of the raw record (default the 24 before
+	// the current hour) and is never shortened: one node's adverts are few,
+	// so this is a cheap read that does not wait behind the summaries of
+	// `GET /api/v1/mesh/advert-reach` and `/mesh/heard-from`. It counts an
+	// advert as they do: a radio's record of it inside the window, whenever
+	// the advert was first heard, so `adverts` here and there agree. At most
+	// the newest 2,000 adverts are counted (`advertsCapped`). An answer is
+	// kept about a minute per node, radios and window; a `503` with
+	// `Retry-After` is possible and rare.
 	GetMeshReachOf(context.Context, *GetMeshReachOfRequest) (*MeshReachOf, error)
 	mustEmbedUnimplementedGridServiceServer()
 }

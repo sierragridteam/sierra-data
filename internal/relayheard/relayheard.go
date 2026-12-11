@@ -214,6 +214,12 @@ type packet struct {
 	// the two facts and nothing else.
 	Sender  string     `json:"sender,omitempty"`
 	Message *heardText `json:"message,omitempty"`
+	// Advert is the advert's whole payload (base64 in JSON), the proof of
+	// Sender: with it the Grid checks the signature and the hash itself.
+	// The forwarder passes it through as it is, unread. Not set until the
+	// relay library hands it over (the release after v0.17.0); a Grid
+	// that does not know the field ignores it.
+	Advert []byte `json:"advert,omitempty"`
 }
 
 // heardText is a public channel message as the stream carries it. Never
@@ -223,6 +229,12 @@ type heardText struct {
 	Sender  string `json:"sender"`
 	Text    string `json:"text"`
 	SentAt  int64  `json:"sent_at"` // unix seconds, by the sender's clock
+	// Plain is the message's decrypted plaintext as it was on the air
+	// (base64 in JSON), from which the Grid recomputes the packet's hash
+	// with the public channel's key. Passed through unread, like
+	// packet.Advert, and not set until the relay library gives it. Never
+	// logged: it holds the name and the text.
+	Plain []byte `json:"plain,omitempty"`
 }
 
 type report struct {

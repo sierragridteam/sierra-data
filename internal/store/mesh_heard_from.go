@@ -69,18 +69,24 @@ var (
 // meshHeardFromSlot takes a slot, or fails after the wait. The channel is
 // wider than any setting; MeshHeardFromSlots is how much of it is used.
 func meshHeardFromSlot(ctx context.Context) (release func(), err error) {
+	return takeSlot(ctx, meshHeardFromSem, &MeshHeardFromSlots)
+}
+
+// takeSlot takes one of the first *slots places of sem, or fails with
+// ErrMeshHeardFromBusy after MeshHeardFromSlotWait.
+func takeSlot(ctx context.Context, sem chan struct{}, slots *int) (release func(), err error) {
 	deadline := time.NewTimer(MeshHeardFromSlotWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if len(meshHeardFromSem) < MeshHeardFromSlots {
+		if len(sem) < *slots {
 			select {
-			case meshHeardFromSem <- struct{}{}:
-				if len(meshHeardFromSem) <= MeshHeardFromSlots {
-					return func() { <-meshHeardFromSem }, nil
+			case sem <- struct{}{}:
+				if len(sem) <= *slots {
+					return func() { <-sem }, nil
 				}
-				<-meshHeardFromSem // lost a race for the last slot
+				<-sem // lost a race for the last slot
 			default:
 			}
 		}

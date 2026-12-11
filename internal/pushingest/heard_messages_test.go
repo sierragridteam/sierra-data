@@ -1,6 +1,7 @@
 package pushingest
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -21,7 +22,9 @@ func msgRegistry(t *testing.T, st HeardStore) (*Registry, map[string]string) {
 	channels, err := config.MeshcoreConfig{MessageChannels: []string{"Public", "#fire"}}.MessageChannelNames()
 	require.NoError(t, err)
 	r := heardRegistry(t, st)
-	WithMeshMessages(channels, []string{"feedfeedfeedfeed"}, []string{"Takedown Tom"})(r)
+	rules, err := config.MeshcoreConfig{MessageForget: []string{"hash:FEEDFEEDFEEDFEED", "sender:Takedown Tom"}}.MessageForgetRules()
+	require.NoError(t, err)
+	WithMeshMessages(channels, rules.Hashes, rules.Senders)(r)
 	return r, channels
 }
 
@@ -32,12 +35,13 @@ func heardText(channel, sender, text string) hp {
 func TestHeardKeepsPublicMessagesAndAdvertSenders(t *testing.T) {
 	st := &memHeard{}
 	r, ch := msgRegistry(t, st)
-	nasty := "‮gnp.exe <img src=x onerror=alert(1)>&\"'"
+	// A direction override and a zero-width space are taken out, as the
+	// relay takes them out; markup is data and stays as it is.
+	const nasty, kept = "\u202egnp.exe <img src=x onerror=alert(1)>&\"'\u200b", "gnp.exe <img src=x onerror=alert(1)>&\"'"
 	w := post(r, testToken, MeshHeardStream, heardBody(t, heardMessage(1, nil,
 		// Control characters go, a tab or a line break is a space.
 		heardPacket(0, heardAt(1), hp{"channel": ch["#fire"], "message": heardText("#fire", " Ridge\t2 ", "smoke\nto the\x07 north")}),
-		// Markup and direction marks are data: kept as they are.
-		heardPacket(1, heardAt(2), hp{"hash": "1111111111111111", "channel": ch["Public"], "message": heardText("Public", "<b>Me</b>", nasty)}),
+		heardPacket(1, heardAt(2), hp{"hash": "1111111111111111", "channel": ch["Public"], "message": heardText("Public", "<b>M\u200de</b>", nasty)}),
 		heardPacket(2, heardAt(3), hp{"hash": "2222222222222222", "kind": 4, "channel": "", "sender": strings.ToUpper(heardAdvertKey)}),
 		// A field this version does not know is ignored, as the fields
 		// above are by the version before it.
@@ -55,7 +59,7 @@ func TestHeardKeepsPublicMessagesAndAdvertSenders(t *testing.T) {
 	p = st.packets[heardRx+"/b-1765369800/1/1"]
 	require.NotNil(t, p.Message)
 	assert.Equal(t, "<b>Me</b>", p.Message.Sender)
-	assert.Equal(t, nasty, p.Message.Text)
+	assert.Equal(t, kept, p.Message.Text)
 	p = st.packets[heardRx+"/b-1765369800/1/2"]
 	assert.Equal(t, heardAdvertKey, p.Sender)
 	assert.Nil(t, p.Message)
@@ -86,6 +90,8 @@ func TestHeardDropsAFactAndKeepsTheRecord(t *testing.T) {
 		"a name too long":                 {hp{"channel": fire, "message": heardText("#fire", secret+strings.Repeat("x", 64), "t")}, "message sender must be"},
 		"a text of control characters":    {hp{"channel": fire, "message": heardText("#fire", "n", "\x01\x02 \n")}, "message text must be"},
 		"no name":                         {hp{"channel": fire, "message": heardText("#fire", "  ", secret)}, "message sender must be"},
+		"a name of unseen characters":     {hp{"channel": fire, "message": heardText("#fire", "\u200b\u202e\u2028", secret)}, "message sender must be"},
+		"a text of unseen characters":     {hp{"channel": fire, "message": heardText("#fire", "n", "\u200b\u2066\u2069\ufeff")}, "message text must be"},
 		"a time that is not one":          {hp{"channel": fire, "message": hp{"channel": "#fire", "sender": "n", "text": secret, "sent_at": -5}}, "sent_at"},
 		"a hash taken down":               {hp{"hash": "feedfeedfeedfeed", "channel": fire, "message": heardText("#fire", "n", secret)}, ""},
 		"a sender name taken down":        {hp{"channel": fire, "message": heardText("#fire", " Takedown Tom ", secret)}, ""},
@@ -145,4 +151,29 @@ func TestHeardKeepsNoMessageUnlessConfigured(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "warnings")
 	assert.Nil(t, st.packets[heardRx+"/b-1765369800/1/0"].Message)
 	assert.Equal(t, heardAdvertKey, st.packets[heardRx+"/b-1765369800/1/1"].Sender)
+}
+
+// A "sender:" takedown is by the name's key: the same name in another case,
+// with other spacing, a zero-width character or a full stop is not kept
+// either. A lookalike letter from another script is another name, which
+// only a "hash:" entry takes down.
+func TestHeardTakedownMatchesTheNameHoweverTyped(t *testing.T) {
+	st := &memHeard{}
+	r, ch := msgRegistry(t, st)
+	names := []string{"Takedown Tom", "takedown tom", "Takedown  Tom", "Takedown Tom\u200b", "Takedown Tom.", "Takedown\u00a0Tom", "Takedown To\u043c"}
+	var pk []hp
+	for i, n := range names {
+		pk = append(pk, heardPacket(i, heardAt(1), hp{"hash": fmt.Sprintf("70d000000000000%d", i), "channel": ch["#fire"], "message": heardText("#fire", n, "t")}))
+	}
+	w := post(r, testToken, MeshHeardStream, heardBody(t, heardMessage(1, nil, pk...)))
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	require.Len(t, st.packets, len(names), "every record is kept")
+	for i, n := range names {
+		p := st.packets[fmt.Sprintf("%s/b-1765369800/1/%d", heardRx, i)]
+		if i == len(names)-1 {
+			require.NotNil(t, p.Message, "the Cyrillic lookalike is another name")
+			continue
+		}
+		assert.Nil(t, p.Message, "%+q", n)
+	}
 }

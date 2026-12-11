@@ -1,6 +1,8 @@
 package gridapi
 
 import (
+	"context"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/store"
@@ -375,23 +378,69 @@ func TestMeshReachIsCachedAndRefusesWhenBusy(t *testing.T) {
 	_, g, _, ridge := msgFixture(t)
 	oldSlots, oldWait := store.MeshHeardFromSlots, store.MeshHeardFromSlotWait
 	t.Cleanup(func() { store.MeshHeardFromSlots, store.MeshHeardFromSlotWait = oldSlots, oldWait })
+	oldOf := store.MeshReachOfSlots
+	t.Cleanup(func() { store.MeshReachOfSlots = oldOf })
 	store.MeshHeardFromSlots, store.MeshHeardFromSlotWait = 0, 20*time.Millisecond
 	_, err := g.GetMeshAdvertReach(rpcBG(), &gridv1.GetMeshAdvertReachRequest{})
 	assert.Equal(t, codes.Unavailable, status.Code(err))
+	// One node's reach does not wait behind the heavy summaries: with
+	// every slot of theirs taken it still answers (another window than
+	// below, so nothing kept serves it). It has a bound of its own.
+	_, err = g.GetMeshReachOf(rpcBG(), &gridv1.GetMeshReachOfRequest{Node: ridge, From: timestamppb.New(base.Add(-30 * time.Hour))})
+	require.NoError(t, err)
+	store.MeshReachOfSlots = 0
 	_, err = g.GetMeshReachOf(rpcBG(), &gridv1.GetMeshReachOfRequest{Node: ridge})
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 
-	store.MeshHeardFromSlots = oldSlots
+	store.MeshHeardFromSlots, store.MeshReachOfSlots = oldSlots, oldOf
 	first, err := g.GetMeshAdvertReach(rpcBG(), &gridv1.GetMeshAdvertReachRequest{})
 	require.NoError(t, err)
 	of, err := g.GetMeshReachOf(rpcBG(), &gridv1.GetMeshReachOfRequest{Node: ridge})
 	require.NoError(t, err)
 	// With no slot at all, the kept answers still serve.
-	store.MeshHeardFromSlots = 0
+	store.MeshHeardFromSlots, store.MeshReachOfSlots = 0, 0
 	again, err := g.GetMeshAdvertReach(rpcBG(), &gridv1.GetMeshAdvertReachRequest{Limit: 1})
 	require.NoError(t, err)
 	assert.Equal(t, first.GetNodes()[0].GetNode().GetId(), again.GetNodes()[0].GetNode().GetId())
 	ofAgain, err := g.GetMeshReachOf(rpcBG(), &gridv1.GetMeshReachOfRequest{Node: ridge})
 	require.NoError(t, err)
 	assert.Equal(t, of.GetAdverts(), ofAgain.GetAdverts())
+}
+
+// A "sender:" takedown at read time, for messages stored before it was
+// configured: the seven ways a reviewer typed one name. Six are the name;
+// the seventh has a Cyrillic letter and is another name, for which the
+// tool is "hash:".
+func TestMeshMessageTakedownMatchesTheNameHoweverTyped(t *testing.T) {
+	s, g, at, _ := msgFixture(t)
+	ctx := context.Background()
+	names := []string{"Takedown Tom", "takedown tom", "Takedown  Tom", "Takedown Tom\u200b", "Takedown To\u043c", "Takedown Tom.", "Takedown\u00a0Tom"}
+	var pk []store.MeshHeardPacket
+	for i, n := range names {
+		p := pktCopy(i, at.Add(41*time.Minute+time.Duration(i)*time.Second), fmt.Sprintf("70d000000000000%d", i), 5, 1, 0, 0, "")
+		p.Message = &store.MeshHeardMessage{Channel: "#fire", Sender: n, Text: "the same person again", SentAt: p.HeardAt.Truncate(time.Second)}
+		pk = append(pk, p)
+	}
+	_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: dlvA, Boot: "z", Seq: 1, From: at.Add(40 * time.Minute), To: base, ReceivedAt: base, Packets: pk}})
+	require.NoError(t, err)
+	served := func() []string {
+		l, err := g.ListMeshMessages(rpcBG(), &gridv1.ListMeshMessagesRequest{From: timestamppb.New(at.Add(40 * time.Minute))})
+		require.NoError(t, err)
+		var out []string
+		for _, m := range l.GetMessages() {
+			out = append(out, m.GetSenderName())
+		}
+		return out
+	}
+	require.Len(t, served(), len(names))
+	s.Cfg.Grid.Meshcore.MessageForget = []string{"sender: takedown TOM "}
+	assert.Equal(t, []string{"Takedown To\u043c"}, served())
+	// The purge of the maintenance tick deletes the same six.
+	rules, err := s.Cfg.Grid.Meshcore.MessageForgetRules()
+	require.NoError(t, err)
+	n, err := s.Store.PurgeMeshMessages(ctx, []string{"Public", "#fire"}, rules.Hashes, rules.Senders)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8), n, "the six, the fixture's own message under that name, and its message on a channel that is not listed")
+	s.Cfg.Grid.Meshcore.MessageForget = []string{"hash:70d0000000000004"}
+	assert.Empty(t, served(), "the lookalike goes by its hash")
 }

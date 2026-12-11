@@ -76,7 +76,8 @@ func WithMeshHeard(st HeardStore, dropped map[string]bool, retention time.Durati
 // WithMeshMessages says which public channels' text messages the mesh.heard
 // stream keeps: channels maps each channel's name to its 1-byte hash (2
 // hex; config MessageChannelNames), and a message on any other is dropped
-// with its record kept. forgetHashes and forgetSenders are the takedowns
+// with its record kept. forgetHashes and forgetSenders (sender KEYS, as
+// config.MessageForgetRules gives them: meshheard.SenderKey) are the takedowns
 // (grid.meshcore.messageForget): a message with that packet hash, or under
 // that sender name, is not kept either. Without the option no message is
 // kept. Advert senders need no option: an advert announces itself.
@@ -454,7 +455,7 @@ func (r *Registry) heardFacts(pk *store.MeshHeardPacket, p heardPacketIn) (probl
 	case m.SentAt < 0 || m.SentAt > math.MaxUint32:
 		return "message sent_at must be unix seconds"
 	}
-	if r.heardForgetHashes[pk.Hash] || r.heardForgetSenders[sender] {
+	if r.heardForgetHashes[pk.Hash] || r.heardForgetSenders[meshheard.SenderKey(sender)] {
 		return problem // taken down
 	}
 	pk.Message = &store.MeshHeardMessage{Channel: m.Channel, Sender: sender, Text: text, SentAt: time.Unix(m.SentAt, 0).UTC()}

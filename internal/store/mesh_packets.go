@@ -213,12 +213,16 @@ func loadPackets(ctx context.Context, db heardQuerier, hashes, receivers []strin
 	if len(hashes) == 0 || len(receivers) == 0 {
 		return nil, 0, nil, nil
 	}
+	// ORDER BY hash, heard_at (the hash is fixed, so it is the order by
+	// time): only mesh_heard_hash_heard_at gives it. Ordered by heard_at
+	// alone, a planner with no statistics walked a time index for each
+	// hash and the list took seconds.
 	r, err := db.QueryContext(ctx, `
 		SELECT h.hash, r.heard_at, r.kind, r.route, r.hops, r.hash_size, r.path, r.snr, r.rssi, r.receiver
 		FROM unnest($1::text[]) AS h(hash), LATERAL (
 		  SELECT heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard m
 		  WHERE m.hash = h.hash AND m.kind = ANY($2) AND m.receiver = ANY($3)
-		  ORDER BY m.heard_at DESC LIMIT $4) r`, hashes, meshBroadcastKinds, receivers, MeshPacketHashCap+1)
+		  ORDER BY m.hash DESC, m.heard_at DESC LIMIT $4) r`, hashes, meshBroadcastKinds, receivers, MeshPacketHashCap+1)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("store: reading heard packets: %w", err)
 	}

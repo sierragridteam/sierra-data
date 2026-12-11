@@ -881,8 +881,10 @@ type MeshcoreConfig struct {
 	MessageChannels []string `koanf:"messageChannels"`
 	// MessageForget lists messages to take down and keep down: each entry
 	// is "hash:<16 hex>" (one packet's message) or "sender:<name>" (every
-	// message under that sender name, exactly as written, on every
-	// channel). The ingest stops keeping what matches and the maintenance
+	// message under that sender name, on every channel; compared by
+	// meshheard.SenderKey, so case, spacing, unseen characters and
+	// punctuation at the end make no difference, and a lookalike letter
+	// of another script does: that needs the hash). The ingest stops keeping what matches and the maintenance
 	// tick deletes what is stored. The heard record of the packet (when,
 	// hops, signal) is not touched. A sender name is whatever was typed
 	// into a radio, so this removes a name, not a person: someone else
@@ -989,7 +991,10 @@ func (m MeshcoreConfig) MessageForgetRules() (MessageForgetRules, error) {
 			if !ok {
 				return MessageForgetRules{}, fmt.Errorf("grid.meshcore.messageForget[%d]: a sender name is 1 to %d bytes of text", i, meshheard.MaxSenderBytes)
 			}
-			out.Senders = append(out.Senders, name)
+			// Compared by key, so that a name typed a little differently
+			// (case, spacing, a zero-width character, a full stop) is the
+			// same name: see meshheard.SenderKey for what that cannot do.
+			out.Senders = append(out.Senders, meshheard.SenderKey(name))
 		default:
 			// The entry is not echoed: it may hold a name.
 			return MessageForgetRules{}, fmt.Errorf("grid.meshcore.messageForget[%d]: must start with \"hash:\" or \"sender:\"", i)

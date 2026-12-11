@@ -6535,8 +6535,10 @@ func (x *MeshPacket) GetSender() *MeshPacketNode {
 // **`senderName` and `text` are what a stranger typed into a radio.** The
 // name is not verified and proves nothing about who sent the message:
 // anyone can send under any name. Show both as plain text, escaped, never
-// as markup; either can hold characters that change the direction of
-// text. Control characters have been removed.
+// as markup. Characters a reader cannot see (Unicode control and format
+// characters: direction marks, zero-width spaces and joiners; line and
+// paragraph separators) were taken out before the message was kept; a
+// name or a text with nothing else is not kept at all.
 type MeshPacketMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The public channel's name: `Public` or a hashtag name.
@@ -16661,7 +16663,7 @@ const file_grid_proto_rawDesc = "" +
 	"\tMESH_NODE\x10\x04\x12\n" +
 	"\n" +
 	"\x06CAMERA\x10\x05\x12\v\n" +
-	"\aSCANNER\x10\x062\xf3C\n" +
+	"\aSCANNER\x10\x062\x8aF\n" +
 	"\vGridService\x12\xa2\x05\n" +
 	"\n" +
 	"ListEvents\x12\x1a.grid.v1.ListEventsRequest\x1a\x12.grid.v1.EventList\"\xe3\x04\x92A\xc9\x04\n" +
@@ -16802,15 +16804,15 @@ const file_grid_proto_rawDesc = "" +
 	"\x03404\x12\x94\x01\n" +
 	"\x91\x01NOT_FOUND: no broadcast packet with that hash is on record (at `at`, when given). Also the answer for the hash of a packet addressed to one node.JS\n" +
 	"\x03504\x12L\n" +
-	"JDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds).\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/mesh/packets/{hash}\x12\xf8\x03\n" +
-	"\x10GetMeshHeardFrom\x12 .grid.v1.GetMeshHeardFromRequest\x1a\x16.grid.v1.MeshHeardFrom\"\xa9\x03\x92A\x86\x03\n" +
+	"JDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds).\x82\xd3\xe4\x93\x02\x1d\x12\x1b/api/v1/mesh/packets/{hash}\x12\xd5\x04\n" +
+	"\x10GetMeshHeardFrom\x12 .grid.v1.GetMeshHeardFromRequest\x1a\x16.grid.v1.MeshHeardFrom\"\x86\x04\x92A\xe3\x03\n" +
 	"\x04MeshJQ\n" +
 	"\x03400\x12J\n" +
 	"HINVALID_ARGUMENT: `from` not before `to`, or `radiusKm` outside 0 to 50.J$\n" +
 	"\x03404\x12\x1d\n" +
-	"\x1bNOT_FOUND: unknown `place`.J\x95\x01\n" +
-	"\x03503\x12\x8d\x01\n" +
-	"\x8a\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait.Jm\n" +
+	"\x1bNOT_FOUND: unknown `place`.J\xf2\x01\n" +
+	"\x03503\x12\xea\x01\n" +
+	"\xe7\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.Jm\n" +
 	"\x03504\x12f\n" +
 	"dDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x19\x12\x17/api/v1/mesh/heard-from\x12\xd8\x03\n" +
 	"\x10ListMeshMessages\x12 .grid.v1.ListMeshMessagesRequest\x1a\x18.grid.v1.MeshMessageList\"\x87\x03\x92A\xe6\x02\n" +
@@ -16820,25 +16822,25 @@ const file_grid_proto_rawDesc = "" +
 	"\x03404\x12\x1d\n" +
 	"\x1bNOT_FOUND: unknown `place`.Jm\n" +
 	"\x03504\x12f\n" +
-	"dDEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/messages\x12\x92\x04\n" +
-	"\x12GetMeshAdvertReach\x12\".grid.v1.GetMeshAdvertReachRequest\x1a\x18.grid.v1.MeshAdvertReach\"\xbd\x03\x92A\x98\x03\n" +
+	"dDEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/messages\x12\xef\x04\n" +
+	"\x12GetMeshAdvertReach\x12\".grid.v1.GetMeshAdvertReachRequest\x1a\x18.grid.v1.MeshAdvertReach\"\x9a\x04\x92A\xf5\x03\n" +
 	"\x04MeshJc\n" +
 	"\x03400\x12\\\n" +
 	"ZINVALID_ARGUMENT: `from` not before `to`, `limit` negative, or `radiusKm` outside 0 to 50.J$\n" +
 	"\x03404\x12\x1d\n" +
-	"\x1bNOT_FOUND: unknown `place`.J\x95\x01\n" +
-	"\x03503\x12\x8d\x01\n" +
-	"\x8a\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait.Jm\n" +
+	"\x1bNOT_FOUND: unknown `place`.J\xf2\x01\n" +
+	"\x03503\x12\xea\x01\n" +
+	"\xe7\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.Jm\n" +
 	"\x03504\x12f\n" +
-	"dDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x1b\x12\x19/api/v1/mesh/advert-reach\x12\xc1\x04\n" +
-	"\x0eGetMeshReachOf\x12\x1e.grid.v1.GetMeshReachOfRequest\x1a\x14.grid.v1.MeshReachOf\"\xf8\x03\x92A\xd7\x03\n" +
+	"dDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x1b\x12\x19/api/v1/mesh/advert-reach\x12\x9e\x05\n" +
+	"\x0eGetMeshReachOf\x12\x1e.grid.v1.GetMeshReachOfRequest\x1a\x14.grid.v1.MeshReachOf\"\xd5\x04\x92A\xb4\x04\n" +
 	"\x04MeshJj\n" +
 	"\x03400\x12c\n" +
 	"aINVALID_ARGUMENT: `node` missing or not a node id or 64-character key, or `from` not before `to`.J\\\n" +
 	"\x03404\x12U\n" +
-	"SNOT_FOUND: no mesh node with that key is served by `GET /api/v1/events?layer=MESH`.J\x95\x01\n" +
-	"\x03503\x12\x8d\x01\n" +
-	"\x8a\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait.Jm\n" +
+	"SNOT_FOUND: no mesh node with that key is served by `GET /api/v1/events?layer=MESH`.J\xf2\x01\n" +
+	"\x03503\x12\xea\x01\n" +
+	"\xe7\x01UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.Jm\n" +
 	"\x03504\x12f\n" +
 	"dDEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.\x82\xd3\xe4\x93\x02\x17\x12\x15/api/v1/mesh/reach-of\x1ap\x92Am\x12kEvery /api/v1 RPC. The resource tags (Places, Events, Conditions, Sources, Mesh) group the same operations.B\xa7d\x92A\xe9c\x12\xae[\n" +
 	"\fThe Grid API\x12\xfaYPublic, read-only JSON API of **The Grid**, the S.I.E.R.R.A. data service. It gathers hazard and situational-awareness feeds for California's central Sierra Nevada, centred on Calaveras and Tuolumne counties: the Highway 4 / Ebbetts Pass corridor (Angels Camp, Murphys, Arnold, Dorrington, Bear Valley) and the Highway 49/108 towns (Sonora, Columbia, Twain Harte). Neighbouring counties (Alpine, Amador, El Dorado, Mariposa, San Joaquin, Stanislaus) are in the place directory because hazards cross county lines.\n" +

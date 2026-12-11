@@ -2,11 +2,16 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 )
 
 // msgRow reads a stored message, or says there is none.
@@ -227,16 +232,26 @@ func TestPurgeMeshMessages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 	assert.Equal(t, []string{"e1", "e3", "e4"}, left())
-	// A takedown by sender name, exactly as written, on every channel.
+	// A takedown by sender name is by the name's key, on every channel:
+	// "ridge 2" is the same name as "Ridge 2". A name as typed is not a
+	// key and matches nothing.
 	n, err = s.PurgeMeshMessages(ctx, all, nil, []string{"Ridge 2"})
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), n)
-	assert.Equal(t, []string{"e3", "e4"}, left(), `"ridge 2" is another name`)
+	assert.Zero(t, n)
+	n, err = s.PurgeMeshMessages(ctx, all, nil, []string{meshheard.SenderKey("RIDGE  2.")})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	assert.Equal(t, []string{"e3"}, left())
 	// By hash.
 	n, err = s.PurgeMeshMessages(ctx, all, []string{"e300000000000000"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
-	assert.Equal(t, []string{"e4"}, left())
+	assert.Empty(t, left())
+	// A report handed over again brings its messages back: the store
+	// keeps what it is given, and it is the ingest that refuses a takedown
+	// or an unlisted channel (pushingest), every time.
+	seed()
+	assert.Equal(t, []string{"e1", "e2", "e3", "e4"}, left())
 	// The packets' records are not touched.
 	var raw int
 	require.NoError(t, s.db.QueryRow(`SELECT count(*) FROM mesh_heard`).Scan(&raw))
@@ -244,10 +259,8 @@ func TestPurgeMeshMessages(t *testing.T) {
 	// No channel listed: no message is kept.
 	n, err = s.PurgeMeshMessages(ctx, nil, nil, nil)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), n)
+	assert.Equal(t, int64(4), n)
 	assert.Empty(t, left())
-	// The same record again does not bring a row back... unless it is
-	// reported again: the ingest is what refuses it (pushingest).
 }
 
 // The message filter of the packet list: each message once, at its first
@@ -316,4 +329,245 @@ func TestMeshPacketsMessageFilter(t *testing.T) {
 	// re-heard hash as a message.
 	q.Receivers, q.From = []string{heardRxA}, h.Add(25*time.Minute)
 	assert.Empty(t, walk(q))
+}
+
+type reachAd struct {
+	rx, hash, sender string
+	at               int64
+	route, hops      int
+}
+
+// MeshReach and MeshReachOf against a brute-force count of random adverts,
+// and against each other: one rule says which records count (a listed
+// radio's record, of an advert whose sender is known, by its own time being
+// in the window), so the two routes never give a node two advert counts.
+// Windows that start mid-record matter: an advert first heard before the
+// window has copies inside it, and reach-of used to leave those out.
+func TestMeshReachAndReachOfCountTheSameAdverts(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	rng := rand.New(rand.NewSource(5))
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	rxs := []string{fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2), fmt.Sprintf("%064x", 3), fmt.Sprintf("%064x", 4)}
+	var nodes []string
+	for n := 0; n < 12; n++ {
+		nodes = append(nodes, fmt.Sprintf("%064x", 0xa00+n))
+	}
+	var all []reachAd
+	for h := 0; h < 400; h++ {
+		hash := fmt.Sprintf("%016x", h+1)
+		sender := nodes[rng.Intn(len(nodes))]
+		at := base.Add(time.Duration(rng.Intn(6*3600)) * time.Second)
+		var ws []MeshHeardWindow
+		for i, rx := range rxs {
+			var pk []MeshHeardPacket
+			for c, m := 0, rng.Intn(4); c < m; c++ {
+				d := time.Duration(rng.Intn(30)) * time.Second
+				if rng.Intn(8) == 0 {
+					d = time.Duration(rng.Intn(3600)) * time.Second // the same advert much later
+				}
+				a := reachAd{rx: rx, hash: hash, sender: sender, at: at.Add(d).UnixMilli(), route: rng.Intn(4), hops: rng.Intn(4)}
+				p := MeshHeardPacket{Idx: c, HeardAt: time.UnixMilli(a.at).UTC(), Hash: hash, Kind: 4, Route: a.route, Hops: a.hops, SNR: 1, RSSI: -80}
+				if a.hops > 0 {
+					p.HashSize, p.Path = 1, "aabbcc"[:2*a.hops]
+				}
+				if rng.Intn(3) > 0 {
+					p.Sender = sender // some bridges do not say
+				}
+				pk = append(pk, p)
+				all = append(all, a)
+			}
+			if len(pk) > 0 {
+				ws = append(ws, MeshHeardWindow{Receiver: rx, Boot: "b", Seq: int64(h*10 + i + 1), From: base.Add(-time.Hour), To: base.Add(8 * time.Hour), ReceivedAt: base, Packets: pk})
+			}
+		}
+		if _, _, err := s.InsertMeshHeard(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// which hashes got a sender stored at all
+	known := map[string]string{}
+	rows, _ := s.db.QueryContext(ctx, `SELECT hash, sender FROM mesh_heard_adverts`)
+	for rows.Next() {
+		var h, k string
+		rows.Scan(&h, &k)
+		known[h] = k
+	}
+	rows.Close()
+	listed := rxs[:3]
+	isListed := map[string]bool{rxs[0]: true, rxs[1]: true, rxs[2]: true}
+	cases, badNet, badOf, disagree := 0, 0, 0, 0
+	for _, w := range [][2]time.Duration{{0, 8 * time.Hour}, {time.Hour, 3 * time.Hour}, {2 * time.Hour, 2*time.Hour + 30*time.Minute}} {
+		from, to := base.Add(w[0]), base.Add(w[1])
+		type nagg struct {
+			radios, hashes map[string]bool
+			hops           int
+			last           int64
+		}
+		want := map[string]*nagg{}
+		type key struct{ node, rx, hash string }
+		per := map[key]*struct {
+			copies, hops int
+			first, last  int64
+		}{}
+		for _, a := range all {
+			k, ok := known[a.hash]
+			if !ok || !isListed[a.rx] || a.at < from.UnixMilli() || a.at >= to.UnixMilli() {
+				continue
+			}
+			n := want[k]
+			if n == nil {
+				n = &nagg{radios: map[string]bool{}, hashes: map[string]bool{}, hops: -1}
+				want[k] = n
+			}
+			n.radios[a.rx], n.hashes[a.hash] = true, true
+			n.last = max(n.last, a.at)
+			q := a.hops == 0 || a.route <= 1
+			if q && (n.hops < 0 || a.hops < n.hops) {
+				n.hops = a.hops
+			}
+			p := per[key{k, a.rx, a.hash}]
+			if p == nil {
+				p = &struct {
+					copies, hops int
+					first, last  int64
+				}{hops: -1, first: a.at}
+				per[key{k, a.rx, a.hash}] = p
+			}
+			p.copies++
+			p.first, p.last = min(p.first, a.at), max(p.last, a.at)
+			if q && (p.hops < 0 || a.hops < p.hops) {
+				p.hops = a.hops
+			}
+		}
+		got, err := s.MeshReach(ctx, listed, nil, from, to, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases++
+		ok := got.Total == len(want) && len(got.Nodes) == len(want)
+		for _, n := range got.Nodes {
+			e := want[n.Node]
+			if e == nil || n.Radios != len(e.radios) || n.Adverts != len(e.hashes) || n.HasHops != (e.hops >= 0) || (n.HasHops && n.HopsMin != e.hops) || n.LastHeardAt.UnixMilli() != e.last {
+				ok = false
+				t.Logf("network row differs: %+v want %+v", n, e)
+			}
+		}
+		if !ok {
+			badNet++
+		}
+		for _, node := range nodes {
+			of, err := s.MeshReachOf(ctx, node, listed, from, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type ragg struct {
+				adverts, copies int
+				hops            []float64
+				first, last     int64
+			}
+			wr := map[string]*ragg{}
+			hashes := map[string]bool{}
+			for k, p := range per {
+				if k.node != node {
+					continue
+				}
+				hashes[k.hash] = true
+				r := wr[k.rx]
+				if r == nil {
+					r = &ragg{first: p.first}
+					wr[k.rx] = r
+				}
+				r.adverts++
+				r.copies += p.copies
+				r.first, r.last = min(r.first, p.first), max(r.last, p.last)
+				if p.hops >= 0 {
+					r.hops = append(r.hops, float64(p.hops))
+				}
+			}
+			okOf := of.Adverts == len(hashes) && len(of.Radios) == len(wr)
+			for _, r := range of.Radios {
+				e := wr[r.Receiver]
+				if e == nil {
+					okOf = false
+					continue
+				}
+				sort.Float64s(e.hops)
+				med := 0.0
+				if n := len(e.hops); n > 0 {
+					med = e.hops[n/2]
+					if n%2 == 0 {
+						med = (e.hops[n/2-1] + e.hops[n/2]) / 2
+					}
+				}
+				if r.Adverts != e.adverts || r.Copies != e.copies || r.HopAdverts != len(e.hops) || r.HopsMedian != med || r.FirstHeardAt.UnixMilli() != e.first || r.LastAt.UnixMilli() != e.last {
+					okOf = false
+				}
+			}
+			if !okOf {
+				badOf++
+				if badOf <= 3 {
+					t.Logf("reach-of differs, window %v..%v: adverts got %d want %d, radios got %d want %d", w[0], w[1], of.Adverts, len(hashes), len(of.Radios), len(wr))
+				}
+			}
+			if e := want[node]; (e == nil) != (of.Adverts == 0) || (e != nil && len(e.hashes) != of.Adverts) {
+				disagree++
+			}
+		}
+	}
+	if badNet != 0 || badOf != 0 || disagree != 0 {
+		t.Errorf("%d windows: the network list differs from brute force in %d; reach-of differs for %d node-windows of %d; the two give different advert counts for %d",
+			cases, badNet, badOf, cases*len(nodes), disagree)
+	}
+}
+
+// One node's reach has its own bounds: it counts the newest
+// MeshReachAdvertCap adverts with a record in the window and looks at no
+// more than meshReachScan of the node's adverts for them; past either it
+// says so (Capped), and it never waits for a heard-from slot.
+func TestMeshReachOfIsBounded(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	rx, node := fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 0xa00)
+	var pk []MeshHeardPacket
+	for i := 0; i < 6; i++ {
+		pk = append(pk, MeshHeardPacket{Idx: i, HeardAt: base.Add(time.Duration(i) * time.Minute), Hash: fmt.Sprintf("%016x", i+1), Kind: 4, Route: 1, SNR: 1, RSSI: -80, Sender: node})
+	}
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: base.Add(-time.Hour), To: base.Add(time.Hour), ReceivedAt: base, Packets: pk}})
+	require.NoError(t, err)
+	oldCap, oldScan, oldSlots, oldOf, oldWait := MeshReachAdvertCap, meshReachScan, MeshHeardFromSlots, MeshReachOfSlots, MeshHeardFromSlotWait
+	t.Cleanup(func() {
+		MeshReachAdvertCap, meshReachScan, MeshHeardFromSlots, MeshReachOfSlots, MeshHeardFromSlotWait = oldCap, oldScan, oldSlots, oldOf, oldWait
+	})
+	MeshHeardFromSlots, MeshHeardFromSlotWait = 0, 20*time.Millisecond // the heavy summaries are all busy
+	from, to := base.Add(-time.Hour), base.Add(time.Hour)
+
+	got, err := s.MeshReachOf(ctx, node, []string{rx}, from, to)
+	require.NoError(t, err)
+	assert.Equal(t, 6, got.Adverts)
+	assert.False(t, got.Capped)
+	assert.False(t, got.Shortened)
+
+	MeshReachAdvertCap = 4
+	got, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
+	require.NoError(t, err)
+	assert.Equal(t, 4, got.Adverts)
+	assert.True(t, got.Capped)
+	assert.Equal(t, base.Add(2*time.Minute), got.Radios[0].FirstHeardAt, "the newest four")
+	// A window that holds exactly the cap is not capped, whatever came after it.
+	got, err = s.MeshReachOf(ctx, node, []string{rx}, from, base.Add(4*time.Minute))
+	require.NoError(t, err)
+	assert.Equal(t, 4, got.Adverts)
+	assert.False(t, got.Capped)
+
+	MeshReachAdvertCap, meshReachScan = oldCap, 3
+	got, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Adverts)
+	assert.True(t, got.Capped, "not every advert of the node was looked at")
+
+	MeshReachOfSlots = 0
+	_, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
+	assert.ErrorIs(t, err, ErrMeshHeardFromBusy)
 }

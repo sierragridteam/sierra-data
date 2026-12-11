@@ -923,17 +923,27 @@ grid:
     # At most 16; spelled exactly as on the radios ("public" is another
     # channel). Example, the five the owner decided on 2026-12-10:
     #   messageChannels: ["Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"]
-    # REMOVING a name takes its messages down: they stop being served at
-    # once and the next mesh maintenance tick deletes them. The heard
+    # REMOVING a name takes its messages down, once the change is DEPLOYED
+    # (this file is read at start): from then they are not served, and the
+    # next mesh maintenance tick deletes them. Not at once: a response
+    # already given may be cached for 30 seconds, and the tasks of the
+    # previous release answer from the old list until they have drained. The heard
     # records of the packets (when, hops, signal) stay.
     # Hosts must be told before this is turned on: a gateway host can
     # decline (`host.share_messages = false` on their bridge).
     messageChannels: []
     # Takedowns: messages to remove and keep out. Each entry is
     #   "hash:<16 hex>"    one packet's message (the `hash` the API shows)
-    #   "sender:<name>"    every message under that sender name, exactly as
-    #                      written (case and spaces matter), on every channel
-    # They stop being served at once, the ingest stops keeping them, and
+    #   "sender:<name>"    every message under that sender name, on every
+    #                      channel, however the name was typed: case,
+    #                      spacing (a no-break space too), invisible
+    #                      characters, compatibility forms (NFKC) and
+    #                      punctuation at its end make no difference
+    # A lookalike letter from another script (a Cyrillic "м" for a Latin
+    # "m") is a DIFFERENT name and no folding can match it: take such a
+    # message down with its "hash:", which is exact.
+    # Once deployed (as above: 30 s of cached responses, old tasks
+    # draining) they are not served, the ingest stops keeping them, and
     # the next maintenance tick deletes what is stored. A sender name is
     # whatever was typed into a radio: this removes a NAME, and anyone
     # else using it goes with it; someone who changes their name is not

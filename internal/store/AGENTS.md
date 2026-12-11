@@ -944,11 +944,15 @@ root `AGENTS.md` ("Public channel messages"); **never log `body` or
   2.4 ms with nothing to do. Ingest with a fact on EVERY record: 43k to
   46k records a second against 58k to 60k with none. Forgetting a radio
   (48 h held): 3.6 s against 2.7 s. Pruning a day: 0.37 s.
-- **Both lists need planner statistics on `mesh_heard`.** Right after a
-  bulk load with no ANALYZE, `loadPackets`' per-hash LATERAL took a plan
-  that made the packet list 3.9 s and the message list 10 s over 24 h
-  (5 to 8 ms once analyzed). Autovacuum analyzes a table that grows
-  gradually; after a restore or a bulk import, run `ANALYZE mesh_heard`.
+- **A per-hash read orders by `hash, heard_at`, not by `heard_at`
+  alone** (`loadPackets`, `MeshReachOf`). The hash is fixed inside the
+  LATERAL, so the rows are the same, but only `mesh_heard_hash_heard_at`
+  gives that order. With `ORDER BY heard_at LIMIT n` and no planner
+  statistics (right after a bulk load or a restore, before autoanalyze)
+  the planner walked a time-ordered index looking for the hash: the
+  packet list, the message list and reach-of all hit the 5 s deadline
+  over 1.6M rows (reproduced in review); ordered this way they take 8,
+  11 and 20 ms with no statistics at all.
 - **The first fact given for a hash stands** (`ON CONFLICT DO NOTHING`);
   a later different text under the same hash changes nothing.
 - **`first_heard_at` is the earliest raw record of the hash by any radio
@@ -964,16 +968,28 @@ root `AGENTS.md` ("Public channel messages"); **never log `body` or
   those nobody else heard. Nothing else ages them.
 - **`PurgeMeshMessages(keep, hashes, senders)`** deletes messages whose
   channel is not in `keep` (an empty list deletes all), or named by a
-  takedown. It checks with one `EXISTS` first and opens no write
+  takedown: a hash, or a sender KEY (`sender_key`, written by
+  `insertHeardFacts` as `meshheard.SenderKey(sender)`; the config gives
+  keys, and a name as typed matches nothing). It checks with one `EXISTS` first and opens no write
   transaction when there is nothing to do: it runs every tick.
 - **Readers pass the channels they publish** (`MeshPacketFacts`,
   `MeshPacketQuery.MessageChannels`): a row of a channel taken off the
   list is not read in the minutes before the tick deletes it.
 - **Reach** (`MeshReachOf`, `MeshReach`) joins `mesh_heard_adverts` with
-  the raw advert rows. Both take heard-from's slot and row budget
-  themselves, so neither can be run without them; `MeshReachOf` reads the
-  newest `MeshReachAdvertCap` adverts of the node and at most
-  `MeshPacketHashCap + 1` copies of each. "Hops" is the fewest hops of an
+  the raw advert rows. **One rule says what counts, for both**: a listed
+  radio's raw advert record whose hash has a stored sender, by the
+  record's own `heard_at` in `[from, to)`, whenever the advert was first
+  heard (`TestMeshReachAndReachOfCountTheSameAdverts` holds each to a
+  brute-force count and to the other; `MeshReachOf` once picked adverts
+  by `first_heard_at` and lost those first heard before the window).
+  `MeshReach` reads every row of the window, so it takes heard-from's
+  slot and row budget itself. `MeshReachOf` does NOT: behind those two
+  slots it was refused whenever two aggregates ran. It has its own
+  (`MeshReachOfSlots`, 4), never shortens the window, looks at the
+  node's newest `meshReachScan` (5,000) adverts for one with a record in
+  the window, counts the newest `MeshReachAdvertCap` (2,000) of those
+  and reads at most `MeshPacketHashCap + 1` copies of each; past a cap
+  it says `Capped`. "Hops" is the fewest hops of an
   advert's copies at a radio, over flooded copies only.
 
 ### Single packets (`mesh_packets.go`, migration 0015)

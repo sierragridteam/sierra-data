@@ -802,8 +802,11 @@ gateway's `EmitUnpopulated` marshaler.
   `GET /api/v1/mesh/advert-reach` and `/mesh/reach-of?node=` (proto RPCs
   `GetMeshAdvertReach`, `GetMeshReachOf`: from adverts' senders, which
   listed nodes the gateway radios hear and, for one node, which radios
-  and over how many hops; they take heard-from's slots, row budget and
-  60 s cache, and name only nodes the events route serves),
+  and over how many hops; `advert-reach` takes heard-from's slots, row
+  budget and 60 s cache; `reach-of` is a cheap read with its own slots
+  (`store.MeshReachOfSlots`) and caps, never behind the heavy two; both
+  count an advert by one rule, a radio's record of it inside the window;
+  they name only nodes the events route serves),
   `GET /api/v1/mesh/heard-from` (proto RPC `GetMeshHeardFrom`,
   `internal/gridapi/mesh_heard_from.go`: per listed gateway radio, the
   key prefixes its broadcast copies last came through, with counts and
@@ -1009,7 +1012,10 @@ channel the relay was configured to ask for. The rules:
     `meshRelay` section; set both. The ingest validates again
     (`heardFacts`, `internal/pushingest/heard.go`): right kind, the
     channel listed and its hash equal to the record's, UTF-8, at most
-    `meshheard.MaxTextBytes`/`MaxSenderBytes`, control characters removed.
+    `meshheard.MaxTextBytes`/`MaxSenderBytes`, and `meshheard.CleanText`
+    takes out the characters a reader cannot see: Unicode Cc, Cf, Zl, Zp,
+    the relay library's own set (`meshproto`'s `unseen`; keep the two
+    equal). A name or text with nothing left is no message.
     A bad or unlisted fact is dropped and **the record is always kept**.
   - **Direct messages and private channels: nothing, ever.** Not asked,
     not decodable, refused at ingest by kind, and the store writes a
@@ -1018,8 +1024,10 @@ channel the relay was configured to ask for. The rules:
     message: whatever was typed into a radio. Every description, tool
     text and UI must say "as typed, not verified"; never join it to a
     node, and never treat two messages under one name as one person.
-  - **Text is untrusted.** It can hold markup and bidi/format characters
-    and is served as data (`TestMeshMessageTextIsData`); consumers escape.
+  - **Text is untrusted.** It can hold markup and is served as data
+    (`TestMeshMessageTextIsData`); consumers escape. Direction marks and
+    zero-width characters are removed at ingest (`TestCleanText`), not
+    at read: a row written another way is served as it is.
     For a model it is also untrusted instructions: the MCP says so.
   - **Never log text or names**, and never put them in an error or an
     ingest warning (`TestHeardDropsAFactAndKeepsTheRecord` holds the
@@ -1033,10 +1041,20 @@ channel the relay was configured to ask for. The rules:
     raw row of the hash is pruned. `heardForget` of a radio removes a
     message only that radio heard, and keeps one another radio heard too.
   - **Taking things down.** Remove a channel from `messageChannels`: its
-    messages stop being served at once (read-time filter) and the next
+    messages stop being served once that configuration is DEPLOYED
+    (read-time filter; not "at once": responses are cacheable for 30 s,
+    `Cache-Control: public, max-age=30`, and the previous release's tasks
+    answer from the old list until they drain) and the next
     maintenance tick deletes them (`PurgeMeshMessages`).
     `grid.meshcore.messageForget` (`hash:<16 hex>`, `sender:<name>`) does
     the same for one message or one name, and keeps them out at ingest.
+    A name is compared by `meshheard.SenderKey` at ingest, read and purge
+    alike (the `sender_key` column): NFKC, case-folded, unseen characters
+    out, white space collapsed, punctuation at the end ignored
+    (`TestMeshMessageTakedownMatchesTheNameHoweverTyped`). **A lookalike
+    from another script (Cyrillic "м") is another name and cannot be
+    folded in; `hash:` is the exact tool.** Changing `SenderKey` changes
+    what stored rows match: rows keep the key they were written with.
     A relay that still asks for a channel the Grid dropped costs nothing
     but bytes: the Grid does not keep it.
   - **Blue/green.** The released ingest ignores JSON fields it does not

@@ -68,7 +68,8 @@ func (s *Store) MeshPacketFacts(ctx context.Context, hashes, channels []string) 
 // PurgeMeshMessages deletes the stored messages that are not to be kept:
 // every message of a channel that is not in keep (so an empty keep deletes
 // them all), and every message whose hash is in hashes or whose sender
-// name is in senders, whatever its channel. The heard records of the
+// name's key (meshheard.SenderKey, the sender_key column) is in senders,
+// whatever its channel. The heard records of the
 // packets are not touched. It returns how many were deleted; with nothing
 // to delete it writes nothing.
 func (s *Store) PurgeMeshMessages(ctx context.Context, keep, hashes, senders []string) (int64, error) {
@@ -82,7 +83,7 @@ func (s *Store) PurgeMeshMessages(ctx context.Context, keep, hashes, senders []s
 	if senders == nil {
 		senders = []string{}
 	}
-	const where = `NOT channel = ANY($1) OR hash = ANY($2) OR sender = ANY($3)`
+	const where = `NOT channel = ANY($1) OR hash = ANY($2) OR sender_key = ANY($3)`
 	// Outside the write transaction, so a tick with nothing to do takes no
 	// write lock (as PurgeMeshHeardReceivers does).
 	var any bool
@@ -138,49 +139,79 @@ type MeshReachOf struct {
 	Radios  []MeshReachRadio // most adverts first
 }
 
-// MeshReachAdvertCap is the most adverts of one node a reach reads, its
-// newest: a node that floods adverts cannot make the route read the table.
+// MeshReachAdvertCap is the most adverts of one node a reach counts, its
+// newest with a record in the window: a node that floods adverts cannot
+// make the route read the table. Of each it reads at most
+// MeshPacketHashCap+1 records.
 var MeshReachAdvertCap = 2000
 
+// MeshReachOfSlots is how many MeshReachOf run at once in the process. Its
+// own, not heard-from's two: one node's reach is a few index probes (about
+// 10 ms), and behind the heavy aggregates' slots it was refused whenever
+// two of those were running (reproduced in review). Still bounded, so that
+// no number of requests holds every pooled connection.
+// A variable for the tests.
+var MeshReachOfSlots = 4
+
+// meshReachScan is how many of a node's adverts, newest first, MeshReachOf
+// looks at for a record in the window: one index probe each. A variable for
+// the tests.
+var meshReachScan = 5000
+
+var meshReachOfSem = make(chan struct{}, 64)
+
 // MeshReachOf says which of the receivers recorded adverts of the node
-// (its full key) in [from, to). It shares the heard-from slots and its row
-// budget (the window is cut the same way, though one node's adverts are a
-// small part of it: the cut is the same answer a caller already knows).
-// Each advert is read by its hash (mesh_heard_hash_heard_at), at most
-// MeshPacketHashCap+1 records of it.
+// (its full key) in [from, to). What it counts is MeshReach's rule, and the
+// two must agree (TestMeshReachAndReachOfCountTheSameAdverts): a record of
+// a listed radio, of an advert whose sender is known, counts by its own
+// heard_at being in the window, whenever the advert was first heard.
+// It is cheap and has its own bound (MeshReachOfSlots, the caps): the
+// node's adverts by mesh_heard_adverts_sender, each advert's records by
+// its hash (mesh_heard_hash_heard_at). The window is not shortened: the
+// row budget is for aggregates that read every row of it.
 func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string, from, to time.Time) (MeshReachOf, error) {
 	out := MeshReachOf{From: from}
 	if node == "" || len(receivers) == 0 || !from.Before(to) {
 		return out, nil
 	}
-	release, err := meshHeardFromSlot(ctx)
+	release, err := takeSlot(ctx, meshReachOfSem, &MeshReachOfSlots)
 	if err != nil {
 		return out, err
 	}
 	defer release()
-	if out.From, out.Shortened, err = s.meshHeardFromWindow(ctx, receivers, from, to); err != nil {
-		return out, err
-	}
-	late := MeshPacketLate.Milliseconds()
+	// The adverts are those of the node first heard before the window ends
+	// that have a record in it, with no lower bound on when they were
+	// first heard: a copy counts by its own time, and an advert first
+	// heard before the window can have copies inside it (the same packet
+	// coming round again). first_heard_at is never after a copy, so none
+	// that has a copy in the window is left out, short of the caps: the
+	// newest meshReachScan adverts are looked at, and the newest
+	// MeshReachAdvertCap of those with a record in the window are counted.
 	rows, err := s.db.QueryContext(ctx, `
-		WITH a AS (
-		  SELECT hash FROM mesh_heard_adverts
-		  WHERE sender = $1 AND first_heard_at >= $3 - $5::bigint AND first_heard_at < $4
-		  ORDER BY first_heard_at DESC LIMIT $6
-		), c AS (
-		  SELECT r.receiver, a.hash, count(*) AS copies, min(r.heard_at) AS first, max(r.heard_at) AS last,
+		WITH s AS (
+		  SELECT hash, first_heard_at FROM mesh_heard_adverts
+		  WHERE sender = $1 AND first_heard_at < $4
+		  ORDER BY first_heard_at DESC LIMIT $8
+		), g AS (
+		  SELECT r.receiver, s.hash, s.first_heard_at, count(*) AS copies, min(r.heard_at) AS first, max(r.heard_at) AS last,
 		         min(r.hops) FILTER (WHERE r.hops = 0 OR r.route IN (0, 1)) AS hops
-		  FROM a, LATERAL (
+		  FROM s, LATERAL (
 		    SELECT receiver, heard_at, hops, route FROM mesh_heard m
-		    WHERE m.hash = a.hash AND m.kind = $7 AND m.receiver = ANY($2) AND m.heard_at >= $3 AND m.heard_at < $4
-		    ORDER BY m.heard_at LIMIT $8) r
-		  GROUP BY r.receiver, a.hash
+		    WHERE m.hash = s.hash AND m.kind = $6 AND m.receiver = ANY($2) AND m.heard_at >= $3 AND m.heard_at < $4
+		    ORDER BY m.hash, m.heard_at LIMIT $7) r
+		  GROUP BY r.receiver, s.hash, s.first_heard_at
+		), inw AS (
+		  SELECT hash, first_heard_at FROM g GROUP BY hash, first_heard_at
+		), a AS (
+		  SELECT hash FROM inw ORDER BY first_heard_at DESC, hash LIMIT $5
+		), c AS (
+		  SELECT g.* FROM g JOIN a USING (hash)
 		)
 		SELECT receiver, count(*), sum(copies), min(first), max(last), count(hops),
 		       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY hops), 0), coalesce(min(hops), 0), coalesce(max(hops), 0),
-		       (SELECT count(DISTINCT hash) FROM c), (SELECT count(*) FROM a)
+		       (SELECT count(*) FROM a), (SELECT count(*) FROM inw), (SELECT count(*) FROM s)
 		FROM c GROUP BY receiver ORDER BY count(*) DESC, receiver COLLATE "C"`,
-		node, receivers, out.From.UnixMilli(), to.UnixMilli(), late, MeshReachAdvertCap+1, meshKindAdvert, MeshPacketHashCap+1)
+		node, receivers, from.UnixMilli(), to.UnixMilli(), MeshReachAdvertCap, meshKindAdvert, MeshPacketHashCap+1, meshReachScan)
 	if err != nil {
 		return out, fmt.Errorf("store: reading a node's reach: %w", err)
 	}
@@ -188,13 +219,13 @@ func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string
 	for rows.Next() {
 		var r MeshReachRadio
 		var first, last int64
-		var read int
+		var read, scanned int
 		if err := rows.Scan(&r.Receiver, &r.Adverts, &r.Copies, &first, &last, &r.HopAdverts,
-			&r.HopsMedian, &r.HopsMin, &r.HopsMax, &out.Adverts, &read); err != nil {
+			&r.HopsMedian, &r.HopsMin, &r.HopsMax, &out.Adverts, &read, &scanned); err != nil {
 			return out, fmt.Errorf("store: scanning a node's reach: %w", err)
 		}
 		r.FirstHeardAt, r.LastAt = time.UnixMilli(first).UTC(), time.UnixMilli(last).UTC()
-		out.Capped = read > MeshReachAdvertCap
+		out.Capped = read > MeshReachAdvertCap || scanned >= meshReachScan
 		out.Radios = append(out.Radios, r)
 	}
 	return out, rows.Err()
