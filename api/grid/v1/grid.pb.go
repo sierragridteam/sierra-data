@@ -6550,9 +6550,17 @@ type MeshPacketMessage struct {
 	// The time the message itself gives, by its sender's clock, which can
 	// be wrong by any amount (a radio with no clock set says 2024 or 1970).
 	// `firstHeardAt` is when it was received.
-	SentAt        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SentAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
+	// How many of the listed gateway radios reported this exact text
+	// themselves: each one's own record carried the message's plaintext, and
+	// the server checked it against the packet's hash. `receivers` can be
+	// more: a radio whose host does not share messages records the packet
+	// and not its text. **1 means the text rests on one gateway host** (and
+	// the hash check); 0 that the only radio that reported it is no longer
+	// listed. Not a count of people who saw the message.
+	CorroboratedBy int32 `protobuf:"varint,5,opt,name=corroborated_by,json=corroboratedBy,proto3" json:"corroborated_by,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MeshPacketMessage) Reset() {
@@ -6611,6 +6619,13 @@ func (x *MeshPacketMessage) GetSentAt() *timestamppb.Timestamp {
 		return x.SentAt
 	}
 	return nil
+}
+
+func (x *MeshPacketMessage) GetCorroboratedBy() int32 {
+	if x != nil {
+		return x.CorroboratedBy
+	}
+	return 0
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -7264,7 +7279,8 @@ type MeshMessageList struct {
 	KeptSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=kept_since,json=keptSince,proto3" json:"kept_since,omitempty"`
 	// The public channels whose messages this server publishes, by name.
 	// Empty: none, and `messages` is always empty. Messages of any other
-	// channel, private channels and direct messages are never held.
+	// channel, private channels and direct messages are never held: only a
+	// plaintext that verifies under one of these channels' keys is kept.
 	Channels []string `protobuf:"bytes,4,rep,name=channels,proto3" json:"channels,omitempty"`
 	// Newest first, by `firstHeardAt`, then by `hash`.
 	Messages []*MeshMessage `protobuf:"bytes,5,rep,name=messages,proto3" json:"messages,omitempty"`
@@ -7410,9 +7426,17 @@ type MeshMessage struct {
 	FirstHops *wrapperspb.Int32Value `protobuf:"bytes,9,opt,name=first_hops,json=firstHops,proto3" json:"first_hops,omitempty"`
 	// `true` when the hash has more records than one request reads:
 	// `receivers` then describes the first 1,000 records of ten minutes.
-	CopiesCapped  bool `protobuf:"varint,10,opt,name=copies_capped,json=copiesCapped,proto3" json:"copies_capped,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CopiesCapped bool `protobuf:"varint,10,opt,name=copies_capped,json=copiesCapped,proto3" json:"copies_capped,omitempty"`
+	// How many of the listed gateway radios reported this exact text
+	// themselves: each one's own record carried the message's plaintext, and
+	// the server checked it against the packet's hash. `receivers` can be
+	// more: a radio whose host does not share messages records the packet
+	// and not its text. **1 means the text rests on one gateway host** (and
+	// the hash check); 0 that the only radio that reported it is no longer
+	// listed. Not a count of people who saw the message.
+	CorroboratedBy int32 `protobuf:"varint,11,opt,name=corroborated_by,json=corroboratedBy,proto3" json:"corroborated_by,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MeshMessage) Reset() {
@@ -7513,6 +7537,13 @@ func (x *MeshMessage) GetCopiesCapped() bool {
 		return x.CopiesCapped
 	}
 	return false
+}
+
+func (x *MeshMessage) GetCorroboratedBy() int32 {
+	if x != nil {
+		return x.CorroboratedBy
+	}
+	return 0
 }
 
 // MeshMessageReceiver is one gateway radio's first copy of a message.
@@ -15781,13 +15812,14 @@ const file_grid_proto_rawDesc = "" +
 	"first_hops\x18\t \x01(\v2\x1b.google.protobuf.Int32ValueR\tfirstHops\x124\n" +
 	"\amessage\x18\n" +
 	" \x01(\v2\x1a.grid.v1.MeshPacketMessageR\amessage\x12/\n" +
-	"\x06sender\x18\v \x01(\v2\x17.grid.v1.MeshPacketNodeR\x06sender\"\xdb\x01\n" +
+	"\x06sender\x18\v \x01(\v2\x17.grid.v1.MeshPacketNodeR\x06sender\"\x8c\x02\n" +
 	"\x11MeshPacketMessage\x12&\n" +
 	"\achannel\x18\x01 \x01(\tB\f\x92A\tJ\a\"#fire\"R\achannel\x12/\n" +
 	"\vsender_name\x18\x02 \x01(\tB\x0e\x92A\vJ\t\"Ridge 2\"R\n" +
 	"senderName\x122\n" +
 	"\x04text\x18\x03 \x01(\tB\x1e\x92A\x1bJ\x19\"smoke seen to the north\"R\x04text\x129\n" +
-	"\asent_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x06sentAt\"\x9e\x01\n" +
+	"\asent_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\x06sentAt\x12/\n" +
+	"\x0fcorroborated_by\x18\x05 \x01(\x05B\x06\x92A\x03J\x012R\x0ecorroboratedBy\"\x9e\x01\n" +
 	"\x0fMeshPacketCheck\x12\x1f\n" +
 	"\x02id\x18\x01 \x01(\tB\x0f\x92A\fJ\n" +
 	"\"7f3a9c21\"R\x02id\x129\n" +
@@ -15852,7 +15884,7 @@ const file_grid_proto_rawDesc = "" +
 	"\x05scope\x18\a \x01(\v2\x1a.grid.v1.MeshDeliveryScopeB\x04\xe2A\x01\x02R\x05scope\x12\x1f\n" +
 	"\vnext_before\x18\b \x01(\tR\n" +
 	"nextBefore\x12!\n" +
-	"\fscan_limited\x18\t \x01(\bR\vscanLimited\"\x9f\x04\n" +
+	"\fscan_limited\x18\t \x01(\bR\vscanLimited\"\xd0\x04\n" +
 	"\vMeshMessage\x12+\n" +
 	"\x04hash\x18\x01 \x01(\tB\x17\x92A\x14J\x12\"d8a02454762c254b\"R\x04hash\x12F\n" +
 	"\x0efirst_heard_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\ffirstHeardAt\x12&\n" +
@@ -15866,7 +15898,8 @@ const file_grid_proto_rawDesc = "" +
 	"\n" +
 	"first_hops\x18\t \x01(\v2\x1b.google.protobuf.Int32ValueR\tfirstHops\x12#\n" +
 	"\rcopies_capped\x18\n" +
-	" \x01(\bR\fcopiesCapped\"\xcc\x01\n" +
+	" \x01(\bR\fcopiesCapped\x12/\n" +
+	"\x0fcorroborated_by\x18\v \x01(\x05B\x06\x92A\x03J\x012R\x0ecorroboratedBy\"\xcc\x01\n" +
 	"\x13MeshMessageReceiver\x123\n" +
 	"\x05radio\x18\x01 \x01(\v2\x17.grid.v1.MeshPacketNodeB\x04\xe2A\x01\x02R\x05radio\x12;\n" +
 	"\bheard_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\aheardAt\x12/\n" +

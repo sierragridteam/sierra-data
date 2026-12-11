@@ -953,8 +953,22 @@ root `AGENTS.md` ("Public channel messages"); **never log `body` or
   packet list, the message list and reach-of all hit the 5 s deadline
   over 1.6M rows (reproduced in review); ordered this way they take 8,
   11 and 20 ms with no statistics at all.
-- **The first fact given for a hash stands** (`ON CONFLICT DO NOTHING`);
-  a later different text under the same hash changes nothing.
+- **The first fact given for a hash stands, and a different one disputes
+  it.** The ingest only hands over facts it verified against the packet
+  hash, with a `proof` (SHA-256 of the plaintext or advert payload; the
+  content itself is not stored). A hash is 8 bytes, so two contents can
+  be made to verify for one (about 2^32 work): a record whose proof
+  differs from the stored one, in a later report or the same one, sets
+  `disputed`. Nothing clears it, the first content coming again
+  included, and **every read has `NOT disputed`** (`MeshPacketFacts`, the
+  message stream of `MeshPackets`, `MeshReach`, `MeshReachOf`): keep it
+  on any new read. `MeshHeardDisputed` counts them for the tick (two
+  partial indexes hold only such rows).
+- **`proved_by`** on a message is the receivers whose own record carried
+  the stored content (the API's `corroboratedBy` counts the listed ones).
+  A radio that recorded the packet without its text is not in it; a
+  forgotten radio is taken out (`PurgeMeshHeardReceivers`), which can
+  leave a message another radio also heard with nobody proving it.
 - **`first_heard_at` is the earliest raw record of the hash by any radio
   still held, whether or not that record carried the fact** (a bridge
   that shares no messages, an older bridge). `insertHeardFacts` keeps it

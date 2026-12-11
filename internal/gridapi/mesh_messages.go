@@ -98,7 +98,7 @@ func (s *Service) messageRules() messageRules {
 
 // packetFacts sets `message` on the channel text packets and `sender` on
 // the adverts among packets, from what is stored for their hashes.
-func (s *Service) packetFacts(ctx context.Context, now time.Time, rules messageRules, packets []*gridv1.MeshPacket) error {
+func (s *Service) packetFacts(ctx context.Context, now time.Time, rules messageRules, radios map[string]deliveryNode, packets []*gridv1.MeshPacket) error {
 	var hashes []string
 	for _, p := range packets {
 		switch p.GetKind() {
@@ -129,8 +129,16 @@ func (s *Service) packetFacts(ctx context.Context, now time.Time, rules messageR
 			p.Sender = cat.nodes[key] // nil for a node the events route does not serve
 		case gridv1.MeshPacketKind_CHANNEL_TEXT, gridv1.MeshPacketKind_RADIO_CHECK:
 			if m, ok := messages[p.GetHash()]; ok && !rules.forgotten(p.GetHash(), m) {
+				// Only the listed radios are counted, as only they are
+				// named as receivers.
+				by := 0
+				for _, r := range m.ProvedBy {
+					if _, listed := radios[r]; listed {
+						by++
+					}
+				}
 				p.Message = &gridv1.MeshPacketMessage{Channel: m.Channel, SenderName: m.Sender, Text: m.Text,
-					SentAt: timestamppb.New(m.SentAt)}
+					SentAt: timestamppb.New(m.SentAt), CorroboratedBy: int32(by)}
 			}
 		}
 	}
@@ -157,7 +165,7 @@ func (g *GridServer) ListMeshMessages(ctx context.Context, req *gridv1.ListMeshM
 	for i, h := range list.GetPackets() {
 		p, msg := packets[i], h.GetMessage()
 		m := &gridv1.MeshMessage{Hash: h.GetHash(), FirstHeardAt: h.GetFirstHeardAt(), Channel: msg.GetChannel(),
-			SenderName: msg.GetSenderName(), Text: msg.GetText(), SentAt: msg.GetSentAt(),
+			SenderName: msg.GetSenderName(), Text: msg.GetText(), SentAt: msg.GetSentAt(), CorroboratedBy: msg.GetCorroboratedBy(),
 			MaxHops: h.GetMaxHops(), FirstHops: h.GetFirstHops(), CopiesCapped: h.GetCopiesCapped()}
 		first := p.FirstHeardAt()
 		seen := map[string]bool{}

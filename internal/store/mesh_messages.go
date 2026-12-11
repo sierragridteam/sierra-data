@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -19,7 +20,9 @@ import (
 // MeshPacketFacts returns, for the hashes, the stored message of each that
 // has one on one of channels (the channels the caller publishes: a row of
 // any other channel is waiting for the purge and must not be read), and
-// the announced key of each advert. Two reads by primary key.
+// the announced key of each advert. A disputed fact (two different
+// verified contents for one hash, insertHeardFacts) is not returned, here
+// or by any other read: nothing says which content was on the air. Two reads by primary key.
 func (s *Store) MeshPacketFacts(ctx context.Context, hashes, channels []string) (messages map[string]MeshHeardMessage, senders map[string]string, err error) {
 	messages, senders = map[string]MeshHeardMessage{}, map[string]string{}
 	if len(hashes) == 0 {
@@ -27,8 +30,8 @@ func (s *Store) MeshPacketFacts(ctx context.Context, hashes, channels []string) 
 	}
 	if len(channels) > 0 {
 		rows, err := s.db.QueryContext(ctx, `
-			SELECT hash, channel, sender, body, sent_at FROM mesh_heard_messages
-			WHERE hash = ANY($1) AND channel = ANY($2)`, hashes, channels)
+			SELECT hash, channel, sender, body, sent_at, array_to_string(proved_by, ',') FROM mesh_heard_messages
+			WHERE hash = ANY($1) AND channel = ANY($2) AND NOT disputed`, hashes, channels)
 		if err != nil {
 			return nil, nil, fmt.Errorf("store: reading heard messages: %w", err)
 		}
@@ -36,11 +39,15 @@ func (s *Store) MeshPacketFacts(ctx context.Context, hashes, channels []string) 
 			var hash string
 			var m MeshHeardMessage
 			var sent int64
-			if err := rows.Scan(&hash, &m.Channel, &m.Sender, &m.Text, &sent); err != nil {
+			var by string
+			if err := rows.Scan(&hash, &m.Channel, &m.Sender, &m.Text, &sent, &by); err != nil {
 				rows.Close()
 				return nil, nil, fmt.Errorf("store: scanning a heard message: %w", err)
 			}
 			m.SentAt = time.Unix(sent, 0).UTC()
+			if by != "" {
+				m.ProvedBy = strings.Split(by, ",")
+			}
 			messages[hash] = m
 		}
 		if err := rows.Close(); err != nil {
@@ -50,7 +57,7 @@ func (s *Store) MeshPacketFacts(ctx context.Context, hashes, channels []string) 
 			return nil, nil, fmt.Errorf("store: reading heard messages: %w", err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT hash, sender FROM mesh_heard_adverts WHERE hash = ANY($1)`, hashes)
+	rows, err := s.db.QueryContext(ctx, `SELECT hash, sender FROM mesh_heard_adverts WHERE hash = ANY($1) AND NOT disputed`, hashes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("store: reading advert senders: %w", err)
 	}
@@ -190,7 +197,7 @@ func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string
 	rows, err := s.db.QueryContext(ctx, `
 		WITH s AS (
 		  SELECT hash, first_heard_at FROM mesh_heard_adverts
-		  WHERE sender = $1 AND first_heard_at < $4
+		  WHERE sender = $1 AND first_heard_at < $4 AND NOT disputed
 		  ORDER BY first_heard_at DESC LIMIT $8
 		), g AS (
 		  SELECT r.receiver, s.hash, s.first_heard_at, count(*) AS copies, min(r.heard_at) AS first, max(r.heard_at) AS last,
@@ -277,7 +284,7 @@ func (s *Store) MeshReach(ctx context.Context, receivers, only []string, from, t
 		WITH n AS (
 		  SELECT a.sender, count(DISTINCT m.receiver) AS radios, count(DISTINCT m.hash) AS adverts,
 		         min(m.hops) FILTER (WHERE m.hops = 0 OR m.route IN (0, 1)) AS hops, max(m.heard_at) AS last
-		  FROM mesh_heard m JOIN mesh_heard_adverts a ON a.hash = m.hash
+		  FROM mesh_heard m JOIN mesh_heard_adverts a ON a.hash = m.hash AND NOT a.disputed
 		  WHERE m.receiver = ANY($1) AND m.kind = $2 AND m.heard_at >= $3 AND m.heard_at < $4
 		    AND ($5::text[] IS NULL OR a.sender = ANY($5))
 		  GROUP BY a.sender
@@ -301,4 +308,18 @@ func (s *Store) MeshReach(ctx context.Context, receivers, only []string, from, t
 		out.Nodes = append(out.Nodes, n)
 	}
 	return out, rows.Err()
+}
+
+// MeshHeardDisputed counts the stored messages and advert senders that are
+// disputed: a second, different content verified for the same packet hash.
+// They are read by nobody; the maintenance tick reports the counts. Two
+// partial indexes hold only such rows.
+func (s *Store) MeshHeardDisputed(ctx context.Context) (messages, adverts int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM mesh_heard_messages WHERE disputed),
+		       (SELECT count(*) FROM mesh_heard_adverts WHERE disputed)`).Scan(&messages, &adverts)
+	if err != nil {
+		return 0, 0, fmt.Errorf("store: counting disputed heard facts: %w", err)
+	}
+	return messages, adverts, nil
 }

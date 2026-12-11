@@ -331,7 +331,7 @@ func (s *Service) listMeshPackets(ctx context.Context, req *gridv1.ListMeshPacke
 		out.Packets = append(out.Packets, packetHeader(p, radios))
 		kept = append(kept, p)
 	}
-	if err := s.packetFacts(ctx, now, rules, out.Packets); err != nil {
+	if err := s.packetFacts(ctx, now, rules, radios, out.Packets); err != nil {
 		return nil, nil, nil, packetErr(ctx, err)
 	}
 	if q.Messages {
@@ -438,7 +438,7 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 	}
 
 	header := packetHeader(p, radios)
-	if err := s.packetFacts(ctx, now, s.messageRules(), []*gridv1.MeshPacket{header}); err != nil {
+	if err := s.packetFacts(ctx, now, s.messageRules(), radios, []*gridv1.MeshPacket{header}); err != nil {
 		return nil, packetErr(ctx, err)
 	}
 	out := &gridv1.MeshPacketDetail{Packet: header,

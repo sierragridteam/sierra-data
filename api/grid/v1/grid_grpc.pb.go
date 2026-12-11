@@ -427,8 +427,9 @@ type GridServiceClient interface {
 	// messages of the PUBLIC channels this server lists (`channels` on
 	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
 	// and hashtag channels, whose keys anyone has. Never a private channel's
-	// messages and never a direct message: the gateways cannot read those,
-	// and nothing of them is held. **A sender name is whatever was typed into
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
 	// stranger's too: show both as plain text, escaped, never as markup.
@@ -568,8 +569,9 @@ type GridServiceClient interface {
 	// messages of the PUBLIC channels this server lists (`channels` on
 	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
 	// and hashtag channels, whose keys anyone has. Never a private channel's
-	// messages and never a direct message: the gateways cannot read those,
-	// and nothing of them is held. **A sender name is whatever was typed into
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
 	// stranger's too: show both as plain text, escaped, never as markup.
@@ -577,6 +579,24 @@ type GridServiceClient interface {
 	// them the ones that reverse a text's direction and zero-width ones)
 	// are taken out before a message is kept; everything visible is served
 	// as it was sent.
+	//
+	// **What is proved, and what is not.** The server does not take a
+	// gateway's word for a text: a gateway reports the message's decrypted
+	// plaintext, and the server seals it again with the public channel's key
+	// and keeps it only if that is the packet whose hash the record gives.
+	// So the text served is what a packet with this hash says, and the name
+	// and the time are read from the same plaintext. Three limits:
+	// (1) a channel's key is public, so this cannot show the packet was ever
+	// on the air: a gateway host can make one up, as anyone with a radio can
+	// transmit one. `corroboratedBy` is how many listed gateway radios
+	// reported the same text themselves; **a message with 1 rests on that
+	// one host** (and the hash check). (2) A packet hash is 8 bytes: two
+	// different texts with one hash can be made with about 2^32 work, and a
+	// chosen text under one of N recorded hashes with about 2^64/N. When two
+	// different texts are verified for one hash the message is withheld
+	// from every route (its packet stays listed, without `message`).
+	// (3) Hops, path, signal, times and which radio received a packet are
+	// each gateway's own report, checked by nobody.
 	//
 	// A message is listed once, where its packet was first heard: the copies
 	// of its hash from the first listed radio's up to 10 minutes after it.
@@ -1307,8 +1327,9 @@ type GridServiceServer interface {
 	// messages of the PUBLIC channels this server lists (`channels` on
 	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
 	// and hashtag channels, whose keys anyone has. Never a private channel's
-	// messages and never a direct message: the gateways cannot read those,
-	// and nothing of them is held. **A sender name is whatever was typed into
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
 	// stranger's too: show both as plain text, escaped, never as markup.
@@ -1448,8 +1469,9 @@ type GridServiceServer interface {
 	// messages of the PUBLIC channels this server lists (`channels` on
 	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
 	// and hashtag channels, whose keys anyone has. Never a private channel's
-	// messages and never a direct message: the gateways cannot read those,
-	// and nothing of them is held. **A sender name is whatever was typed into
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
 	// the radio that sent the message. It is not verified and proves nothing
 	// about who sent it**: anyone can send under any name. The text is a
 	// stranger's too: show both as plain text, escaped, never as markup.
@@ -1457,6 +1479,24 @@ type GridServiceServer interface {
 	// them the ones that reverse a text's direction and zero-width ones)
 	// are taken out before a message is kept; everything visible is served
 	// as it was sent.
+	//
+	// **What is proved, and what is not.** The server does not take a
+	// gateway's word for a text: a gateway reports the message's decrypted
+	// plaintext, and the server seals it again with the public channel's key
+	// and keeps it only if that is the packet whose hash the record gives.
+	// So the text served is what a packet with this hash says, and the name
+	// and the time are read from the same plaintext. Three limits:
+	// (1) a channel's key is public, so this cannot show the packet was ever
+	// on the air: a gateway host can make one up, as anyone with a radio can
+	// transmit one. `corroboratedBy` is how many listed gateway radios
+	// reported the same text themselves; **a message with 1 rests on that
+	// one host** (and the hash check). (2) A packet hash is 8 bytes: two
+	// different texts with one hash can be made with about 2^32 work, and a
+	// chosen text under one of N recorded hashes with about 2^64/N. When two
+	// different texts are verified for one hash the message is withheld
+	// from every route (its packet stays listed, without `message`).
+	// (3) Hops, path, signal, times and which radio received a packet are
+	// each gateway's own report, checked by nobody.
 	//
 	// A message is listed once, where its packet was first heard: the copies
 	// of its hash from the first listed radio's up to 10 minutes after it.

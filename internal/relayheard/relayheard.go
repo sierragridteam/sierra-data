@@ -208,17 +208,17 @@ type packet struct {
 	Channel  string  `json:"channel,omitempty"`
 	// Sender is an advert's announced key and Message a public channel's
 	// text message (sierra-meshrelay PROTOCOL.md, "Advert senders" and
-	// "Public channel messages"): the relay library has checked both.
+	// "Public channel messages"): the relay library has checked both, and
+	// the Grid checks them again from the proofs below.
 	// Optional, and a Grid that does not know them ignores them (its
 	// decoder takes unknown fields), so a relay ahead of its Grid loses
 	// the two facts and nothing else.
 	Sender  string     `json:"sender,omitempty"`
 	Message *heardText `json:"message,omitempty"`
 	// Advert is the advert's whole payload (base64 in JSON), the proof of
-	// Sender: with it the Grid checks the signature and the hash itself.
-	// The forwarder passes it through as it is, unread. Not set until the
-	// relay library hands it over (the release after v0.17.0); a Grid
-	// that does not know the field ignores it.
+	// Sender: with it the Grid checks the signature and the hash itself
+	// (meshproto.VerifyHeardAdvert) and keeps no sender without it. The
+	// forwarder passes it through as it is, unread.
 	Advert []byte `json:"advert,omitempty"`
 }
 
@@ -231,9 +231,10 @@ type heardText struct {
 	SentAt  int64  `json:"sent_at"` // unix seconds, by the sender's clock
 	// Plain is the message's decrypted plaintext as it was on the air
 	// (base64 in JSON), from which the Grid recomputes the packet's hash
-	// with the public channel's key. Passed through unread, like
-	// packet.Advert, and not set until the relay library gives it. Never
-	// logged: it holds the name and the text.
+	// with the public channel's key (meshproto.VerifyHeardMessage) and
+	// reads the name, the text and the time; it keeps no message without
+	// it. Passed through unread, like packet.Advert. Never logged: it
+	// holds the name and the text.
 	Plain []byte `json:"plain,omitempty"`
 }
 
@@ -469,11 +470,15 @@ func (f *Forwarder) Heard(h meshrelay.Heard) error {
 		// Only on the kind each belongs to, whatever the library handed
 		// over: the Grid would drop the fact anyway, and a direct
 		// message's record must never carry either.
+		// The proofs (Advert, Plain) go through as they came, unread: the
+		// Grid checks each against the record's hash and reads the sender,
+		// the name and the text from the proof alone. What is sent beside
+		// them is a convenience the Grid does not use.
 		if r.Kind == meshheard.KindAdvert {
-			p.Sender = strings.ToLower(r.Sender)
+			p.Sender, p.Advert = strings.ToLower(r.Sender), r.Advert
 		}
 		if msg := r.Message; msg != nil && r.Kind == meshheard.KindChannelText {
-			p.Message = &heardText{Channel: msg.Channel, Sender: msg.Sender, Text: msg.Text, SentAt: msg.SentAt.Unix()}
+			p.Message = &heardText{Channel: msg.Channel, Sender: msg.Sender, Text: msg.Text, SentAt: msg.SentAt.Unix(), Plain: msg.Plain}
 		}
 		m.Packets = append(m.Packets, p)
 	}

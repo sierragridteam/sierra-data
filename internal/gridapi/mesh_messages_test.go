@@ -444,3 +444,65 @@ func TestMeshMessageTakedownMatchesTheNameHoweverTyped(t *testing.T) {
 	s.Cfg.Grid.Meshcore.MessageForget = []string{"hash:70d0000000000004"}
 	assert.Empty(t, served(), "the lookalike goes by its hash")
 }
+
+// corroboratedBy counts the listed radios whose own record carried the
+// text; a radio that received the packet and reported no text (its host
+// shares no messages) is a receiver and not a corroboration, and a radio
+// that is not listed is not counted. And a message two different contents
+// were verified for is disputed: its packet is listed, its text is not
+// served by any route.
+func TestMeshMessagesCorroborationAndDisputes(t *testing.T) {
+	s, g, at, _ := msgFixture(t)
+	ctx := context.Background()
+	t0 := at.Add(40 * time.Minute)
+	const two, lone, disputed = "c0c0000000000001", "c0c0000000000002", "c0c0000000000003"
+	text := func(p store.MeshHeardPacket, text, proof string) store.MeshHeardPacket {
+		p.Message = &store.MeshHeardMessage{Channel: "#fire", Sender: "Ridge 2", Text: text, SentAt: p.HeardAt.Truncate(time.Second), Proof: proof}
+		return p
+	}
+	win := func(rx string, p ...store.MeshHeardPacket) store.MeshHeardWindow {
+		return store.MeshHeardWindow{Receiver: rx, Boot: "c", Seq: 1, From: t0.Add(-time.Minute), To: base, ReceivedAt: base, Packets: p}
+	}
+	for _, w := range []store.MeshHeardWindow{
+		win(dlvA, text(pktCopy(0, t0, two, 5, 1, 0, 0, ""), "seen by two", "p1"), text(pktCopy(1, t0.Add(time.Second), lone, 5, 1, 0, 0, ""), "one host's word", "p2"),
+			text(pktCopy(2, t0.Add(2*time.Second), disputed, 5, 1, 0, 0, ""), "what A says it said", "p3")),
+		win(dlvB, text(pktCopy(0, t0, two, 5, 1, 0, 0, ""), "seen by two", "p1"), pktCopy(1, t0.Add(time.Second), lone, 5, 1, 0, 0, ""),
+			text(pktCopy(2, t0.Add(2*time.Second), disputed, 5, 1, 0, 0, ""), "what B says it said", "p4")),
+		win(pktE, pktCopy(0, t0, two, 5, 1, 0, 0, "")),
+		win(dlvC, text(pktCopy(0, t0, two, 5, 1, 0, 0, ""), "seen by two", "p1")), // not a listed radio
+	} {
+		_, _, err := s.Store.InsertMeshHeard(ctx, []store.MeshHeardWindow{w})
+		require.NoError(t, err)
+	}
+	l, err := g.ListMeshMessages(rpcBG(), &gridv1.ListMeshMessagesRequest{From: timestamppb.New(t0.Add(-time.Minute))})
+	require.NoError(t, err)
+	got := map[string]*gridv1.MeshMessage{}
+	for _, m := range l.GetMessages() {
+		got[m.GetHash()] = m
+	}
+	require.Contains(t, got, two)
+	assert.Equal(t, int32(2), got[two].GetCorroboratedBy(), "A and B; E reported no text, C is not listed")
+	assert.Len(t, got[two].GetReceivers(), 3)
+	require.Contains(t, got, lone)
+	assert.Equal(t, int32(1), got[lone].GetCorroboratedBy())
+	assert.Len(t, got[lone].GetReceivers(), 2)
+	assert.NotContains(t, got, disputed)
+
+	pkts, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{From: timestamppb.New(t0.Add(-time.Minute))})
+	require.NoError(t, err)
+	found := false
+	for _, p := range pkts.GetPackets() {
+		if p.GetHash() == disputed {
+			found = true
+			assert.Nil(t, p.GetMessage(), "listed, without its text")
+		}
+		if p.GetHash() == two {
+			assert.Equal(t, int32(2), p.GetMessage().GetCorroboratedBy())
+		}
+	}
+	assert.True(t, found, "the packet's record is public as before")
+	one, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: disputed})
+	require.NoError(t, err)
+	assert.Nil(t, one.GetPacket().GetMessage())
+	assert.Equal(t, int32(2), one.GetPacket().GetReceivers())
+}

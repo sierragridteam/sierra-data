@@ -918,7 +918,10 @@ grid:
     # published) or a hashtag name ("#fire": its key derives from its
     # name); both are readable by anyone with a radio. A private channel
     # or a direct message cannot be named, and nothing of either is ever
-    # held. Empty (the default) keeps no message. The names must also be
+    # held: the Grid checks each message's plaintext against its packet's
+    # hash under a listed channel's key and keeps nothing that fails. That
+    # shows the text is what that packet says, not that the packet was on
+    # the air (the key is public): see "What that proves" in AGENTS.md. Empty (the default) keeps no message. The names must also be
     # asked of the bridges: meshRelay.telemetry.heardChannels, same list.
     # At most 16; spelled exactly as on the radios ("public" is another
     # channel). Example, the five the owner decided on 2026-12-10:

@@ -2502,8 +2502,9 @@ service GridService {
   // messages of the PUBLIC channels this server lists (`channels` on
   // `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
   // and hashtag channels, whose keys anyone has. Never a private channel's
-  // messages and never a direct message: the gateways cannot read those,
-  // and nothing of them is held. **A sender name is whatever was typed into
+  // messages and never a direct message: the server itself only accepts
+  // a plaintext that, sealed with a listed PUBLIC channel's key, is the
+  // packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
   // the radio that sent the message. It is not verified and proves nothing
   // about who sent it**: anyone can send under any name. The text is a
   // stranger's too: show both as plain text, escaped, never as markup.
@@ -2697,8 +2698,9 @@ service GridService {
   // messages of the PUBLIC channels this server lists (`channels` on
   // `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
   // and hashtag channels, whose keys anyone has. Never a private channel's
-  // messages and never a direct message: the gateways cannot read those,
-  // and nothing of them is held. **A sender name is whatever was typed into
+  // messages and never a direct message: the server itself only accepts
+  // a plaintext that, sealed with a listed PUBLIC channel's key, is the
+  // packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
   // the radio that sent the message. It is not verified and proves nothing
   // about who sent it**: anyone can send under any name. The text is a
   // stranger's too: show both as plain text, escaped, never as markup.
@@ -2706,6 +2708,24 @@ service GridService {
   // them the ones that reverse a text's direction and zero-width ones)
   // are taken out before a message is kept; everything visible is served
   // as it was sent.
+  //
+  // **What is proved, and what is not.** The server does not take a
+  // gateway's word for a text: a gateway reports the message's decrypted
+  // plaintext, and the server seals it again with the public channel's key
+  // and keeps it only if that is the packet whose hash the record gives.
+  // So the text served is what a packet with this hash says, and the name
+  // and the time are read from the same plaintext. Three limits:
+  // (1) a channel's key is public, so this cannot show the packet was ever
+  // on the air: a gateway host can make one up, as anyone with a radio can
+  // transmit one. `corroboratedBy` is how many listed gateway radios
+  // reported the same text themselves; **a message with 1 rests on that
+  // one host** (and the hash check). (2) A packet hash is 8 bytes: two
+  // different texts with one hash can be made with about 2^32 work, and a
+  // chosen text under one of N recorded hashes with about 2^64/N. When two
+  // different texts are verified for one hash the message is withheld
+  // from every route (its packet stays listed, without `message`).
+  // (3) Hops, path, signal, times and which radio received a packet are
+  // each gateway's own report, checked by nobody.
   //
   // A message is listed once, where its packet was first heard: the copies
   // of its hash from the first listed radio's up to 10 minutes after it.
@@ -3012,6 +3032,14 @@ message MeshPacketMessage {
   // be wrong by any amount (a radio with no clock set says 2024 or 1970).
   // `firstHeardAt` is when it was received.
   google.protobuf.Timestamp sent_at = 4 [(google.api.field_behavior) = REQUIRED];
+  // How many of the listed gateway radios reported this exact text
+  // themselves: each one's own record carried the message's plaintext, and
+  // the server checked it against the packet's hash. `receivers` can be
+  // more: a radio whose host does not share messages records the packet
+  // and not its text. **1 means the text rests on one gateway host** (and
+  // the hash check); 0 that the only radio that reported it is no longer
+  // listed. Not a count of people who saw the message.
+  int32 corroborated_by = 5 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "2"}];
 }
 
 // MeshPacketCheck names the radio check a packet is.
@@ -3167,7 +3195,8 @@ message MeshMessageList {
   google.protobuf.Timestamp kept_since = 3;
   // The public channels whose messages this server publishes, by name.
   // Empty: none, and `messages` is always empty. Messages of any other
-  // channel, private channels and direct messages are never held.
+  // channel, private channels and direct messages are never held: only a
+  // plaintext that verifies under one of these channels' keys is kept.
   repeated string channels = 4;
   // Newest first, by `firstHeardAt`, then by `hash`.
   repeated MeshMessage messages = 5;
@@ -3218,6 +3247,14 @@ message MeshMessage {
   // `true` when the hash has more records than one request reads:
   // `receivers` then describes the first 1,000 records of ten minutes.
   bool copies_capped = 10;
+  // How many of the listed gateway radios reported this exact text
+  // themselves: each one's own record carried the message's plaintext, and
+  // the server checked it against the packet's hash. `receivers` can be
+  // more: a radio whose host does not share messages records the packet
+  // and not its text. **1 means the text rests on one gateway host** (and
+  // the hash check); 0 that the only radio that reported it is no longer
+  // listed. Not a count of people who saw the message.
+  int32 corroborated_by = 11 [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {example: "2"}];
 }
 
 // MeshMessageReceiver is one gateway radio's first copy of a message.

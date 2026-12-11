@@ -2,11 +2,15 @@ package pushingest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"time"
+
+	"github.com/sierragridteam/sierra-meshrelay/meshproto"
 
 	"github.com/sierragridteam/sierra-data/internal/meshheard"
 	"github.com/sierragridteam/sierra-data/internal/store"
@@ -119,6 +123,15 @@ type StreamHealth struct {
 	Records  int64
 	Skipped  int64
 	NotTaken int64
+	// What the records said of their payloads (an advert's sender, a public
+	// channel message): Facts were proved and kept; FactsUnproven came
+	// without a proof (a relay or bridge that predates them) and
+	// FactsRefused with one that does not hold, or on a record that may
+	// not carry one. Both cost the fact and never the record. A steady
+	// FactsRefused is a bridge that is wrong, or one that is lying.
+	Facts         int64
+	FactsUnproven int64
+	FactsRefused  int64
 }
 
 // HeardHealth returns each granted reporter's mesh.heard state. In memory:
@@ -178,21 +191,27 @@ type heardPacketIn struct {
 	RSSI     *int     `json:"rssi"`
 	Scoped   bool     `json:"scoped"`
 	Channel  string   `json:"channel"`
-	// Sender is an advert's announced key (64 hex) and Message a public
-	// channel's text message: the two things a record may say about its
-	// payload. Both optional; a relay that predates them sends neither.
+	// The two things a record may say about its payload, each with its
+	// proof: Advert is an advert's whole payload (base64), from which the
+	// announced key is read once its signature and hash are checked, and
+	// Message a public channel's text message. Sender is the relay's own
+	// reading of the advert: never used, only noticed when it comes with
+	// no Advert. All optional; a relay that predates them sends none.
 	Sender  string       `json:"sender"`
+	Advert  []byte       `json:"advert"`
 	Message *heardTextIn `json:"message"`
 }
 
-// heardTextIn is a public channel message. Its sender and text are what a
-// stranger typed: they are validated, stored and served, and never put in
-// a log line, a warning or an error.
+// heardTextIn is a public channel message. Plain is the message as it was
+// on the air, decrypted (base64: a 4-byte timestamp, a type byte, then
+// "name: text"), and the only thing read: heardFacts checks it against the
+// record's hash and takes the name, the text and the time from it. The
+// relay also sends sender, text and sent_at; they are not decoded here, so
+// that nothing can come to use them. What a stranger typed is validated,
+// stored and served, and never put in a log line, a warning or an error.
 type heardTextIn struct {
 	Channel string `json:"channel"`
-	Sender  string `json:"sender"`
-	Text    string `json:"text"`
-	SentAt  int64  `json:"sent_at"` // unix seconds, the sender's clock
+	Plain   []byte `json:"plain"`
 }
 
 // unavailableError marks a failure that is ours and temporary: the handler
@@ -267,6 +286,7 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	seen := map[msgKey]bool{}
 	windows := make([]store.MeshHeardWindow, 0, len(payload.Messages))
 	retired := 0
+	facts, unproven, refused := 0, 0, 0
 	for i, m := range payload.Messages {
 		receiver := strings.ToLower(strings.TrimSpace(m.Receiver))
 		if !meshheard.ValidReceiver(receiver) {
@@ -305,13 +325,24 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 			idxSeen[pk.Idx] = true
 			// What the record says of its payload is checked apart: a
 			// fact that is refused costs the fact, never the record.
-			if msg := r.heardFacts(&pk, p); msg != "" {
+			switch outcome, msg := r.heardFacts(&pk, p); outcome {
+			case factKept:
+				facts++
+			case factUnproven:
+				// Counted, not listed: a relay that predates proofs
+				// would fill the answer with one line per record.
+				unproven++
+			case factRefused:
+				refused++
 				warn("messages[%d].packets[%d]: %s; the record is kept without it", i, j, msg)
 			}
 			w.Packets = append(w.Packets, pk)
 		}
 		windows = append(windows, w)
 		accepted++
+	}
+	if unproven > 0 {
+		warn("%d records said a sender or a message without its proof (advert, message.plain); the records are kept without them", unproven)
 	}
 	if retired > 0 {
 		warn("%d messages from radios this server does not take dropped", retired)
@@ -349,6 +380,9 @@ func (r *Registry) ingestHeard(ctx context.Context, rep *reporter, body []byte, 
 	rep.heardHealth.Records += int64(records)
 	rep.heardHealth.Skipped += int64(len(payload.Messages) - accepted - retired)
 	rep.heardHealth.NotTaken += int64(retired)
+	rep.heardHealth.Facts += int64(facts)
+	rep.heardHealth.FactsUnproven += int64(unproven)
+	rep.heardHealth.FactsRefused += int64(refused)
 	r.mu.Unlock()
 	return accepted, warnings, nil
 }
@@ -414,52 +448,118 @@ func checkHeardPacket(p heardPacketIn, m heardMessageIn) (store.MeshHeardPacket,
 		SNR: *p.SNR, RSSI: *p.RSSI, Scoped: p.Scoped, Channel: channel}, ""
 }
 
-// heardFacts sets on pk what the record p may say of its payload: an
-// advert's sender, a public channel message. It returns what was wrong
-// with a fact it refused, or "": a message this server is configured not
-// to keep (a channel not in messageChannels, a takedown) is no fault and
-// says nothing. The reason never quotes the record: a name or a text must
-// not reach the answer or a log.
-func (r *Registry) heardFacts(pk *store.MeshHeardPacket, p heardPacketIn) (problem string) {
-	if p.Sender != "" {
-		sender := strings.ToLower(p.Sender)
+// factOutcome is what became of what a record said of its payload.
+type factOutcome int
+
+const (
+	factNone     factOutcome = iota // said nothing, or nothing this server keeps (channel not listed, a takedown)
+	factKept                        // proved, and set on the record
+	factUnproven                    // came without its proof: a relay or bridge that predates proofs
+	factRefused                     // its proof does not hold, or it is not one this stream takes
+)
+
+// heardFacts sets on pk what the record p PROVES of its payload, and
+// nothing else: an advert's sender, a public channel message.
+//
+// The Grid takes nobody's word for either. A message is kept when its
+// plaintext (message.plain), sealed with the key of a channel this server
+// lists, is the packet whose hash the record gives
+// (meshproto.VerifyHeardMessage); the name, the text and the time are then
+// read from that plaintext and from nowhere else, so the fields a relay
+// sends beside it (sender, text, sent_at) are never read. An advert's
+// sender is kept when the advert payload carries the key's own signature
+// and hashes to the record's hash (meshproto.VerifyHeardAdvert); the key
+// is read from the payload. Neither proof is stored: the derived fields
+// are all a reader needs, and a hash can only ever prove one content.
+//
+// What that proves, and how strongly. A host (or the relay) cannot attach
+// a text or a key to the hash of a packet that said something else for
+// free, and a record of another kind cannot gain a message: only kind 5
+// is looked at, and the kind is hashed in. But a packet hash is 8 bytes.
+// Two different plaintexts with ONE hash can be made with about 2^32
+// work (a collision: the attacker chooses both), and a chosen text under
+// one of N hashes already recorded with about 2^64/N. So "the first fact
+// for a hash stands" is NOT harmless by itself: the store keeps the proof
+// of what it holds (SHA-256 of the plaintext or payload) and a second,
+// different content that verifies for the same hash marks the fact
+// DISPUTED, served by nobody (insertHeardFacts). And the proof cannot
+// show that a packet was ever on the air: a public channel's key is
+// public, so a host can make up a packet with its hash, which takes no
+// more than transmitting it would have. A message one radio reported
+// rests on that host and the hash check; ProvedBy counts the radios
+// whose own record carried the same plaintext.
+//
+// It returns the outcome of each fact kind the record carried (at most one
+// is not factNone, a record being one kind) and, for a fault, a reason.
+// The reason never quotes the record: a name or a text must not reach the
+// answer or a log.
+func (r *Registry) heardFacts(pk *store.MeshHeardPacket, p heardPacketIn) (factOutcome, string) {
+	if pk.Kind == meshheard.KindAdvert && (p.Sender != "" || len(p.Advert) > 0) {
 		switch {
-		case pk.Kind != meshheard.KindAdvert:
-			problem = "sender is only for an advert"
-		case !meshheard.ValidSender(sender):
-			problem = "sender must be the announced public key, 64 hex characters"
-		default:
-			pk.Sender = sender
+		case len(p.Advert) == 0:
+			return factUnproven, "an advert's sender needs the advert (the proof)"
+		case len(p.Advert) > meshproto.MaxPacketPayload:
+			return factRefused, fmt.Sprintf("advert is over %d bytes", meshproto.MaxPacketPayload)
 		}
+		key, ok := meshproto.VerifyHeardAdvert(p.Advert, pk.Hash)
+		if !ok {
+			return factRefused, "advert does not verify: not the packet of this hash, or not signed by the key it announces"
+		}
+		pk.Sender, pk.SenderProof = hex.EncodeToString(key[:]), proofOf(p.Advert)
+		return factKept, ""
+	}
+	if p.Sender != "" || len(p.Advert) > 0 {
+		return factRefused, "sender and advert are only for an advert"
 	}
 	m := p.Message
 	if m == nil {
-		return problem
+		return factNone, ""
 	}
 	if pk.Kind != meshheard.KindChannelText {
-		return "message is only for a channel text packet"
+		return factRefused, "message is only for a channel text packet"
 	}
 	hash, kept := r.heardChannels[m.Channel]
 	if !kept {
-		return problem // not a channel this server publishes
+		return factNone, "" // not a channel this server publishes
 	}
-	sender, okSender := meshheard.CleanText(m.Sender, meshheard.MaxSenderBytes)
-	text, okText := meshheard.CleanText(m.Text, meshheard.MaxTextBytes)
 	switch {
+	case len(m.Plain) == 0:
+		return factUnproven, "a message needs its plaintext (the proof)"
+	case len(m.Plain) > meshproto.MaxGroupPlain:
+		return factRefused, fmt.Sprintf("message plain is over %d bytes", meshproto.MaxGroupPlain)
 	case pk.Channel != hash:
-		return "message names a channel whose hash is not the record's"
+		return factRefused, "message names a channel whose hash is not the record's"
+	}
+	proved, ok := meshproto.VerifyHeardMessage(m.Channel, m.Plain, pk.Hash)
+	if !ok {
+		return factRefused, "message does not verify: its plaintext is not the packet of this hash on that channel"
+	}
+	// Proved to be what the packet said. What is kept of it is still
+	// cleaned: the packet's author chose every byte.
+	sender, okSender := meshheard.CleanText(proved.Sender, meshheard.MaxSenderBytes)
+	text, okText := meshheard.CleanText(proved.Text, meshheard.MaxTextBytes)
+	sentAt := proved.SentAt.Unix()
+	switch {
 	case !okSender:
-		return fmt.Sprintf("message sender must be 1 to %d bytes of UTF-8", meshheard.MaxSenderBytes)
+		return factRefused, fmt.Sprintf("message sender must be 1 to %d bytes of UTF-8", meshheard.MaxSenderBytes)
 	case !okText:
-		return fmt.Sprintf("message text must be 1 to %d bytes of UTF-8", meshheard.MaxTextBytes)
-	case m.SentAt < 0 || m.SentAt > math.MaxUint32:
-		return "message sent_at must be unix seconds"
+		return factRefused, fmt.Sprintf("message text must be 1 to %d bytes of UTF-8", meshheard.MaxTextBytes)
+	case sentAt < 0 || sentAt > math.MaxUint32:
+		return factRefused, "message sent_at must be unix seconds"
 	}
 	if r.heardForgetHashes[pk.Hash] || r.heardForgetSenders[meshheard.SenderKey(sender)] {
-		return problem // taken down
+		return factNone, "" // taken down
 	}
-	pk.Message = &store.MeshHeardMessage{Channel: m.Channel, Sender: sender, Text: text, SentAt: time.Unix(m.SentAt, 0).UTC()}
-	return problem
+	pk.Message = &store.MeshHeardMessage{Channel: m.Channel, Sender: sender, Text: text, SentAt: time.Unix(sentAt, 0).UTC(), Proof: proofOf(m.Plain)}
+	return factKept, ""
+}
+
+// proofOf names a verified content (a message's plaintext, an advert's
+// payload) for the store, which holds a fact disputed when two different
+// ones verified for one hash.
+func proofOf(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
 }
 
 // isHex reports whether s is exactly n lowercase hex characters.

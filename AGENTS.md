@@ -1009,17 +1009,45 @@ channel the relay was configured to ask for. The rules:
     host declines with `host.share_messages = false` on their bridge.
   - *Kept by name, on the Grid*: `grid.meshcore.messageChannels` (default
     empty: nothing kept). Two lists because `cmd/server` never reads the
-    `meshRelay` section; set both. The ingest validates again
+    `meshRelay` section; set both. The ingest validates
     (`heardFacts`, `internal/pushingest/heard.go`): right kind, the
-    channel listed and its hash equal to the record's, UTF-8, at most
+    channel listed and its hash equal to the record's, the proof (next
+    rule), at most
     `meshheard.MaxTextBytes`/`MaxSenderBytes`, and `meshheard.CleanText`
     takes out the characters a reader cannot see: Unicode Cc, Cf, Zl, Zp,
     the relay library's own set (`meshproto`'s `unseen`; keep the two
     equal). A name or text with nothing left is no message.
     A bad or unlisted fact is dropped and **the record is always kept**.
+  - **The Grid verifies every fact itself and takes nobody's word**
+    (`heardFacts`): a message is kept only when its plaintext
+    (`message.plain`), sealed with a LISTED public channel's key, is the
+    packet of the record's hash (`meshproto.VerifyHeardMessage`), and
+    name, text and time are read from that plaintext alone; an advert's
+    sender only from a payload (`advert`) that hashes to the record's
+    hash and carries the key's signature (`VerifyHeardAdvert`). The
+    fields a relay sends beside the proofs are not even decoded. No
+    proof (an older relay or bridge) or a proof that fails: the fact is
+    dropped, the record kept, and it is counted (`StreamHealth.Facts`,
+    `FactsUnproven`, `FactsRefused`; the tick's line). The proofs are
+    not stored, only their SHA-256.
+  - **What that proves, exactly. Say no more than this anywhere.** The
+    served text is what a packet with that hash says on that public
+    channel. NOT that the packet was on the air: the channel key is
+    public, so a gateway host can make a packet up (as anyone with a
+    radio can transmit one); a message one radio reported rests on that
+    host, and `corroboratedBy` counts the listed radios whose own record
+    carried the same plaintext. And a hash is 8 bytes: two plaintexts
+    with one hash cost about 2^32 work, a chosen text under one of N
+    recorded hashes about 2^64/N. So "the first fact for a hash stands"
+    is not safe alone: a second DIFFERENT verified content for a hash
+    marks the fact `disputed` (`insertHeardFacts`), nothing settles it,
+    and no route reads it (the packet stays listed without `message` or
+    `sender`); the tick warns with counts. Hops, path, signal, times and
+    which radio heard a packet are each gateway's word.
   - **Direct messages and private channels: nothing, ever.** Not asked,
-    not decodable, refused at ingest by kind, and the store writes a
-    message only for kind 5 (`insertHeardFacts`).
+    not decodable, and the Grid only accepts a plaintext that verifies
+    under a listed public channel's key on a kind-5 record; the store
+    writes a message only for kind 5 (`insertHeardFacts`).
   - **A sender name is not an identity.** It is the name in front of the
     message: whatever was typed into a radio. Every description, tool
     text and UI must say "as typed, not verified"; never join it to a
@@ -1032,8 +1060,8 @@ channel the relay was configured to ask for. The rules:
   - **Never log text or names**, and never put them in an error or an
     ingest warning (`TestHeardDropsAFactAndKeepsTheRecord` holds the
     warnings to that). Counts and channel names (configuration) only.
-  - **An advert's sender is the key the advert itself announces**, sent
-    only when the bridge verified the advert's signature. Public already
+  - **An advert's sender is the key the advert itself announces**, read
+    by the Grid from the verified payload. Public already
     (the MQTT feed carries the same adverts); it is served only as a node
     the events route serves, like a path hop.
   - **Retention is the raw record's.** One row per packet hash

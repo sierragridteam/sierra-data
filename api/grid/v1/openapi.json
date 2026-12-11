@@ -1963,7 +1963,7 @@
     },
     "/api/v1/mesh/messages": {
       "get": {
-        "description": "**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the gateways cannot read those,\nand nothing of them is held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\nA message is listed once, where its packet was first heard: the copies\nof its hash from the first listed radio's up to 10 minutes after it.\n`receivers` are the listed radios that recorded it then, each with its\nfirst copy. A radio that is not there may not have been listening: the\npacket's detail says which radios were listening and have no copy, and\nfor which nothing can be said. A message that only radios which are\nnot listed recorded is not listed.\n\nWhat is NOT here: messages nobody's gateway heard, messages heard\nwhile a gateway was in use by its host (nothing is recorded then), the\nmessages of a gateway whose host does not share messages unless\nanother gateway heard them too, and anything older than the raw record\n(about 7 days, `keptSince`). So a quiet channel here is not proof of a\nquiet channel on the air.\n\nPaging is the packet list's: when `truncated`, pass `nextBefore` back\nas `before` with the same other parameters; a page can be short or\nempty and still `truncated` (`scanLimited`).",
+        "description": "**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the server itself only accepts\na plaintext that, sealed with a listed PUBLIC channel's key, is the\npacket the record is of, so nothing else can be held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\n**What is proved, and what is not.** The server does not take a\ngateway's word for a text: a gateway reports the message's decrypted\nplaintext, and the server seals it again with the public channel's key\nand keeps it only if that is the packet whose hash the record gives.\nSo the text served is what a packet with this hash says, and the name\nand the time are read from the same plaintext. Three limits:\n(1) a channel's key is public, so this cannot show the packet was ever\non the air: a gateway host can make one up, as anyone with a radio can\ntransmit one. `corroboratedBy` is how many listed gateway radios\nreported the same text themselves; **a message with 1 rests on that\none host** (and the hash check). (2) A packet hash is 8 bytes: two\ndifferent texts with one hash can be made with about 2^32 work, and a\nchosen text under one of N recorded hashes with about 2^64/N. When two\ndifferent texts are verified for one hash the message is withheld\nfrom every route (its packet stays listed, without `message`).\n(3) Hops, path, signal, times and which radio received a packet are\neach gateway's own report, checked by nobody.\n\nA message is listed once, where its packet was first heard: the copies\nof its hash from the first listed radio's up to 10 minutes after it.\n`receivers` are the listed radios that recorded it then, each with its\nfirst copy. A radio that is not there may not have been listening: the\npacket's detail says which radios were listening and have no copy, and\nfor which nothing can be said. A message that only radios which are\nnot listed recorded is not listed.\n\nWhat is NOT here: messages nobody's gateway heard, messages heard\nwhile a gateway was in use by its host (nothing is recorded then), the\nmessages of a gateway whose host does not share messages unless\nanother gateway heard them too, and anything older than the raw record\n(about 7 days, `keptSince`). So a quiet channel here is not proof of a\nquiet channel on the air.\n\nPaging is the packet list's: when `truncated`, pass `nextBefore` back\nas `before` with the same other parameters; a page can be short or\nempty and still `truncated` (`scanLimited`).",
         "operationId": "GridService_ListMeshMessages",
         "parameters": [
           {
@@ -2091,7 +2091,7 @@
     },
     "/api/v1/mesh/packets": {
       "get": {
-        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Its content and its sender are not held, with two\nexceptions, each of them something any radio in range can read: an\nadvert says which node it announces (`sender`), and a text message on\none of the listed public channels carries its text and the sender's\nname as typed (`message`). Every other channel packet is encrypted to\na channel the gateways hold no key for, and nothing of it is stored.\n\n**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the gateways cannot read those,\nand nothing of them is held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded from\nthe first up to 10 minutes after it (the bound `reach` uses for a radio\ncheck being heard); the same hash heard again after that is another\nentry. A radio check is one entry: the copies from 2 seconds before its\nsend to 10 minutes after, without the sending radio's own. So a\nbroadcast sent again with the SAME hash within 10 minutes (a retry the\nfirmware does not re-stamp) reads as one packet with late copies, not\nas two.\n\nPaging: when `truncated`, pass `nextBefore` back as `before` with the\nsame other parameters. One request reads a bounded number of records,\nso a page can hold fewer than `limit` entries, or none, and still be\n`truncated` (`scanLimited` says so): keep following `nextBefore`.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
+        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Its content and its sender are not held, with two\nexceptions, each of them something any radio in range can read: an\nadvert says which node it announces (`sender`), and a text message on\none of the listed public channels carries its text and the sender's\nname as typed (`message`). Every other channel packet is encrypted to\na channel the gateways hold no key for, and nothing of it is stored.\n\n**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the server itself only accepts\na plaintext that, sealed with a listed PUBLIC channel's key, is the\npacket the record is of, so nothing else can be held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded from\nthe first up to 10 minutes after it (the bound `reach` uses for a radio\ncheck being heard); the same hash heard again after that is another\nentry. A radio check is one entry: the copies from 2 seconds before its\nsend to 10 minutes after, without the sending radio's own. So a\nbroadcast sent again with the SAME hash within 10 minutes (a retry the\nfirmware does not re-stamp) reads as one packet with late copies, not\nas two.\n\nPaging: when `truncated`, pass `nextBefore` back as `before` with the\nsame other parameters. One request reads a bounded number of records,\nso a page can hold fewer than `limit` entries, or none, and still be\n`truncated` (`scanLimited` says so): keep following `nextBefore`.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
         "operationId": "GridService_ListMeshPackets",
         "parameters": [
           {
@@ -6429,6 +6429,11 @@
       },
       "MeshHeardPacket": {
         "properties": {
+          "advert": {
+            "description": "On an advert (kind 4) only: the advert's whole payload, base64 (100 to 132 bytes; one with bytes past the signed part does not verify). The server keeps the key it announces as the packet's sender only when the payload is the packet of `hash` and carries that key's signature. The payload itself is not stored.",
+            "format": "byte",
+            "type": "string"
+          },
           "at": {
             "description": "When it was received, unix milliseconds, within the message's `from`..`to`. Up to 1,000 ms outside is taken and moved to the nearer end; further out the record is skipped.",
             "format": "int64",
@@ -6467,6 +6472,35 @@
             "minimum": 0,
             "type": "integer"
           },
+          "message": {
+            "description": "On a channel text packet (kind 5) only: a message of a PUBLIC channel. Kept only when `channel` is one the server lists and `plain`, sealed with that channel's key, is the packet of `hash`. The server reads the sender name, the text and the time from `plain` alone; `sender`, `text` and `sent_at` are conveniences it does not read. The plaintext itself is not stored.",
+            "properties": {
+              "channel": {
+                "description": "The public channel's name: `Public` or a hashtag name (`#fire`).",
+                "type": "string"
+              },
+              "plain": {
+                "description": "The exact decrypted plaintext, base64: a 4-byte little-endian timestamp, the type byte, then `name: text` up to the first NUL.",
+                "format": "byte",
+                "type": "string"
+              },
+              "sender": {
+                "type": "string"
+              },
+              "sent_at": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "plain"
+            ],
+            "type": "object"
+          },
           "path": {
             "description": "Hex, `hops` x `hash_size` bytes: for a flood, the repeaters it came through.",
             "type": "string"
@@ -6485,6 +6519,10 @@
             "description": "The packet carried transport codes (a region scope).",
             "type": "boolean"
           },
+          "sender": {
+            "description": "A convenience beside `advert` (the announced key, 64 hex). The server does not read it; without `advert` nothing is kept.",
+            "type": "string"
+          },
           "snr": {
             "description": "dB.",
             "type": "number"
@@ -6502,7 +6540,7 @@
         "type": "object"
       },
       "MeshHeardReport": {
-        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It never carries a packet's payload:\nno text, and for a direct message no sender or recipient. A receiver\nis its radio's public key; no gateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). A\nreport is never refused because of a message in it: a well-formed\nreport is answered `202` even when every message was skipped\n(`accepted: 0`, the warnings say why), and that answer settles\nevery message it carried. So a `400` always means the envelope or\nthe server (malformed JSON, `schema_version`, the stream not\nenabled): keep the report, it is not a message's fault.\nAt most 200 messages and 2,400 records a report, 64 records a\nmessage, and a server may allow fewer messages; a report over a\nlimit is refused whole with `413`, like a body that is too large:\nsend it again in smaller reports. This stream's rate\nlimit is one accepted report per 5 seconds, or the reporter's\nminimum interval if that is shorter.\nRecords are staged durably; `GET /api/v1/mesh/delivery` publishes\nhourly figures computed from them, never the records.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
+        "description": "`mesh.heard` (schema_version 1): what gateway radios received while\nthey listened, from the mesh relay (no other reporter is granted the\nstream). A record says which packet a radio received, how it\ntravelled and how strong it was. It carries a packet's payload in two\ncases only, each as a proof the server checks itself: an advert's\npayload (`advert`), and the plaintext of a message on a public\nchannel the server lists (`message.plain`). Nothing of a direct\nmessage or of a private channel: no text, no sender, no recipient.\nA fact with no proof or whose proof fails is dropped, counted, and\nits record is kept. A receiver is its radio's public key; no\ngateway is named.\n\nEach message is one stretch of listening by one radio. A stretch with\nno packets means it listened and heard nothing; time no message\ncovers means it was not listening, which is unknown and not zero.\n`(receiver, boot, seq)` names a message and `idx` a record in it:\nsending either again stores nothing new, so a retry is always safe.\nA bad message or record is skipped with a warning and the rest are\nstored (a skipped record is added to its message's `lost`). A\nreport is never refused because of a message in it: a well-formed\nreport is answered `202` even when every message was skipped\n(`accepted: 0`, the warnings say why), and that answer settles\nevery message it carried. So a `400` always means the envelope or\nthe server (malformed JSON, `schema_version`, the stream not\nenabled): keep the report, it is not a message's fault.\nAt most 200 messages and 2,400 records a report, 64 records a\nmessage, and a server may allow fewer messages; a report over a\nlimit is refused whole with `413`, like a body that is too large:\nsend it again in smaller reports. This stream's rate\nlimit is one accepted report per 5 seconds, or the reporter's\nminimum interval if that is shorter.\nRecords are staged durably; `GET /api/v1/mesh/delivery` publishes\nhourly figures computed from them, never the records.\nWhen the report could not be stored the answer is `503` with\n`Retry-After`: keep it and send it again.\n",
         "properties": {
           "generated_at": {
             "format": "date-time",
@@ -10113,6 +10151,12 @@
             "description": "`true` when the hash has more records than one request reads:\n`receivers` then describes the first 1,000 records of ten minutes.",
             "type": "boolean"
           },
+          "corroboratedBy": {
+            "description": "How many of the listed gateway radios reported this exact text\nthemselves: each one's own record carried the message's plaintext, and\nthe server checked it against the packet's hash. `receivers` can be\nmore: a radio whose host does not share messages records the packet\nand not its text. **1 means the text rests on one gateway host** (and\nthe hash check); 0 that the only radio that reported it is no longer\nlisted. Not a count of people who saw the message.",
+            "example": 2,
+            "format": "int32",
+            "type": "integer"
+          },
           "firstHeardAt": {
             "description": "When the first listed radio recorded it, by the relay's clock.",
             "format": "date-time",
@@ -10161,6 +10205,7 @@
         "required": [
           "channel",
           "copiesCapped",
+          "corroboratedBy",
           "firstHeardAt",
           "firstHops",
           "hash",
@@ -10176,7 +10221,7 @@
         "description": "MeshMessageList is a page of public channel messages, newest first.",
         "properties": {
           "channels": {
-            "description": "The public channels whose messages this server publishes, by name.\nEmpty: none, and `messages` is always empty. Messages of any other\nchannel, private channels and direct messages are never held.",
+            "description": "The public channels whose messages this server publishes, by name.\nEmpty: none, and `messages` is always empty. Messages of any other\nchannel, private channels and direct messages are never held: only a\nplaintext that verifies under one of these channels' keys is kept.",
             "items": {
               "type": "string"
             },
@@ -10665,6 +10710,12 @@
             "example": "#fire",
             "type": "string"
           },
+          "corroboratedBy": {
+            "description": "How many of the listed gateway radios reported this exact text\nthemselves: each one's own record carried the message's plaintext, and\nthe server checked it against the packet's hash. `receivers` can be\nmore: a radio whose host does not share messages records the packet\nand not its text. **1 means the text rests on one gateway host** (and\nthe hash check); 0 that the only radio that reported it is no longer\nlisted. Not a count of people who saw the message.",
+            "example": 2,
+            "format": "int32",
+            "type": "integer"
+          },
           "senderName": {
             "description": "The sender's name AS WRITTEN in the message. Not verified.",
             "example": "Ridge 2",
@@ -10683,6 +10734,7 @@
         },
         "required": [
           "channel",
+          "corroboratedBy",
           "senderName",
           "sentAt",
           "text"

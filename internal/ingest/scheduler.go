@@ -143,8 +143,11 @@ type Scheduler struct {
 	// heardQuietSaid marks the reporters whose stream going quiet has been
 	// logged, until one accepts a report again.
 	heardQuietSaid map[string]bool
-	roadSampling   RoadSampling
-	weatherSamp    WeatherSampling
+	// heardDisputed is the count of disputed messages and advert senders
+	// last said (MeshHeardDisputed).
+	heardDisputed [2]int64
+	roadSampling  RoadSampling
+	weatherSamp   WeatherSampling
 
 	// Lifecycle (Start/Stop). stopCh asks the loops to exit between ticks;
 	// cancel aborts a tick in progress; wg counts every goroutine Start ran.
@@ -635,6 +638,19 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 			"channelsKept", len(s.meshMaint.MessageChannels),
 			"takedowns", len(s.meshMaint.MessageForgetHashes)+len(s.meshMaint.MessageForgetSenders))
 	}
+	// Disputed facts: two different contents verified for one packet
+	// hash, which does not happen by accident (a hash is 8 bytes: someone
+	// made a collision). They are withheld from every route; said when the
+	// count changes, with counts only.
+	if messages, adverts, err := s.store.MeshHeardDisputed(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: counting disputed heard facts failed", "error", err)
+	} else if d := [2]int64{messages, adverts}; d != s.heardDisputed {
+		if messages+adverts > 0 {
+			logging.Warnw(ctx, "Mesh maintenance: heard facts are DISPUTED and withheld: two different contents were verified for one packet hash "+
+				"(a made collision; look at which gateways reported them)", "messages", messages, "advertSenders", adverts)
+		}
+		s.heardDisputed = d
+	}
 	// A floor ahead of the clock (a prune that ran while the clock was
 	// wrong, or rows stamped in the future) means the hours from now to the
 	// floor are not being counted. The prune caps how far it can go, but
@@ -788,7 +804,12 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 		messages, skipped := h.Messages-prev.Messages, h.Skipped-prev.Skipped
 		fields := []any{"reporter", h.ReporterID, "reports", reports, "messages", messages,
 			"records", h.Records - prev.Records, "skippedMessages", skipped,
-			"notTakenMessages", h.NotTaken - prev.NotTaken}
+			"notTakenMessages", h.NotTaken - prev.NotTaken,
+			// What records said of their payloads: proved and kept,
+			// without a proof (an older relay or bridge), refused (a
+			// proof that does not hold: a wrong or a lying bridge).
+			"facts", h.Facts - prev.Facts, "factsUnproven", h.FactsUnproven - prev.FactsUnproven,
+			"factsRefused", h.FactsRefused - prev.FactsRefused}
 		switch {
 		case reports > 0 && messages == 0 && skipped > 0:
 			// Reports arrive and are answered 202, and nothing in them is

@@ -34,7 +34,23 @@ every response is as before).
 - **What is read.** Only public channels: the firmware's built-in `Public`
   channel and hashtag channels (`#fire`), which anyone with a radio can
   read. A private channel or a direct message cannot be listed, and nothing
-  of either is read, held or served.
+  of either is read, held or served: the server itself only accepts a
+  plaintext that, sealed with a listed public channel's key, is the packet
+  its record is of.
+- **What is proved.** A gateway reports a message's decrypted plaintext
+  and the server checks it against the packet's hash before keeping
+  anything, and reads the name, the text and the time from that plaintext
+  alone. So a served text is what a packet with that hash says. It is not
+  proof the packet was on the air (a public channel's key is public: a
+  gateway host can make a packet up, as anyone with a radio can send one),
+  and a packet hash is 8 bytes (two texts with one hash take about 2^32
+  work; a chosen text under one of N recorded hashes about 2^64/N).
+  `corroboratedBy` (on `message` and on each entry of `/mesh/messages`) is
+  the number of listed gateway radios whose own record carried that same
+  text: 1 means one host's word plus the hash check. When two different
+  texts are verified for one hash the message is withheld everywhere and
+  its packet stays listed without `message`. Hops, path, signal and which
+  radio received a packet remain each gateway's own report.
 - **Sender names are not verified.** `senderName` is the name the sending
   radio put in front of the message: whatever its owner typed. Anyone can
   use any name; it identifies no node and no person. Show it as written
@@ -64,14 +80,18 @@ every response is as before).
 On `GET /api/v1/mesh/packets` and `/mesh/packets/{hash}`. Additive; both
 are `null` on every packet unless the following holds.
 
-- `message` `{channel, senderName, text, sentAt}`: on a `CHANNEL_TEXT`
+- `message` `{channel, senderName, text, sentAt, corroboratedBy}`: on a `CHANNEL_TEXT`
   packet of a listed public channel whose text a gateway shared. `sentAt`
   is the sending radio's own clock (often wrong); `firstHeardAt` is when it
   was received.
 - `sender` `{id, name, ...}` (a node, as on a path hop): on an `ADVERT`,
-  the node the advert announces, when the reporting bridge verified its
-  signature and the public events route serves that node. `null` for a
-  node the Grid does not list and for records from older bridges.
+  the node the advert announces: the gateway reports the advert's whole
+  payload and the server checks that it is the packet of the record's
+  hash and carries that key's own signature (only the node can make its
+  advert; anyone who heard it can replay it). Served when the public
+  events route serves that node; `null` for a node the Grid does not
+  list, for records from bridges that send no payload, and for a hash two
+  different payloads were verified for.
 - The route's description used to say "no content, no sender". That still
   holds for every other packet: a path starts at the first repeater.
 - New filters on the list: `channel` (a listed public channel's exact
@@ -121,12 +141,17 @@ whose sender is known.
 - Named `advert-reach` because `reach` on `/mesh/delivery` is something
   else (radio checks between gateway radios).
 
-### Changed: ingest `mesh.heard` takes two optional fields
+### Changed: ingest `mesh.heard` takes two optional proofs
 
-A heard record may carry `sender` (64 hex, on an advert) and `message`
-`{channel, sender, text, sent_at}` (on a channel text packet). Both are
-optional, validated again by the Grid, and a refused one costs the fact
-and never the record. Reporters that send neither are unaffected.
+A heard record may carry `advert` (base64, the advert's whole payload, on
+an advert) and `message` `{channel, plain}` (on a channel text packet;
+`plain` is the base64 decrypted plaintext). The Grid verifies each against
+the record's `hash` and reads the sender key, the name, the text and the
+time from the proof alone; `sender` and `message.sender/text/sent_at` may
+be sent beside them and are not read. A fact with no proof, or whose proof
+fails, costs the fact and never the record, with a warning that carries
+no content. Neither proof is stored. Reporters that send neither are
+unaffected.
 
 ### MCP: `grid_mesh_packets` views `messages` and `reach`
 

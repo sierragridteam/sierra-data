@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -570,4 +571,113 @@ func TestMeshReachOfIsBounded(t *testing.T) {
 	MeshReachOfSlots = 0
 	_, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
 	assert.ErrorIs(t, err, ErrMeshHeardFromBusy)
+}
+
+// A packet hash is 8 bytes, so two different contents can be made to
+// verify for one hash. The store keeps the proof of what it holds; a
+// second, different proof for the hash (in a later report or in the same
+// one) marks the fact disputed, and a disputed fact is read by nobody:
+// not the facts of a page, not the message list, not reach. Nothing
+// settles it afterwards, the first content coming again included.
+func TestMeshHeardFactsWithDifferentProofsAreDisputed(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	h := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	at := h.Add(10 * time.Minute)
+	seq := int64(0)
+	put := func(rx string, p ...MeshHeardPacket) {
+		t.Helper()
+		seq++
+		_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{heardWin(rx, "b", seq, h, h.Add(time.Hour), h.Add(2*time.Hour), 0, p...)})
+		require.NoError(t, err)
+	}
+	msg := func(idx int, hash, text, proof string) MeshHeardPacket {
+		p := said(originPkt(idx, at, hash, 5, 0, ""), "#fire", "Ridge 2", text)
+		p.Message.Proof = proof
+		return p
+	}
+	adv := func(idx int, hash, key, proof string) MeshHeardPacket {
+		p := sentBy(originPkt(idx, at, hash, 4, 0, ""), key)
+		p.SenderProof = proof
+		return p
+	}
+	const rxC = "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33"
+	const good, later, same, advGood, advBad = "e100000000000000", "e200000000000000", "e300000000000000", "ad00000000000000", "ad10000000000000"
+	otherKey := strings.Repeat("7", 64)
+	facts := func() (map[string]MeshHeardMessage, map[string]string) {
+		t.Helper()
+		m, a, err := s.MeshPacketFacts(ctx, []string{good, later, same, advGood, advBad}, []string{"#fire"})
+		require.NoError(t, err)
+		return m, a
+	}
+	listed := func() []string {
+		t.Helper()
+		page, err := s.MeshPackets(ctx, MeshPacketQuery{Receivers: []string{heardRxA, heardRxB, rxC}, From: h, To: h.Add(time.Hour),
+			Messages: true, MessageChannels: []string{"#fire"}, Limit: 50})
+		require.NoError(t, err)
+		var out []string
+		for _, p := range page.Packets {
+			out = append(out, p.Hash)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	// Three radios, one content: proved by each whose record carried it,
+	// once, whatever the order and however often.
+	put(heardRxA, msg(0, good, "smoke", "p1"), adv(1, advGood, advKey, "a1"), msg(2, later, "first said", "p1"))
+	put(heardRxB, msg(0, good, "smoke", "p1"), adv(1, advGood, advKey, "a1"), originPkt(2, at, later, 5, 0, ""))
+	put(heardRxA, msg(0, good, "smoke", "p1"))
+	put(rxC, originPkt(0, at, good, 5, 0, "")) // heard it, and its host shares no messages
+	m, a := facts()
+	assert.Equal(t, []string{heardRxA, heardRxB}, m[good].ProvedBy)
+	assert.Equal(t, []string{heardRxA}, m[later].ProvedBy)
+	assert.Equal(t, advKey, a[advGood])
+	assert.Equal(t, []string{good, later}, listed())
+	dm, da, err := s.MeshHeardDisputed(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, dm+da)
+
+	// Another content verified for a hash held; and two contents for a new
+	// hash in ONE report; and another payload for an advert.
+	put(rxC, msg(0, later, "something else entirely", "p2"),
+		msg(1, same, "one", "p3"), msg(2, same, "two", "p4"),
+		adv(3, advBad, advKey, "a2"))
+	put(heardRxB, adv(0, advBad, otherKey, "a3"))
+	m, a = facts()
+	assert.NotContains(t, m, later)
+	assert.NotContains(t, m, same)
+	assert.NotContains(t, a, advBad)
+	assert.Equal(t, "smoke", m[good].Text, "the others are untouched")
+	assert.Equal(t, advKey, a[advGood])
+	assert.Equal(t, []string{good}, listed(), "a disputed message is in no list")
+	dm, da, err = s.MeshHeardDisputed(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, [2]int64{2, 1}, [2]int64{dm, da})
+
+	// Nothing settles a dispute: not the first content again, not a
+	// third. And the record of the packet is where it was.
+	put(heardRxA, msg(0, later, "first said", "p1"), adv(1, advBad, advKey, "a2"))
+	m, a = facts()
+	assert.NotContains(t, m, later)
+	assert.NotContains(t, a, advBad)
+	one, err := s.MeshPacketByHash(ctx, later, time.Time{}, []string{heardRxA, heardRxB, rxC})
+	require.NoError(t, err)
+	assert.Len(t, one.Copies, 4, "the packet's records are all there")
+
+	// Reach does not count a disputed advert, by either route.
+	of, err := s.MeshReachOf(ctx, advKey, []string{heardRxA, heardRxB, rxC}, h, h.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 1, of.Adverts)
+	net, err := s.MeshReach(ctx, []string{heardRxA, heardRxB, rxC}, nil, h, h.Add(time.Hour), 10)
+	require.NoError(t, err)
+	require.Len(t, net.Nodes, 1)
+	assert.Equal(t, [2]int{1, 2}, [2]int{net.Nodes[0].Adverts, net.Nodes[0].Radios})
+
+	// A forgotten radio is no longer one that proved a message; the
+	// message stays while another radio's record holds it.
+	_, _, err = s.PurgeMeshHeardReceivers(ctx, []string{heardRxA}, h.Add(3*time.Hour))
+	require.NoError(t, err)
+	m, _ = facts()
+	assert.Equal(t, []string{heardRxB}, m[good].ProvedBy)
 }

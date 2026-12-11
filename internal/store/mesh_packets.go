@@ -508,14 +508,14 @@ func (s *Store) MeshPackets(ctx context.Context, q MeshPacketQuery) (MeshPacketP
 			// mesh_heard_messages_channel.
 			rows, err = tx.QueryContext(ctx, `
 				SELECT hash, first_heard_at FROM mesh_heard_messages
-				WHERE channel = $1 AND first_heard_at <= $2 AND first_heard_at >= $3
+				WHERE channel = $1 AND first_heard_at <= $2 AND first_heard_at >= $3 AND NOT disputed
 				ORDER BY first_heard_at DESC LIMIT $4`, q.MessageChannels[0], st.cursor, fromMs-late, limit)
 		case st.messages:
 			// mesh_heard_messages_first: the channels kept are nearly
 			// every row (the rest are purged within the hour).
 			rows, err = tx.QueryContext(ctx, `
 				SELECT hash, first_heard_at FROM mesh_heard_messages
-				WHERE first_heard_at <= $1 AND first_heard_at >= $2 AND channel = ANY($3)
+				WHERE first_heard_at <= $1 AND first_heard_at >= $2 AND channel = ANY($3) AND NOT disputed
 				ORDER BY first_heard_at DESC LIMIT $4`, st.cursor, fromMs-late, q.MessageChannels, limit)
 		case st.checks:
 			rows, err = tx.QueryContext(ctx, `
