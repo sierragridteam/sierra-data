@@ -4311,7 +4311,7 @@
           "type": "integer",
           "format": "int32",
           "example": 2,
-          "description": "How many of the listed gateway radios reported this exact text\nthemselves: each one's own record carried the message's plaintext, and\nthe server checked it against the packet's hash. `receivers` can be\nmore: a radio whose host does not share messages records the packet\nand not its text. **1 means the text rests on one gateway host** (and\nthe hash check); 0 that the only radio that reported it is no longer\nlisted. Not a count of people who saw the message."
+          "description": "How many of the LISTED gateway radios reported this exact text\nthemselves: each one's own record carried the identical plaintext,\nwhich the server checked against the packet's hash. It is not\n`receivers`: `receivers` counts the radios with a copy of the packet\n(its hash), which confirms that a packet was received and says nothing\nof its wording; a radio whose host does not share messages records\nthe packet without its text. **1 means the text rests on one gateway\nhost** (and the hash check). **It can be 0** while the message is\nserved: every radio that reported the text is no longer listed or its\nrecord was removed, and the text then rests on a report the answer\ncannot name. Not a count of people who saw the message."
         }
       },
       "description": "MeshMessage is one text message heard on a public channel, with which\ngateway radios received it.\n\n**`senderName` and `text` are what a stranger typed into a radio.** The\nname is not verified and proves nothing about who sent the message. Show\nboth as plain text, escaped, never as markup.",
@@ -4724,7 +4724,7 @@
           "type": "integer",
           "format": "int32",
           "example": 2,
-          "description": "How many of the listed gateway radios reported this exact text\nthemselves: each one's own record carried the message's plaintext, and\nthe server checked it against the packet's hash. `receivers` can be\nmore: a radio whose host does not share messages records the packet\nand not its text. **1 means the text rests on one gateway host** (and\nthe hash check); 0 that the only radio that reported it is no longer\nlisted. Not a count of people who saw the message."
+          "description": "How many of the LISTED gateway radios reported this exact text\nthemselves: each one's own record carried the identical plaintext,\nwhich the server checked against the packet's hash. It is not\n`receivers`: `receivers` counts the radios with a copy of the packet\n(its hash), which confirms that a packet was received and says nothing\nof its wording; a radio whose host does not share messages records\nthe packet without its text. **1 means the text rests on one gateway\nhost** (and the hash check). **It can be 0** while the message is\nserved: every radio that reported the text is no longer listed or its\nrecord was removed, and the text then rests on a report the answer\ncannot name. Not a count of people who saw the message."
         }
       },
       "description": "MeshPacketMessage is a text message heard on a public channel.\n\n**`senderName` and `text` are what a stranger typed into a radio.** The\nname is not verified and proves nothing about who sent the message:\nanyone can send under any name. Show both as plain text, escaped, never\nas markup. Characters a reader cannot see (Unicode control and format\ncharacters: direction marks, zero-width spaces and joiners; line and\nparagraph separators) were taken out before the message was kept; a\nname or a text with nothing else is not kept at all.",
@@ -4835,7 +4835,7 @@
         },
         "advertsCapped": {
           "type": "boolean",
-          "description": "`true` when the node sent more adverts than one request reads (2,000):\nthe figures are over its newest 2,000."
+          "description": "`true` when the figures may be short of the truth: the node had more\nadverts in the window than one request counts (its newest 2,000), more\nadverts than one request looks at (5,000) before the window was\ncovered, or an advert with more records than are read of one packet\n(1,000). It can be `true` with `adverts` 0 and no radios."
         },
         "radios": {
           "type": "array",

@@ -6551,13 +6551,17 @@ type MeshPacketMessage struct {
 	// be wrong by any amount (a radio with no clock set says 2024 or 1970).
 	// `firstHeardAt` is when it was received.
 	SentAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
-	// How many of the listed gateway radios reported this exact text
-	// themselves: each one's own record carried the message's plaintext, and
-	// the server checked it against the packet's hash. `receivers` can be
-	// more: a radio whose host does not share messages records the packet
-	// and not its text. **1 means the text rests on one gateway host** (and
-	// the hash check); 0 that the only radio that reported it is no longer
-	// listed. Not a count of people who saw the message.
+	// How many of the LISTED gateway radios reported this exact text
+	// themselves: each one's own record carried the identical plaintext,
+	// which the server checked against the packet's hash. It is not
+	// `receivers`: `receivers` counts the radios with a copy of the packet
+	// (its hash), which confirms that a packet was received and says nothing
+	// of its wording; a radio whose host does not share messages records
+	// the packet without its text. **1 means the text rests on one gateway
+	// host** (and the hash check). **It can be 0** while the message is
+	// served: every radio that reported the text is no longer listed or its
+	// record was removed, and the text then rests on a report the answer
+	// cannot name. Not a count of people who saw the message.
 	CorroboratedBy int32 `protobuf:"varint,5,opt,name=corroborated_by,json=corroboratedBy,proto3" json:"corroborated_by,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -7427,13 +7431,17 @@ type MeshMessage struct {
 	// `true` when the hash has more records than one request reads:
 	// `receivers` then describes the first 1,000 records of ten minutes.
 	CopiesCapped bool `protobuf:"varint,10,opt,name=copies_capped,json=copiesCapped,proto3" json:"copies_capped,omitempty"`
-	// How many of the listed gateway radios reported this exact text
-	// themselves: each one's own record carried the message's plaintext, and
-	// the server checked it against the packet's hash. `receivers` can be
-	// more: a radio whose host does not share messages records the packet
-	// and not its text. **1 means the text rests on one gateway host** (and
-	// the hash check); 0 that the only radio that reported it is no longer
-	// listed. Not a count of people who saw the message.
+	// How many of the LISTED gateway radios reported this exact text
+	// themselves: each one's own record carried the identical plaintext,
+	// which the server checked against the packet's hash. It is not
+	// `receivers`: `receivers` counts the radios with a copy of the packet
+	// (its hash), which confirms that a packet was received and says nothing
+	// of its wording; a radio whose host does not share messages records
+	// the packet without its text. **1 means the text rests on one gateway
+	// host** (and the hash check). **It can be 0** while the message is
+	// served: every radio that reported the text is no longer listed or its
+	// record was removed, and the text then rests on a report the answer
+	// cannot name. Not a count of people who saw the message.
 	CorroboratedBy int32 `protobuf:"varint,11,opt,name=corroborated_by,json=corroboratedBy,proto3" json:"corroborated_by,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -7995,8 +8003,11 @@ type MeshReachOf struct {
 	RadiosAsked int32 `protobuf:"varint,5,opt,name=radios_asked,json=radiosAsked,proto3" json:"radios_asked,omitempty"`
 	// The node's distinct adverts any of them recorded in the window.
 	Adverts int32 `protobuf:"varint,6,opt,name=adverts,proto3" json:"adverts,omitempty"`
-	// `true` when the node sent more adverts than one request reads (2,000):
-	// the figures are over its newest 2,000.
+	// `true` when the figures may be short of the truth: the node had more
+	// adverts in the window than one request counts (its newest 2,000), more
+	// adverts than one request looks at (5,000) before the window was
+	// covered, or an advert with more records than are read of one packet
+	// (1,000). It can be `true` with `adverts` 0 and no radios.
 	AdvertsCapped bool `protobuf:"varint,7,opt,name=adverts_capped,json=advertsCapped,proto3" json:"adverts_capped,omitempty"`
 	// The radios that recorded one, most adverts first. Empty: none did,
 	// which is not proof the node is out of reach.

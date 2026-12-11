@@ -47,7 +47,9 @@ every response is as before).
   work; a chosen text under one of N recorded hashes about 2^64/N).
   `corroboratedBy` (on `message` and on each entry of `/mesh/messages`) is
   the number of listed gateway radios whose own record carried that same
-  text: 1 means one host's word plus the hash check. When two different
+  text: 1 means one host's word plus the hash check, and 0 that the radio
+  that reported it is no longer listed. `receivers` is another count:
+  copies of the packet hash, not confirmations of the wording. When two different
   texts are verified for one hash the message is withheld everywhere and
   its packet stays listed without `message`. Hops, path, signal and which
   radio received a packet remain each gateway's own report.

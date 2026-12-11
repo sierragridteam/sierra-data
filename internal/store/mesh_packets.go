@@ -213,15 +213,23 @@ func loadPackets(ctx context.Context, db heardQuerier, hashes, receivers []strin
 	if len(hashes) == 0 || len(receivers) == 0 {
 		return nil, 0, nil, nil
 	}
-	// ORDER BY hash, heard_at (the hash is fixed, so it is the order by
-	// time): only mesh_heard_hash_heard_at gives it. Ordered by heard_at
-	// alone, a planner with no statistics walked a time index for each
-	// hash and the list took seconds.
+	// A read by hash must not depend on the planner's statistics. With
+	// none (a table never analysed), "receiver = ANY" as written made it
+	// AND a bitmap of mesh_heard_hash_heard_at with one of the receivers'
+	// time index, which reads every record of those radios: 2.7 s a page
+	// over 540k rows, the deadline over 1.6M (reproduced in review twice;
+	// ordering by hash, heard_at alone did not stop it). perHashReceivers
+	// writes the receiver test so that no index can serve it, and the kind
+	// is written "kind + 0" for the same reason (with the receiver test
+	// out of reach the planner ANDed the kind's time index instead, 540k
+	// rows a hash): the hash's records are fetched by the hash index and
+	// filtered. The maintenance
+	// tick also analyses the tables (AnalyzeMeshHeard).
 	r, err := db.QueryContext(ctx, `
 		SELECT h.hash, r.heard_at, r.kind, r.route, r.hops, r.hash_size, r.path, r.snr, r.rssi, r.receiver
 		FROM unnest($1::text[]) AS h(hash), LATERAL (
 		  SELECT heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard m
-		  WHERE m.hash = h.hash AND m.kind = ANY($2) AND m.receiver = ANY($3)
+		  WHERE m.hash = h.hash AND (m.kind + 0) = ANY($2) AND `+perHashReceivers("m.receiver", "$3")+`
 		  ORDER BY m.hash DESC, m.heard_at DESC LIMIT $4) r`, hashes, meshBroadcastKinds, receivers, MeshPacketHashCap+1)
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("store: reading heard packets: %w", err)
@@ -286,6 +294,13 @@ func loadPackets(ctx context.Context, db heardQuerier, hashes, receivers []strin
 	return packets, rows, big, nil
 }
 
+// perHashReceivers is "column = ANY(param)" for a read that already names
+// one hash, written as an expression no index is on, so that the planner
+// can only reach the rows by the hash (see loadPackets).
+func perHashReceivers(column, param string) string {
+	return "(" + column + " || '') = ANY(" + param + ")"
+}
+
 // loadPiece reads the piece of a big hash that holds the time at (unix
 // ms): its first MeshPacketHashCap records by time. ok is false when the
 // receivers recorded nothing of the hash in that piece.
@@ -293,7 +308,7 @@ func loadPiece(ctx context.Context, db heardQuerier, hash string, at int64, rece
 	lo := at / pieceMs * pieceMs
 	r, err := db.QueryContext(ctx, `
 		SELECT heard_at, kind, route, hops, hash_size, path, snr, rssi, receiver FROM mesh_heard
-		WHERE hash = $1 AND kind = ANY($2) AND receiver = ANY($3) AND heard_at >= $4 AND heard_at < $5
+		WHERE hash = $1 AND (kind + 0) = ANY($2) AND `+perHashReceivers("receiver", "$3")+` AND heard_at >= $4 AND heard_at < $5
 		ORDER BY heard_at, hops, receiver COLLATE "C" LIMIT $6`, hash, meshBroadcastKinds, receivers, lo, lo+pieceMs, MeshPacketHashCap)
 	if err != nil {
 		return p, false, fmt.Errorf("store: reading a piece of a heard packet's record: %w", err)

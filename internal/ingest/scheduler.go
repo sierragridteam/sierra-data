@@ -638,6 +638,15 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 			"channelsKept", len(s.meshMaint.MessageChannels),
 			"takedowns", len(s.meshMaint.MessageForgetHashes)+len(s.meshMaint.MessageForgetSenders))
 	}
+	// Planner statistics for the heard tables, when they have none or
+	// none since a large change (autovacuum normally keeps them; a new or
+	// restored table, or one filled fast, has none, and the window
+	// aggregates then plan badly).
+	if tables, err := s.store.AnalyzeMeshHeard(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: analysing the heard tables failed", "error", err, "analysed", len(tables))
+	} else if len(tables) > 0 {
+		logging.Infow(ctx, "Mesh maintenance: analysed heard tables that had no current planner statistics", "tables", tables)
+	}
 	// Disputed facts: two different contents verified for one packet
 	// hash, which does not happen by accident (a hash is 8 bytes: someone
 	// made a collision). They are withheld from every route; said when the

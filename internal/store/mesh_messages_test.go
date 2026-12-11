@@ -568,9 +568,140 @@ func TestMeshReachOfIsBounded(t *testing.T) {
 	assert.Equal(t, 3, got.Adverts)
 	assert.True(t, got.Capped, "not every advert of the node was looked at")
 
+	// The node has more adverts than are looked at, and everything in the
+	// window was read: the scan left the window, so nothing is missing.
+	meshReachScan = 4
+	got, err = s.MeshReachOf(ctx, node, []string{rx}, base.Add(3*time.Minute), to)
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Adverts)
+	assert.False(t, got.Capped, "the three in the window were all read")
+	meshReachScan = 6
+	got, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
+	require.NoError(t, err)
+	assert.False(t, got.Capped, "exactly as many adverts as are looked at is all of them")
+
 	MeshReachOfSlots = 0
 	_, err = s.MeshReachOf(ctx, node, []string{rx}, from, to)
 	assert.ErrorIs(t, err, ErrMeshHeardFromBusy)
+}
+
+// An answer of no adverts says so when it is not the whole truth: the
+// listed radio recorded only the node's oldest advert, and the scan stopped
+// at newer ones only an unlisted radio recorded. And an advert with more
+// records than are read of one hash is flagged too.
+func TestMeshReachOfSaysWhenItCutShort(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	listed, unlisted, node := fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2), fmt.Sprintf("%064x", 0xa00)
+	adv := func(i int, hash int) MeshHeardPacket {
+		return MeshHeardPacket{Idx: i, HeardAt: base.Add(time.Duration(i) * time.Minute), Hash: fmt.Sprintf("%016x", hash), Kind: 4, Route: 1, SNR: 1, RSSI: -80, Sender: node}
+	}
+	var b []MeshHeardPacket
+	for i := 1; i <= 5; i++ {
+		b = append(b, adv(i, i+1))
+	}
+	_, _, err := s.InsertMeshHeard(ctx, []MeshHeardWindow{
+		{Receiver: listed, Boot: "b", Seq: 1, From: base.Add(-time.Hour), To: base.Add(time.Hour), ReceivedAt: base, Packets: []MeshHeardPacket{adv(0, 1)}},
+		{Receiver: unlisted, Boot: "b", Seq: 1, From: base.Add(-time.Hour), To: base.Add(time.Hour), ReceivedAt: base, Packets: b}})
+	require.NoError(t, err)
+	oldScan, oldCap := meshReachScan, MeshPacketHashCap
+	t.Cleanup(func() { meshReachScan, MeshPacketHashCap = oldScan, oldCap })
+	from, to := base.Add(-time.Hour), base.Add(time.Hour)
+
+	got, err := s.MeshReachOf(ctx, node, []string{listed}, from, to)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Adverts)
+	assert.False(t, got.Capped)
+
+	meshReachScan = 5
+	got, err = s.MeshReachOf(ctx, node, []string{listed}, from, to)
+	require.NoError(t, err)
+	assert.Zero(t, got.Adverts)
+	assert.Empty(t, got.Radios)
+	assert.True(t, got.Capped, "nothing found, and not everything was looked at")
+
+	// One advert the listed radio recorded three times, read two at most.
+	meshReachScan = oldScan
+	_, _, err = s.InsertMeshHeard(ctx, []MeshHeardWindow{{Receiver: listed, Boot: "b", Seq: 2, From: base.Add(-time.Hour), To: base.Add(time.Hour), ReceivedAt: base,
+		Packets: []MeshHeardPacket{adv(10, 1), adv(11, 1)}}})
+	require.NoError(t, err)
+	got, err = s.MeshReachOf(ctx, node, []string{listed}, from, to)
+	require.NoError(t, err)
+	assert.False(t, got.Capped)
+	assert.Equal(t, 3, got.Radios[0].Copies)
+	MeshPacketHashCap = 1
+	got, err = s.MeshReachOf(ctx, node, []string{listed}, from, to)
+	require.NoError(t, err)
+	assert.True(t, got.Capped, "the per-advert read was cut")
+}
+
+// A heard table with no planner statistics gets them from the maintenance
+// tick, once; and a read by hash is planned by the hash index alone with
+// or without them (the receiver test is no index condition).
+func TestAnalyzeMeshHeardAndPerHashPlans(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, tb := range []string{"mesh_heard", "mesh_heard_messages", "mesh_heard_adverts"} {
+		_, err := s.db.ExecContext(ctx, `ALTER TABLE `+tb+` SET (autovacuum_enabled = false)`)
+		require.NoError(t, err)
+	}
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var rxs []string
+	var ws []MeshHeardWindow
+	for r := 1; r <= 4; r++ {
+		rx := fmt.Sprintf("%064x", r)
+		rxs = append(rxs, rx)
+		w := MeshHeardWindow{Receiver: rx, Boot: "b", Seq: 1, From: base, To: base.Add(time.Hour), ReceivedAt: base}
+		for k := 0; k < 60; k++ {
+			w.Packets = append(w.Packets, MeshHeardPacket{Idx: k, HeardAt: base.Add(time.Duration(k) * time.Second), Hash: fmt.Sprintf("%016x", k+1), Kind: 4, Route: 1, SNR: 5, RSSI: -90})
+		}
+		ws = append(ws, w)
+	}
+	_, _, err := s.InsertMeshHeard(ctx, ws)
+	require.NoError(t, err)
+	plan := func() string {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, `EXPLAIN (COSTS OFF) SELECT h.hash, r.heard_at FROM unnest($1::text[]) AS h(hash), LATERAL (
+			SELECT heard_at, receiver FROM mesh_heard m
+			WHERE m.hash = h.hash AND (m.kind + 0) = ANY($2) AND `+perHashReceivers("m.receiver", "$3")+`
+			ORDER BY m.hash DESC, m.heard_at DESC LIMIT $4) r`, []string{fmt.Sprintf("%016x", 3)}, meshBroadcastKinds, rxs, 1001)
+		require.NoError(t, err)
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var l string
+			require.NoError(t, rows.Scan(&l))
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n")
+	}
+	check := func(when string) {
+		t.Helper()
+		p := plan()
+		assert.Contains(t, p, "mesh_heard_hash", when)
+		assert.NotContains(t, p, "BitmapAnd", when)
+		assert.Equal(t, 1, strings.Count(p, "Index Cond"), "one index, by the hash alone: %s", when)
+		assert.Contains(t, p, "Index Cond: (hash = h.hash)", when)
+		assert.NotContains(t, p, "receiver_kind", when)
+		assert.NotContains(t, p, "Seq Scan on mesh_heard", when)
+	}
+	check("with no statistics")
+
+	oldFirst := meshHeardAnalyzeFirst
+	t.Cleanup(func() { meshHeardAnalyzeFirst = oldFirst })
+	meshHeardAnalyzeFirst = 100
+	_, err = s.db.ExecContext(ctx, `SELECT pg_stat_force_next_flush()`)
+	require.NoError(t, err)
+	done, err := s.AnalyzeMeshHeard(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mesh_heard"}, done, "240 rows and never analysed; the two fact tables hold nothing")
+	_, err = s.db.ExecContext(ctx, `SELECT pg_stat_force_next_flush()`)
+	require.NoError(t, err)
+	done, err = s.AnalyzeMeshHeard(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, done, "it has statistics now")
+	check("with statistics")
 }
 
 // A packet hash is 8 bytes, so two different contents can be made to

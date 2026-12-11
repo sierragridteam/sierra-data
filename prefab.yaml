@@ -921,7 +921,8 @@ grid:
     # held: the Grid checks each message's plaintext against its packet's
     # hash under a listed channel's key and keeps nothing that fails. That
     # shows the text is what that packet says, not that the packet was on
-    # the air (the key is public): see "What that proves" in AGENTS.md. Empty (the default) keeps no message. The names must also be
+    # the air (the key is public): see "What that proves" in AGENTS.md.
+    # Empty (the default) keeps no message. The names must also be
     # asked of the bridges: meshRelay.telemetry.heardChannels, same list.
     # At most 16; spelled exactly as on the radios ("public" is another
     # channel). Example, the five the owner decided on 2026-12-10:
@@ -934,6 +935,11 @@ grid:
     # records of the packets (when, hops, signal) stay.
     # Hosts must be told before this is turned on: a gateway host can
     # decline (`host.share_messages = false` on their bridge).
+    # ADVERT SENDERS are not under this list and have no switch of their
+    # own: whenever a heard record carries an advert payload that verifies
+    # (its hash and the announced key's signature), the Grid stores which
+    # node the advert announces, with this list and the relay's
+    # heardChannels both empty. It is what advert-reach and reach-of read.
     messageChannels: []
     # Takedowns: messages to remove and keep out. Each entry is
     #   "hash:<16 hex>"    one packet's message (the `hash` the API shows)
@@ -942,6 +948,19 @@ grid:
     #                      spacing (a no-break space too), invisible
     #                      characters, compatibility forms (NFKC) and
     #                      punctuation at its end make no difference
+    # That also JOINS names their owners may consider different, and one
+    # entry takes them all down:
+    #   punctuation at the end   "Tom", "Tom.", "Tom!?", "Tom)", "K6ABC-"
+    #                            (not at the start or inside: "(Tom)" and
+    #                            "Tom#1" are other names; nor a symbol or
+    #                            an emoji at the end: "Tom+", "Tom🔥")
+    #   compatibility forms      "Node2" and "Node²", "IV" and "Ⅳ", "C" and
+    #                            "ℂ", full-width "Ｔｏｍ", ligatures
+    #   case, incl. full folds   "Al" and "AL", "Strasse" and "Straße"
+    #   spacing                  "Ridge 2" and "Ridge  2" (but not "Ridge2")
+    #   characters that show as nothing (zero-width, variation selectors,
+    #   Hangul fillers, the braille blank), wherever they are
+    # To take down one of them and not the others, use "hash:" entries.
     # A lookalike letter from another script (a Cyrillic "м" for a Latin
     # "m") is a DIFFERENT name and no folding can match it: take such a
     # message down with its "hash:", which is exact.

@@ -114,11 +114,22 @@ const (
 
 // unseen says whether a rune is one a reader cannot see for what it is: a
 // control character (Unicode Cc), a format character (Cf: the marks that
-// reverse a text's direction, zero-width spaces and joiners) or a line or
-// paragraph separator (Zl, Zp). It is the relay library's own set
-// (meshproto's unseen): the two ends must take out the same characters, or
-// what one end lets through the other would publish.
-func unseen(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }
+// reverse a text's direction, zero-width spaces and joiners), a line or
+// paragraph separator (Zl, Zp), and the rest of Unicode's
+// Default_Ignorable_Code_Point: variation selectors (U+FE00..FE0F,
+// U+E0100..E01EF), the combining grapheme joiner (U+034F), the Hangul
+// fillers (U+115F, U+1160, U+3164, U+FFA0) and the like, which show as
+// nothing; and the braille blank (U+2800), which shows as a space and is
+// none.
+//
+// This is MORE than the relay library takes out (meshproto's printable:
+// Cc, Cf, Zl, Zp), on purpose: the relay's cleaner is released and what it
+// lets through the Grid still must not publish or compare. So a name here
+// can be shorter than the one a bridge shows its host.
+func unseen(r rune) bool {
+	return r == 0x2800 || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
 
 // CleanText is a sender name or a message text as the Grid keeps it: s
 // without the characters a reader cannot see for what they are (unseen),
@@ -157,7 +168,22 @@ func CleanText(s string, most int) (clean string, ok bool) {
 // Cyrillic "м" for a Latin "m") are different letters, and no folding makes
 // them one without also joining names that are different. For those the
 // exact tool is a takedown by hash.
+//
+// The key of a key is itself (TestSenderKeyIsStable): one pass can leave
+// something a second would change (a fold that normalises further, a space
+// the trimmed punctuation stood after), so it is taken to its fixed point.
 func SenderKey(name string) string {
+	for i := 0; i < 8; i++ {
+		next := senderKeyOnce(name)
+		if next == name {
+			break
+		}
+		name = next
+	}
+	return name
+}
+
+func senderKeyOnce(name string) string {
 	s := norm.NFKC.String(cases.Fold().String(norm.NFKC.String(name)))
 	var b strings.Builder
 	space := false

@@ -1014,9 +1014,13 @@ channel the relay was configured to ask for. The rules:
     channel listed and its hash equal to the record's, the proof (next
     rule), at most
     `meshheard.MaxTextBytes`/`MaxSenderBytes`, and `meshheard.CleanText`
-    takes out the characters a reader cannot see: Unicode Cc, Cf, Zl, Zp,
-    the relay library's own set (`meshproto`'s `unseen`; keep the two
-    equal). A name or text with nothing left is no message.
+    takes out the characters a reader cannot see: Unicode Cc, Cf, Zl, Zp
+    (the relay library's set), and MORE than the relay does: the rest of
+    Default_Ignorable_Code_Point (variation selectors, U+034F, the Hangul
+    fillers) and the braille blank U+2800. The relay's cleaner is
+    released and stays as it is, so a bridge can show its host a name
+    the Grid keeps shorter. A name or text with nothing left is no
+    message.
     A bad or unlisted fact is dropped and **the record is always kept**.
   - **The Grid verifies every fact itself and takes nobody's word**
     (`heardFacts`): a message is kept only when its plaintext

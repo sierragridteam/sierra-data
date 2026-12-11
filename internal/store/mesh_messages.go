@@ -139,8 +139,12 @@ type MeshReachOf struct {
 	From      time.Time
 	Shortened bool
 	// Adverts is the node's distinct adverts any of the receivers recorded
-	// in the window; Capped says only its newest MeshReachAdvertCap were
-	// read.
+	// in the window. Capped says the answer may be short of the truth: more
+	// than MeshReachAdvertCap adverts had a record in the window, or the
+	// node has more adverts than were looked at and the oldest one looked
+	// at was still in the window, or one advert had more records than are
+	// read of a hash. It is worked out from what was scanned, so an answer
+	// of no adverts can be capped too.
 	Adverts int
 	Capped  bool
 	Radios  []MeshReachRadio // most adverts first
@@ -195,16 +199,18 @@ func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string
 	// newest meshReachScan adverts are looked at, and the newest
 	// MeshReachAdvertCap of those with a record in the window are counted.
 	rows, err := s.db.QueryContext(ctx, `
-		WITH s AS (
+		WITH s0 AS (
 		  SELECT hash, first_heard_at FROM mesh_heard_adverts
 		  WHERE sender = $1 AND first_heard_at < $4 AND NOT disputed
-		  ORDER BY first_heard_at DESC LIMIT $8
+		  ORDER BY first_heard_at DESC LIMIT $8 + 1
+		), s AS (
+		  SELECT hash, first_heard_at FROM s0 ORDER BY first_heard_at DESC LIMIT $8
 		), g AS (
 		  SELECT r.receiver, s.hash, s.first_heard_at, count(*) AS copies, min(r.heard_at) AS first, max(r.heard_at) AS last,
 		         min(r.hops) FILTER (WHERE r.hops = 0 OR r.route IN (0, 1)) AS hops
 		  FROM s, LATERAL (
 		    SELECT receiver, heard_at, hops, route FROM mesh_heard m
-		    WHERE m.hash = s.hash AND m.kind = $6 AND m.receiver = ANY($2) AND m.heard_at >= $3 AND m.heard_at < $4
+		    WHERE m.hash = s.hash AND (m.kind + 0) = $6 AND `+perHashReceivers("m.receiver", "$2")+` AND m.heard_at >= $3 AND m.heard_at < $4
 		    ORDER BY m.hash, m.heard_at LIMIT $7) r
 		  GROUP BY r.receiver, s.hash, s.first_heard_at
 		), inw AS (
@@ -214,10 +220,21 @@ func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string
 		), c AS (
 		  SELECT g.* FROM g JOIN a USING (hash)
 		)
-		SELECT receiver, count(*), sum(copies), min(first), max(last), count(hops),
-		       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY hops), 0), coalesce(min(hops), 0), coalesce(max(hops), 0),
-		       (SELECT count(*) FROM a), (SELECT count(*) FROM inw), (SELECT count(*) FROM s)
-		FROM c GROUP BY receiver ORDER BY count(*) DESC, receiver COLLATE "C"`,
+		SELECT * FROM (
+		  -- What was scanned, always one row: the adverts counted, those
+		  -- with a record in the window, those looked at (one more than
+		  -- the scan when there are more), the oldest looked at, the
+		  -- oldest with a record, and the most records read of one advert.
+		  SELECT 0 AS ord, '' AS receiver, (SELECT count(*) FROM a) AS n, (SELECT count(*) FROM inw)::bigint AS x1,
+		         (SELECT count(*) FROM s0)::bigint AS x2, coalesce((SELECT min(first_heard_at) FROM s), 0)::bigint AS x3,
+		         coalesce((SELECT min(first_heard_at) FROM inw), -1)::bigint AS x4,
+		         coalesce((SELECT max(n) FROM (SELECT sum(copies) AS n FROM g GROUP BY hash) x), 0)::double precision AS f,
+		         0::bigint AS x5, 0::bigint AS x6
+		  UNION ALL
+		  SELECT 1, receiver, count(*), sum(copies)::bigint, min(first)::bigint, max(last)::bigint, count(hops)::bigint,
+		         coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY hops), 0), coalesce(min(hops), 0)::bigint, coalesce(max(hops), 0)::bigint
+		  FROM c GROUP BY receiver
+		) u ORDER BY ord, n DESC, receiver COLLATE "C"`,
 		node, receivers, from.UnixMilli(), to.UnixMilli(), MeshReachAdvertCap, meshKindAdvert, MeshPacketHashCap+1, meshReachScan)
 	if err != nil {
 		return out, fmt.Errorf("store: reading a node's reach: %w", err)
@@ -225,14 +242,25 @@ func (s *Store) MeshReachOf(ctx context.Context, node string, receivers []string
 	defer rows.Close()
 	for rows.Next() {
 		var r MeshReachRadio
-		var first, last int64
-		var read, scanned int
-		if err := rows.Scan(&r.Receiver, &r.Adverts, &r.Copies, &first, &last, &r.HopAdverts,
-			&r.HopsMedian, &r.HopsMin, &r.HopsMax, &out.Adverts, &read, &scanned); err != nil {
+		var ord int
+		var n, x1, x2, x3, x4, x5, x6 int64
+		var f float64
+		if err := rows.Scan(&ord, &r.Receiver, &n, &x1, &x2, &x3, &x4, &f, &x5, &x6); err != nil {
 			return out, fmt.Errorf("store: scanning a node's reach: %w", err)
 		}
-		r.FirstHeardAt, r.LastAt = time.UnixMilli(first).UTC(), time.UnixMilli(last).UTC()
-		out.Capped = read > MeshReachAdvertCap || scanned >= meshReachScan
+		if ord == 0 {
+			inWindow, looked, oldestLooked, oldestInWindow, mostCopies := x1, x2, x3, x4, int64(f)
+			out.Adverts = int(n)
+			// More adverts than were looked at only matters when the
+			// scan had not yet left the window: the oldest one looked at
+			// was first heard inside it, or still had a record in it.
+			scanCut := looked > int64(meshReachScan) && (oldestLooked >= from.UnixMilli() || oldestLooked == oldestInWindow)
+			out.Capped = inWindow > int64(MeshReachAdvertCap) || scanCut || mostCopies > int64(MeshPacketHashCap)
+			continue
+		}
+		r.Adverts, r.Copies, r.HopAdverts = int(n), int(x1), int(x4)
+		r.FirstHeardAt, r.LastAt = time.UnixMilli(x2).UTC(), time.UnixMilli(x3).UTC()
+		r.HopsMedian, r.HopsMin, r.HopsMax = f, int(x5), int(x6)
 		out.Radios = append(out.Radios, r)
 	}
 	return out, rows.Err()
@@ -322,4 +350,59 @@ func (s *Store) MeshHeardDisputed(ctx context.Context) (messages, adverts int64,
 		return 0, 0, fmt.Errorf("store: counting disputed heard facts: %w", err)
 	}
 	return messages, adverts, nil
+}
+
+// meshHeardAnalyzeAfter is how many rows a heard table may change, once it
+// has statistics, before AnalyzeMeshHeard takes them again: when that is
+// also more than half the rows it holds. A table with none is analysed as
+// soon as it has meshHeardAnalyzeFirst rows changed. Variables for tests.
+var (
+	meshHeardAnalyzeFirst int64 = 1000
+	meshHeardAnalyzeAfter int64 = 100000
+)
+
+// AnalyzeMeshHeard gives the planner statistics for the heard tables when
+// it has none, or none since a large change: a table that has never been
+// analysed (new, restored, or filled faster than autovacuum comes round),
+// or one that changed by more than half its rows and meshHeardAnalyzeAfter
+// since. The reads by hash do not need statistics (perHashReceivers); the
+// aggregates over a window plan better with them, and this is cheap: a
+// sample, under a lock that blocks no read or write. It returns the tables
+// it analysed. Autovacuum normally does the same; this is for when it has
+// not.
+func (s *Store) AnalyzeMeshHeard(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT relname, last_analyze IS NULL AND last_autoanalyze IS NULL, n_mod_since_analyze, n_live_tup
+		FROM pg_stat_user_tables
+		WHERE schemaname = current_schema() AND relname IN ('mesh_heard', 'mesh_heard_messages', 'mesh_heard_adverts')
+		ORDER BY relname`)
+	if err != nil {
+		return nil, fmt.Errorf("store: reading the heard tables' statistics state: %w", err)
+	}
+	var due []string
+	for rows.Next() {
+		var name string
+		var never bool
+		var changed, live int64
+		if err := rows.Scan(&name, &never, &changed, &live); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("store: scanning the heard tables' statistics state: %w", err)
+		}
+		if (never && changed >= meshHeardAnalyzeFirst) || (changed >= meshHeardAnalyzeAfter && changed > live/2) {
+			due = append(due, name)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var done []string
+	for _, name := range due {
+		// The names are the three literals above, never input.
+		if _, err := s.db.ExecContext(ctx, `ANALYZE `+name); err != nil {
+			return done, fmt.Errorf("store: analysing %s: %w", name, err)
+		}
+		done = append(done, name)
+	}
+	return done, nil
 }

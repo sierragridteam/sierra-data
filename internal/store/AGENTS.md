@@ -944,15 +944,29 @@ root `AGENTS.md` ("Public channel messages"); **never log `body` or
   2.4 ms with nothing to do. Ingest with a fact on EVERY record: 43k to
   46k records a second against 58k to 60k with none. Forgetting a radio
   (48 h held): 3.6 s against 2.7 s. Pruning a day: 0.37 s.
-- **A per-hash read orders by `hash, heard_at`, not by `heard_at`
-  alone** (`loadPackets`, `MeshReachOf`). The hash is fixed inside the
-  LATERAL, so the rows are the same, but only `mesh_heard_hash_heard_at`
-  gives that order. With `ORDER BY heard_at LIMIT n` and no planner
-  statistics (right after a bulk load or a restore, before autoanalyze)
-  the planner walked a time-ordered index looking for the hash: the
-  packet list, the message list and reach-of all hit the 5 s deadline
-  over 1.6M rows (reproduced in review); ordered this way they take 8,
-  11 and 20 ms with no statistics at all.
+- **A read by hash must not depend on planner statistics** (`loadPackets`,
+  `loadPiece`, `MeshReachOf`). With none (a new or restored table,
+  before autoanalyze) the planner ANDed a bitmap of the hash index with
+  a receiver or kind time index, reading every record of those radios
+  for each hash: 2.7 s a page over 540k rows, the 5 s deadline over
+  1.6M. Ordering by `hash, heard_at` did not stop it (an earlier note
+  here said it did; the review's plan test showed otherwise). So the
+  other tests are written as expressions no index serves
+  (`perHashReceivers`: `(receiver || '') = ANY`, and `(kind + 0)`): the
+  rows come by the hash index and are filtered. The reviewer's test,
+  540k rows, no ANALYZE: a page of 100 in 123 ms (40 ms analysed),
+  reach-of 8 ms either way. Write any new per-hash read the same way
+  (`TestAnalyzeMeshHeardAndPerHashPlans`).
+- **The tick analyses the heard tables when they have no current
+  statistics** (`AnalyzeMeshHeard`, from `pg_stat_user_tables`): never
+  analysed with 1,000 rows changed, or changed by 100,000 rows and half
+  the table since. Autovacuum normally gets there first; the window
+  aggregates (heard-from, advert-reach, the rollup) are what need it.
+- **Reach-of's `Capped` is worked out from what was scanned**, in a row
+  of its own, so an answer with no radios can be capped: more adverts in
+  the window than the cap, more adverts than the scan while the oldest
+  one looked at was still in the window, or an advert with more records
+  than are read of a hash (`TestMeshReachOfSaysWhenItCutShort`).
 - **The first fact given for a hash stands, and a different one disputes
   it.** The ingest only hands over facts it verified against the packet
   hash, with a `proof` (SHA-256 of the plaintext or advert payload; the
