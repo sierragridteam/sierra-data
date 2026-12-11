@@ -1179,9 +1179,14 @@ spec:
           `mesh.heard` (schema_version 1): what gateway radios received while
           they listened, from the mesh relay (no other reporter is granted the
           stream). A record says which packet a radio received, how it
-          travelled and how strong it was. It never carries a packet's payload:
-          no text, and for a direct message no sender or recipient. A receiver
-          is its radio's public key; no gateway is named.
+          travelled and how strong it was. It carries a packet's payload in two
+          cases only, each as a proof the server checks itself: an advert's
+          payload (`advert`), and the plaintext of a message on a public
+          channel the server lists (`message.plain`). Nothing of a direct
+          message or of a private channel: no text, no sender, no recipient.
+          A fact with no proof or whose proof fails is dropped, counted, and
+          its record is kept. A receiver is its radio's public key; no
+          gateway is named.
 
           Each message is one stretch of listening by one radio. A stretch with
           no packets means it listened and heard nothing; time no message
@@ -1245,6 +1250,18 @@ spec:
           rssi: {type: integer, description: "dBm."}
           scoped: {type: boolean, description: "The packet carried transport codes (a region scope)."}
           channel: {type: string, pattern: "^[0-9a-fA-F]{2}$", description: "A channel packet's 1-byte channel hash."}
+          advert: {type: string, format: byte, description: "On an advert (kind 4) only: the advert's whole payload, base64 (100 to 132 bytes; one with bytes past the signed part does not verify). The server keeps the key it announces as the packet's sender only when the payload is the packet of `hash` and carries that key's signature. The payload itself is not stored."}
+          sender: {type: string, description: "A convenience beside `advert` (the announced key, 64 hex). The server does not read it; without `advert` nothing is kept."}
+          message:
+            type: object
+            description: "On a channel text packet (kind 5) only: a message of a PUBLIC channel. Kept only when `channel` is one the server lists and `plain`, sealed with that channel's key, is the packet of `hash`. The server reads the sender name, the text and the time from `plain` alone; `sender`, `text` and `sent_at` are conveniences it does not read. The plaintext itself is not stored."
+            required: [channel, plain]
+            properties:
+              channel: {type: string, description: "The public channel's name: `Public` or a hashtag name (`#fire`)."}
+              plain: {type: string, format: byte, description: "The exact decrypted plaintext, base64: a 4-byte little-endian timestamp, the type byte, then `name: text` up to the first NUL."}
+              sender: {type: string}
+              text: {type: string}
+              sent_at: {type: integer, format: int64}
 
       # -------------------------------------------------------------------- MCP
 
@@ -1804,9 +1821,17 @@ spec:
           - `grid_mesh_packets`: single broadcast packets the gateway radios
             recorded (`/api/v1/mesh/packets`), and with `hash` one packet's
             copies, paths and the radios that did not receive it
-            (`/api/v1/mesh/packets/{hash}`). Never a packet addressed to one
-            node, its content or its sender; a radio that was not listening
-            is unknown, not missed.
+            (`/api/v1/mesh/packets/{hash}`); with `view: "heard_from"`, per
+            gateway radio the transmitters it received packets from directly
+            (`/api/v1/mesh/heard-from`); with `view: "messages"`, the
+            messages of the listed public channels, text and sender name
+            as typed and unverified (`/api/v1/mesh/messages`); with
+            `view: "reach"`, nodes by how many gateway radios heard their
+            adverts (`/api/v1/mesh/advert-reach`), or with `node` the
+            radios that heard that node (`/api/v1/mesh/reach-of`). Never a
+            packet addressed to one node, and nothing of a private
+            channel; a radio that was not listening is unknown, not
+            missed.
 
           The mesh tools never report a node as down: the Grid knows only what
           it heard. A node is `active`, `quiet`, `silent` or `unknown` by its

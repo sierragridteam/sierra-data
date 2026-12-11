@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/sierragridteam/sierra-data/internal/meshheard"
 )
 
 // What gateway radios heard (the mesh.heard ingest stream; migration 0010).
@@ -53,6 +55,33 @@ type MeshHeardPacket struct {
 	RSSI     int
 	Scoped   bool
 	Channel  string
+	// Sender is, for an advert (kind 4), the public key it announces (64
+	// hex); "" otherwise. Stored once a hash, in mesh_heard_adverts.
+	Sender string
+	// SenderProof is the SHA-256 (hex) of the advert payload the caller
+	// verified Sender from: as MeshHeardMessage.Proof.
+	SenderProof string
+	// Message is, for a channel text packet (kind 5) of a public channel
+	// the Grid publishes, what it says; nil otherwise. Stored once a hash,
+	// in mesh_heard_messages. The caller has validated both.
+	Message *MeshHeardMessage
+}
+
+// MeshHeardMessage is a public channel text message. Sender and Text are
+// what a stranger typed into a radio: never logged, never trusted.
+type MeshHeardMessage struct {
+	Channel string // the channel's name
+	Sender  string
+	Text    string
+	SentAt  time.Time // by the sender's clock
+	// Proof names the content the caller verified against the packet's
+	// hash: the SHA-256 (hex) of the plaintext. Two records of one hash
+	// with different proofs make the stored message disputed. Not read
+	// back.
+	Proof string
+	// ProvedBy is, on a read, the receivers whose own record carried the
+	// stored content. Not written from here: the record's receiver is.
+	ProvedBy []string
 }
 
 // MeshHeardWindow is one stretch of listening a bridge reported, with what
@@ -186,9 +215,208 @@ func (s *Store) InsertMeshHeard(ctx context.Context, windows []MeshHeardWindow) 
 			n, _ := res.RowsAffected()
 			newPackets += n
 		}
-		return nil
+		// What the packets say, once a hash.
+		return insertHeardFacts(ctx, tx, len(rows), func(i int) (*MeshHeardPacket, string, int64) {
+			r := rows[i]
+			at := r.p.HeardAt.UnixMilli()
+			if from, to := r.w.From.UnixMilli(), r.w.To.UnixMilli(); to > from && at >= to {
+				at = to - 1
+			}
+			return r.p, r.w.Receiver, at
+		})
 	})
 	return newWindows, newPackets, err
+}
+
+// insertHeardFacts stores what the n records just inserted say: a public
+// channel message (mesh_heard_messages) or an advert's sender
+// (mesh_heard_adverts), one row a hash. The first one given stands; a
+// record that gives ANOTHER content for the hash (a different Proof) marks
+// the row disputed, which every reader skips: the caller verified both
+// against one 8-byte hash, so one was made to collide and nothing says
+// which. A message row also keeps who proved it (proved_by).
+//
+// first_heard_at is kept at the earliest record of the hash in mesh_heard,
+// whoever reported it and whether or not that record carried the fact (a
+// bridge whose host does not share messages, or that predates advert
+// senders, reports the same packet without it): a row new here is dated
+// from the records already held, and every record of this call moves an
+// older row's date back when it is earlier. A copy of a hash already held
+// costs an index probe or two and writes nothing.
+func insertHeardFacts(ctx context.Context, tx *sql.Tx, n int, rec func(i int) (p *MeshHeardPacket, receiver string, at int64)) error {
+	// fact is what the records of this call say of one hash: the first
+	// content given, every distinct proof, and who gave each.
+	type fact struct {
+		msg    *MeshHeardMessage
+		key    string
+		proof  string
+		proofs map[string]map[string]bool // proof -> receivers
+	}
+	tables := []struct {
+		kind        int
+		table, cols string
+		width       int
+		provedBy    bool
+		facts       map[string]*fact
+		first       map[string]int64 // every record of the kind: hash -> earliest
+		row         func(hash string, f *fact, at int64) []any
+		what        string
+	}{
+		{kind: meshKindChannelText, table: "mesh_heard_messages", cols: "hash, first_heard_at, channel, sender, sender_key, body, sent_at, proof", width: 8, provedBy: true,
+			row: func(h string, f *fact, at int64) []any {
+				return []any{h, at, f.msg.Channel, f.msg.Sender, meshheard.SenderKey(f.msg.Sender), f.msg.Text, f.msg.SentAt.Unix(), f.proof}
+			}, what: "messages"},
+		{kind: meshKindAdvert, table: "mesh_heard_adverts", cols: "hash, first_heard_at, sender, proof", width: 4,
+			row: func(h string, f *fact, at int64) []any { return []any{h, at, f.key, f.proof} }, what: "advert senders"},
+	}
+	for t := range tables {
+		tables[t].facts, tables[t].first = map[string]*fact{}, map[string]int64{}
+	}
+	for i := 0; i < n; i++ {
+		p, receiver, at := rec(i)
+		for t := range tables {
+			tb := &tables[t]
+			if p.Kind != tb.kind {
+				continue
+			}
+			if old, ok := tb.first[p.Hash]; !ok || at < old {
+				tb.first[p.Hash] = at
+			}
+			var said fact
+			switch {
+			case tb.kind == meshKindChannelText && p.Message != nil:
+				said = fact{msg: p.Message, proof: p.Message.Proof}
+			case tb.kind == meshKindAdvert && p.Sender != "":
+				said = fact{key: p.Sender, proof: p.SenderProof}
+			default:
+				continue
+			}
+			f := tb.facts[p.Hash]
+			if f == nil {
+				said.proofs = map[string]map[string]bool{}
+				f = &said
+				tb.facts[p.Hash] = f
+			}
+			if f.proofs[said.proof] == nil {
+				f.proofs[said.proof] = map[string]bool{}
+			}
+			f.proofs[said.proof][receiver] = true
+		}
+	}
+	for _, tb := range tables {
+		// Sorted: one lock order for every writer.
+		hashes := make([]string, 0, len(tb.facts))
+		for h := range tb.facts {
+			hashes = append(hashes, h)
+		}
+		sort.Strings(hashes)
+		var fresh []string
+		for start := 0; start < len(hashes); start += heardChunk {
+			chunk := hashes[start:min(start+heardChunk, len(hashes))]
+			args := make([]any, 0, len(chunk)*tb.width)
+			var values strings.Builder
+			for i, h := range chunk {
+				if i > 0 {
+					values.WriteString(", ")
+				}
+				values.WriteString("(" + params(i*tb.width+1, tb.width) + ")")
+				args = append(args, tb.row(h, tb.facts[h], tb.first[h])...)
+			}
+			// The error carries neither the statement nor its arguments.
+			rows, err := tx.QueryContext(ctx, `INSERT INTO `+tb.table+` (`+tb.cols+`) VALUES `+values.String()+`
+				ON CONFLICT (hash) DO NOTHING RETURNING hash`, args...)
+			if err != nil {
+				return fmt.Errorf("store: inserting %d mesh heard %s: %w", len(chunk), tb.what, err)
+			}
+			for rows.Next() {
+				var h string
+				if err := rows.Scan(&h); err != nil {
+					rows.Close()
+					return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+				}
+				fresh = append(fresh, h)
+			}
+			if err := rows.Close(); err != nil {
+				return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("store: inserting mesh heard %s: %w", tb.what, err)
+			}
+		}
+		// A new row: records of its hash may be held already, from a
+		// report that did not carry the fact.
+		if len(fresh) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+tb.table+` f SET first_heard_at = x.at
+				FROM (SELECT u.hash, (SELECT min(h.heard_at) FROM mesh_heard h WHERE h.hash = u.hash) AS at
+				      FROM unnest($1::text[]) AS u(hash)) x
+				WHERE f.hash = x.hash AND x.at < f.first_heard_at`, fresh); err != nil {
+				return fmt.Errorf("store: dating mesh heard %s: %w", tb.what, err)
+			}
+		}
+		// A row held: one of these records may be earlier than its date.
+		old := make([]string, 0, len(tb.first))
+		for h := range tb.first {
+			old = append(old, h)
+		}
+		sort.Strings(old)
+		ats := make([]int64, len(old))
+		for i, h := range old {
+			ats[i] = tb.first[h]
+		}
+		if len(old) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+tb.table+` f SET first_heard_at = u.at
+				FROM unnest($1::text[], $2::bigint[]) AS u(hash, at)
+				WHERE f.hash = u.hash AND u.at < f.first_heard_at`, old, ats); err != nil {
+				return fmt.Errorf("store: dating mesh heard %s: %w", tb.what, err)
+			}
+		}
+		// Every content the records gave, against what is held. Another
+		// content for a hash (held, or in this same call) is a dispute:
+		// both verified against one 8-byte hash, so one was made to
+		// collide, and nothing says which. The row stays, disputed, so
+		// that no later record can settle it either way; readers skip it.
+		var dh, dp, dr []string
+		for _, h := range hashes {
+			proofs := make([]string, 0, len(tb.facts[h].proofs))
+			for p := range tb.facts[h].proofs {
+				proofs = append(proofs, p)
+			}
+			sort.Strings(proofs)
+			for _, p := range proofs {
+				by := make([]string, 0, len(tb.facts[h].proofs[p]))
+				for r := range tb.facts[h].proofs[p] {
+					by = append(by, r)
+				}
+				sort.Strings(by)
+				for _, r := range by {
+					dh, dp, dr = append(dh, h), append(dp, p), append(dr, r)
+				}
+			}
+		}
+		if len(dh) > 0 {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+tb.table+` f SET disputed = true
+				WHERE NOT f.disputed AND f.hash = ANY($1) AND EXISTS (
+				  SELECT 1 FROM unnest($1::text[], $2::text[]) AS u(hash, proof)
+				  WHERE u.hash = f.hash AND u.proof <> f.proof)`, dh, dp); err != nil {
+				return fmt.Errorf("store: marking disputed mesh heard %s: %w", tb.what, err)
+			}
+			if tb.provedBy {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE mesh_heard_messages f
+					SET proved_by = (SELECT array_agg(DISTINCT x ORDER BY x) FROM unnest(f.proved_by || u.by) AS x)
+					FROM (SELECT hash, proof, array_agg(receiver) AS by
+					      FROM unnest($1::text[], $2::text[], $3::text[]) AS t(hash, proof, receiver)
+					      GROUP BY hash, proof) u
+					WHERE f.hash = u.hash AND f.proof = u.proof AND NOT f.proved_by @> u.by`, dh, dp, dr); err != nil {
+					return fmt.Errorf("store: recording who proved mesh heard messages: %w", err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 type heardKey struct {
@@ -1027,9 +1255,25 @@ func (s *Store) PruneMeshHeard(ctx context.Context, cutoff time.Time) (packets, 
 			return fmt.Errorf("store: pruning heard windows: %w", err)
 		}
 		windows, _ = res.RowsAffected()
-		return nil
+		// What the pruned packets said goes with their last record.
+		return dropHeardOrphans(ctx, tx, ms)
 	})
 	return packets, windows, used, err
+}
+
+// dropHeardOrphans deletes the message and the advert sender of every
+// hash that has no record left in mesh_heard, among those first heard
+// before `before` (unix ms; 0 for all of them). A row costs one probe of
+// mesh_heard_hash_heard_at.
+func dropHeardOrphans(ctx context.Context, tx *sql.Tx, before int64) error {
+	for _, table := range []string{"mesh_heard_messages", "mesh_heard_adverts"} {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM `+table+` f WHERE ($1::bigint = 0 OR f.first_heard_at < $1::bigint)
+			  AND NOT EXISTS (SELECT 1 FROM mesh_heard h WHERE h.hash = f.hash)`, before); err != nil {
+			return fmt.Errorf("store: pruning %s: %w", table, err)
+		}
+	}
+	return nil
 }
 
 // MeshHeardFloor is the hour below which the rollup recomputes nothing: the
@@ -1127,6 +1371,31 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("store: finding purged receivers' heard hours: %w", err)
 		}
+		// What the radio's packets said stays when another radio heard
+		// them too, dated from that radio's first record; a message or an
+		// advert sender only this radio heard goes with its rows (the
+		// orphans, below).
+		for _, f := range []struct {
+			table string
+			kind  int64
+		}{{"mesh_heard_messages", meshKindChannelText}, {"mesh_heard_adverts", meshKindAdvert}} {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE `+f.table+` f SET first_heard_at = x.at
+				FROM (SELECT h.hash, min(h.heard_at) AS at FROM mesh_heard h
+				      WHERE h.hash IN (SELECT hash FROM mesh_heard WHERE receiver = ANY($1) AND kind = $2)
+				        AND NOT h.receiver = ANY($1)
+				      GROUP BY h.hash) x
+				WHERE f.hash = x.hash AND f.first_heard_at <> x.at`, receivers, f.kind); err != nil {
+				return fmt.Errorf("store: redating %s of purged receivers: %w", f.table, err)
+			}
+		}
+		// And the radio is no longer one whose record proves a message.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE mesh_heard_messages f
+			SET proved_by = ARRAY(SELECT x FROM unnest(f.proved_by) AS x WHERE NOT x = ANY($1) ORDER BY x)
+			WHERE f.proved_by && $1::text[]`, receivers); err != nil {
+			return fmt.Errorf("store: forgetting purged receivers' message proofs: %w", err)
+		}
 		for _, q := range []struct {
 			sql string
 			n   *int64
@@ -1146,6 +1415,9 @@ func (s *Store) PurgeMeshHeardReceivers(ctx context.Context, receivers []string,
 		// result of them, and its own results as a receiver.
 		n, err := purgeMeshChecks(ctx, tx, receivers)
 		if err != nil {
+			return err
+		}
+		if err := dropHeardOrphans(ctx, tx, 0); err != nil {
 			return err
 		}
 		hourly += n

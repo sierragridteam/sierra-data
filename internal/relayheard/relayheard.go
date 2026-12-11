@@ -206,6 +206,36 @@ type packet struct {
 	RSSI     int     `json:"rssi"`
 	Scoped   bool    `json:"scoped,omitempty"`
 	Channel  string  `json:"channel,omitempty"`
+	// Sender is an advert's announced key and Message a public channel's
+	// text message (sierra-meshrelay PROTOCOL.md, "Advert senders" and
+	// "Public channel messages"): the relay library has checked both, and
+	// the Grid checks them again from the proofs below.
+	// Optional, and a Grid that does not know them ignores them (its
+	// decoder takes unknown fields), so a relay ahead of its Grid loses
+	// the two facts and nothing else.
+	Sender  string     `json:"sender,omitempty"`
+	Message *heardText `json:"message,omitempty"`
+	// Advert is the advert's whole payload (base64 in JSON), the proof of
+	// Sender: with it the Grid checks the signature and the hash itself
+	// (meshproto.VerifyHeardAdvert) and keeps no sender without it. The
+	// forwarder passes it through as it is, unread.
+	Advert []byte `json:"advert,omitempty"`
+}
+
+// heardText is a public channel message as the stream carries it. Never
+// logged: the text and the name are what a stranger typed.
+type heardText struct {
+	Channel string `json:"channel"`
+	Sender  string `json:"sender"`
+	Text    string `json:"text"`
+	SentAt  int64  `json:"sent_at"` // unix seconds, by the sender's clock
+	// Plain is the message's decrypted plaintext as it was on the air
+	// (base64 in JSON), from which the Grid recomputes the packet's hash
+	// with the public channel's key (meshproto.VerifyHeardMessage) and
+	// reads the name, the text and the time; it keeps no message without
+	// it. Passed through unread, like packet.Advert. Never logged: it
+	// holds the name and the text.
+	Plain []byte `json:"plain,omitempty"`
 }
 
 type report struct {
@@ -435,8 +465,22 @@ func (f *Forwarder) Heard(h meshrelay.Heard) error {
 	m := message{Receiver: receiver, Boot: h.Boot, Seq: h.Seq, From: h.From.UnixMilli(), To: h.To.UnixMilli(),
 		Lost: h.Lost, Packets: make([]packet, 0, len(h.Packets))}
 	for _, r := range h.Packets {
-		m.Packets = append(m.Packets, packet{Idx: r.Index, At: r.At, Hash: r.Hash, Route: r.Route, Kind: r.Kind,
-			Hops: r.Hops, HashSize: r.HashSize, Path: r.Path, SNR: r.SNR, RSSI: r.RSSI, Scoped: r.Scoped, Channel: r.Channel})
+		p := packet{Idx: r.Index, At: r.At, Hash: r.Hash, Route: r.Route, Kind: r.Kind,
+			Hops: r.Hops, HashSize: r.HashSize, Path: r.Path, SNR: r.SNR, RSSI: r.RSSI, Scoped: r.Scoped, Channel: r.Channel}
+		// Only on the kind each belongs to, whatever the library handed
+		// over: the Grid would drop the fact anyway, and a direct
+		// message's record must never carry either.
+		// The proofs (Advert, Plain) go through as they came, unread: the
+		// Grid checks each against the record's hash and reads the sender,
+		// the name and the text from the proof alone. What is sent beside
+		// them is a convenience the Grid does not use.
+		if r.Kind == meshheard.KindAdvert {
+			p.Sender, p.Advert = strings.ToLower(r.Sender), r.Advert
+		}
+		if msg := r.Message; msg != nil && r.Kind == meshheard.KindChannelText {
+			p.Message = &heardText{Channel: msg.Channel, Sender: msg.Sender, Text: msg.Text, SentAt: msg.SentAt.Unix(), Plain: msg.Plain}
+		}
+		m.Packets = append(m.Packets, p)
 	}
 	f.queue = append(f.queue, m)
 	f.taken++

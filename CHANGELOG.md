@@ -21,6 +21,206 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-10 (latest: public channel messages, advert senders, reach)
+
+### Added: the text of messages on listed PUBLIC channels
+
+A product decision that reverses "no content" for one narrow case. The
+Grid can now keep and serve the text messages of the public MeshCore
+channels the operator lists (`grid.meshcore.messageChannels`; the list is
+EMPTY by default, and with it empty nothing below is kept or served and
+every response is as before).
+
+- **What is read.** Only public channels: the firmware's built-in `Public`
+  channel and hashtag channels (`#fire`), which anyone with a radio can
+  read. A private channel or a direct message cannot be listed, and nothing
+  of either is read, held or served: the server itself only accepts a
+  plaintext that, sealed with a listed public channel's key, is the packet
+  its record is of.
+- **What is proved.** A gateway reports a message's decrypted plaintext
+  and the server checks it against the packet's hash before keeping
+  anything, and reads the name, the text and the time from that plaintext
+  alone. So a served text is what a packet with that hash says. It is not
+  proof the packet was on the air (a public channel's key is public: a
+  gateway host can make a packet up, as anyone with a radio can send one),
+  and a packet hash is 8 bytes (two texts with one hash take about 2^32
+  work; a chosen text under one of N recorded hashes about 2^64/N).
+  `corroboratedBy` (on `message` and on each entry of `/mesh/messages`) is
+  the number of listed gateway radios whose own record carried that same
+  text: 1 means one host's word plus the hash check, and 0 that the radio
+  that reported it is no longer listed. `receivers` is another count:
+  copies of the packet hash, not confirmations of the wording. When two different
+  texts are verified for one hash the message is withheld everywhere and
+  its packet stays listed without `message`. Hops, path, signal and which
+  radio received a packet remain each gateway's own report.
+- **Sender names are not verified.** `senderName` is the name the sending
+  radio put in front of the message: whatever its owner typed. Anyone can
+  use any name; it identifies no node and no person. Show it as written
+  and say so.
+- **Text is untrusted input.** It comes from the public over the air and
+  may hold markup. Characters a reader cannot see are removed from the
+  name and the text before a message is kept (Unicode control and format
+  characters: direction overrides, zero-width spaces and joiners; line
+  and paragraph separators), the same set the relay refuses; a name or
+  text with nothing else is not kept. Everything visible is served as
+  sent: a consumer MUST escape it when rendering.
+- **Retention and removal.** A message is kept as long as the raw record of
+  its packet (about 7 days). Taking a channel off the list unpublishes its
+  messages once that configuration is deployed (a response already served
+  may be cached for 30 seconds, and a task of the previous release answers
+  from the old list until it has drained) and deletes them at the next
+  maintenance tick; `grid.meshcore.messageForget` takes down single
+  messages (`hash:`) or a sender name (`sender:`). A name is matched
+  however it was typed: case, spacing, invisible characters, compatibility
+  forms (NFKC) and punctuation at its end make no difference. A lookalike
+  letter from another script (a Cyrillic "м" for "m") is a different
+  name: take such a message down by its hash. A gateway host can decline to share messages,
+  so the record is what the sharing radios received.
+
+### Added: `message` and `sender` on `MeshPacket`
+
+On `GET /api/v1/mesh/packets` and `/mesh/packets/{hash}`. Additive; both
+are `null` on every packet unless the following holds.
+
+- `message` `{channel, senderName, text, sentAt, corroboratedBy}`: on a `CHANNEL_TEXT`
+  packet of a listed public channel whose text a gateway shared. `sentAt`
+  is the sending radio's own clock (often wrong); `firstHeardAt` is when it
+  was received.
+- `sender` `{id, name, ...}` (a node, as on a path hop): on an `ADVERT`,
+  the node the advert announces: the gateway reports the advert's whole
+  payload and the server checks that it is the packet of the record's
+  hash and carries that key's own signature (only the node can make its
+  advert; anyone who heard it can replay it). Served when the public
+  events route serves that node; `null` for a node the Grid does not
+  list, for records from bridges that send no payload, and for a hash two
+  different payloads were verified for.
+- The route's description used to say "no content, no sender". That still
+  holds for every other packet: a path starts at the first repeater.
+- New filters on the list: `channel` (a listed public channel's exact
+  name; an unlisted one is a `400`) and `hasMessage=true`. Under either,
+  the list is the messages, each once at its first hearing.
+
+### Added: `GET /api/v1/mesh/messages`
+
+The same messages as a conversation, newest first, with how far each went.
+
+- Request: `from`, `to`, `place`, `radiusKm`, `channel`, `limit` (100, at
+  most 500), `before`: as on the packets route, same cursor paging
+  (`truncated`, `nextBefore`, `scanLimited`).
+- Response: `channels` (the published list; empty when no channel is kept),
+  and per message `hash`, `firstHeardAt`, `channel`, `senderName`, `text`,
+  `sentAt`, `receivers[]` `{radio, heardAt, hops, late}` (each listed
+  gateway radio's first copy; `late` past 60 s), `maxHops`, `firstHops`,
+  `copiesCapped`.
+- A radio that is not among `receivers` has no copy on record. That is not
+  a miss: the packet detail says which radios were listening.
+
+### Added: `GET /api/v1/mesh/advert-reach` and `GET /api/v1/mesh/reach-of`
+
+Which nodes the gateway radios hear, from adverts: the one kind of packet
+whose sender is known.
+
+- `advert-reach` (`from`, `to`, `place`, `radiusKm`, `limit` 100, at most
+  500): listed nodes by how many gateway radios recorded an advert of
+  theirs in a window of whole hours: `nodes[]` `{node, radios, adverts,
+  hopsMin, lastHeardAt}`, `totalNodes`, `truncated`, `radiosAsked`,
+  `windowShortened`.
+- `reach-of?node=<public key or meshcore:key>` (`from`, `to`): for one
+  node, `radios[]` `{radio, adverts, copies, hopsMedian, hopsMin, hopsMax,
+  firstHeardAt, lastHeardAt}`, with `adverts`, `advertsCapped`,
+  `radiosAsked`. `404` for a node the events route does not serve.
+- It is adverts reaching gateways, in that direction. It is not proof a
+  message to the node arrives, and a node few radios recorded is not down:
+  a repeater adverts every few hours and a radio is not always listening.
+- `advert-reach` shares the heard-from route's limits: it reads its whole
+  window, at most two such summaries are computed at a time, and a request
+  that would wait gets `503` with `Retry-After`. Answers are kept 60 s per
+  scope and whole-hour window, so ask for the default window (no `from`,
+  no `to`) and you are served the kept answer. `reach-of` is a cheap read
+  with a limit of its own and is not refused because those are busy. The
+  two count an advert the same way (a radio's record of it inside the
+  window), so their `adverts` agree.
+- Named `advert-reach` because `reach` on `/mesh/delivery` is something
+  else (radio checks between gateway radios).
+
+### Changed: ingest `mesh.heard` takes two optional proofs
+
+A heard record may carry `advert` (base64, the advert's whole payload, on
+an advert) and `message` `{channel, plain}` (on a channel text packet;
+`plain` is the base64 decrypted plaintext). The Grid verifies each against
+the record's `hash` and reads the sender key, the name, the text and the
+time from the proof alone; `sender` and `message.sender/text/sent_at` may
+be sent beside them and are not read. A fact with no proof, or whose proof
+fails, costs the fact and never the record, with a warning that carries
+no content. Neither proof is stored. Reporters that send neither are
+unaffected.
+
+### MCP: `grid_mesh_packets` views `messages` and `reach`
+
+`view: "messages"` (with `channel`) and `view: "reach"` (with `node`) are
+views of the routes above. The tool count is unchanged (18).
+
+## 2026-12-10 (later still: who each gateway radio hears directly)
+
+### Added: `GET /api/v1/mesh/heard-from`
+
+"Which nodes are connected", as far as a receiver can say it. Additive: one
+new route and one new field; nothing existing changes.
+
+- Per listed gateway radio, the key prefixes its copies of broadcast
+  packets last came through, over a window (`from`, `to`, default the 24
+  hours before the current hour, within the raw record; `place` and
+  `radiusKm` scope the radios as on the other mesh routes). A flooded
+  copy's LAST hop is the repeater the radio received; copies that came
+  through no repeater are one `fromSender` row (the senders are not known
+  and not told apart).
+- Each radio: `packets`, `copies`, `rows`, and `heardFrom` rows `{prefix,
+  node, candidates, fromSender, packets, copies, snrMedian, rssiMedian,
+  lastHeardAt}`, most `packets` first, at most 50 (`truncated`).
+  `packets` counts the packets whose FIRST copy at the radio came that way
+  (the earliest, then the fewest hops), so the rows add up to the radio's
+  `packets`; `copies` counts every copy.
+- **A row is a prefix, not a node.** Packets carry 1, 2 or 3 bytes of a
+  repeater's key, so one repeater can be several rows (`e1`, `e11a`) and a
+  1-byte row can be several repeaters. `node` is set by the packet route's
+  rule (2+ bytes and exactly one mesh node the events route serves; an
+  inference); rows are not merged by node, and `rows` is not a count of
+  nodes.
+- Counted: copies of the kinds `GET /api/v1/mesh/packets` lists (adverts,
+  channel text, channel data; never a packet addressed to one node), less
+  direct-routed copies that still carry a path and a radio's own echo of a
+  check it sent. The figures are close to that route's but not the same
+  count: a hash heard again more than 10 minutes later is one packet here
+  and two there, and a hash recorded more than 1,000 times is counted
+  whole here and shown in pieces there.
+- A row is what the radio received: not the other direction, and a prefix
+  that is absent was not heard as a last hop, which is not a broken link.
+  A radio with nothing counted is absent, not listed with zeros.
+- The window is whole hours: `from` and `to` are moved down to the hour,
+  so the hour in progress is not answered; the answer's `from` and `to`
+  say what was covered. When the radios in scope recorded more than one
+  request reads, `from` is moved later by whole hours and
+  `windowShortened` is `true`.
+- An answer is computed at most once a minute per scope and window, and
+  only two are computed at a time: **503 with `Retry-After`** means wait
+  and ask again. 504 past 5 seconds.
+- MCP: `grid_mesh_packets` takes `view: "heard_from"`.
+
+### Added: `firstHops` on `GET /api/v1/mesh/packets` entries
+
+The hops of the packet's first recorded copy (what the detail's first
+`copies` entry says), `null` when that copy was not flooded. `maxHops` is
+unchanged: the most any copy had come through. When radios recorded a
+packet in the same millisecond, the first copy is the one with the fewest
+hops, then the lower radio key, in the list and the detail alike.
+
+**For generated clients:** the spec lists `firstHops` as a required key of
+a packet entry (every key is always written). A server from before this
+change does not send it, so an SDK generated from this spec must ship only
+after this server is fully deployed; a client that validates strictly
+against the new schema would reject the old server's entries during the
+deploy.
+
 ## 2026-12-10 (later: single packets and how far each went)
 
 ### Added: `GET /api/v1/mesh/packets` and `GET /api/v1/mesh/packets/{hash}`

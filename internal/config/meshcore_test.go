@@ -86,3 +86,68 @@ func TestMeshcoreHeardRetentionChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshcoreMessageChannelNames(t *testing.T) {
+	names, err := MeshcoreConfig{MessageChannels: []string{"Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"}}.MessageChannelNames()
+	if err != nil || len(names) != 5 {
+		t.Fatalf("the five public channels: got %v, %v", names, err)
+	}
+	for name, hash := range names {
+		if len(hash) != 2 || strings.Trim(hash, "0123456789abcdef") != "" {
+			t.Errorf("%s: channel hash %q is not one byte of hex", name, hash)
+		}
+	}
+	if names, err := (MeshcoreConfig{}).MessageChannelNames(); err != nil || names != nil {
+		t.Fatalf("no entries keeps no channel: got %v, %v", names, err)
+	}
+	// Not a public channel's name: a private channel cannot be listed.
+	// "public" is not "Public": a key derives from the name's bytes.
+	for _, bad := range []string{"", "Family", "public", "fire", "8b3387e9c5cdea6ac9e5edbaa115cd72", "#fire\n", " #fire"} {
+		if _, err := (MeshcoreConfig{MessageChannels: []string{"#fire", bad}}).MessageChannelNames(); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	if _, err := (MeshcoreConfig{MessageChannels: []string{"#fire", "#fire"}}).MessageChannelNames(); err == nil {
+		t.Error("a name listed twice must be refused")
+	}
+	var many []string
+	for i := 0; i < 17; i++ {
+		many = append(many, "#c"+strings.Repeat("x", i))
+	}
+	if _, err := (MeshcoreConfig{MessageChannels: many}).MessageChannelNames(); err == nil {
+		t.Error("more than 16 names must be refused: the relay would ask for 16")
+	}
+	if _, err := (MeshRelayTelemetryConfig{HeardChannels: []string{"Public", "Family"}}).HeardChannelNames(); err == nil {
+		t.Error("the relay's list takes the same names only")
+	}
+	if got, err := (MeshRelayTelemetryConfig{HeardChannels: []string{"Public", "#fire"}}).HeardChannelNames(); err != nil || len(got) != 2 {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestMeshcoreMessageForgetRules(t *testing.T) {
+	rules, err := MeshcoreConfig{MessageForget: []string{"hash: D8A02454762C254B ", "sender: Ridge\t2 ", "sender:a:b"}}.MessageForgetRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Hashes) != 1 || rules.Hashes[0] != "d8a02454762c254b" {
+		t.Errorf("hashes: %v", rules.Hashes)
+	}
+	// A name is compared by its key (meshheard.SenderKey): case, spacing
+	// and unseen characters do not make another name; a colon in a name is
+	// part of the name.
+	if len(rules.Senders) != 2 || rules.Senders[0] != "ridge 2" || rules.Senders[1] != "a:b" {
+		t.Errorf("senders: %q", rules.Senders)
+	}
+	if r, err := (MeshcoreConfig{}).MessageForgetRules(); err != nil || !r.Empty() {
+		t.Fatalf("no entries: got %v, %v", r, err)
+	}
+	for _, bad := range []string{"", "Ridge 2", "hash:d8a0", "hash:zzzzzzzzzzzzzzzz", "sender:", "sender: \t ", "name:x", "sender:" + strings.Repeat("x", 65)} {
+		_, err := (MeshcoreConfig{MessageForget: []string{"hash:d8a02454762c254b", bad}}).MessageForgetRules()
+		if err == nil {
+			t.Errorf("%q must be refused", bad)
+		} else if bad != "" && len(bad) > 8 && strings.Contains(err.Error(), bad) {
+			t.Errorf("the error quotes the entry, which can hold a name: %v", err)
+		}
+	}
+}

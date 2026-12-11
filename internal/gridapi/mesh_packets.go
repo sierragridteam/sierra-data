@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,12 +212,24 @@ func packetHeader(p store.MeshPacket, radios map[string]deliveryNode) *gridv1.Me
 		out.Route = gridv1.MeshPacketRoute_FLOOD
 		out.MaxHops = wrapperspb.Int32(int32(maxHops))
 	}
+	// The first copy's own hops: what the detail's first entry says.
+	if len(p.Copies) > 0 && meshcore.PathIsRelayHops(p.Copies[0].Route, p.Copies[0].Kind) {
+		out.FirstHops = wrapperspb.Int32(int32(p.Copies[0].Hops))
+	}
 	return out
 }
 
 // ListMeshPackets lists broadcast packets, newest first.
 func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPacketsRequest) (*gridv1.MeshPacketList, error) {
-	s := g.svc
+	out, _, _, err := g.svc.listMeshPackets(ctx, req)
+	return out, err
+}
+
+// listMeshPackets is ListMeshPackets, and also hands back what the
+// messages route builds its lines from: the page's packets with their
+// copies, each beside its published entry (out.Packets[i] is of
+// packets[i]), and the listed radios.
+func (s *Service) listMeshPackets(ctx context.Context, req *gridv1.ListMeshPacketsRequest) (*gridv1.MeshPacketList, []store.MeshPacket, map[string]deliveryNode, error) {
 	now := s.Now()
 	to := now
 	if req.GetTo() != nil {
@@ -227,16 +240,16 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 		from = req.GetFrom().AsTime()
 	}
 	if !from.Before(to) {
-		return nil, invalidErr(errors.New("from must be before to"))
+		return nil, nil, nil, invalidErr(errors.New("from must be before to"))
 	}
 	kinds, err := packetKinds(req.GetKind())
 	if err != nil {
-		return nil, invalidErr(err)
+		return nil, nil, nil, invalidErr(err)
 	}
 	limit := int(req.GetLimit())
 	switch {
 	case limit < 0:
-		return nil, invalidErr(errors.New("limit must not be negative"))
+		return nil, nil, nil, invalidErr(errors.New("limit must not be negative"))
 	case limit == 0:
 		limit = defaultPacketLimit
 	case limit > maxPacketLimit:
@@ -244,7 +257,7 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 	}
 	radius := req.GetRadiusKm()
 	if math.IsNaN(radius) || radius < 0 || radius > maxDeliveryRadiusKm {
-		return nil, invalidErr(fmt.Errorf("radiusKm must be between 0 and %g", maxDeliveryRadiusKm))
+		return nil, nil, nil, invalidErr(fmt.Errorf("radiusKm must be between 0 and %g", maxDeliveryRadiusKm))
 	}
 	if radius == 0 {
 		radius = defaultDeliveryRadiusKm
@@ -253,31 +266,97 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 	if p := strings.TrimSpace(req.GetPlace()); p != "" {
 		place, err = s.Store.GetPlace(ctx, p)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, notFoundErr("unknown place: %q", p)
+			return nil, nil, nil, notFoundErr("unknown place: %q", p)
 		}
 		if err != nil {
-			return nil, internalErr(ctx, err)
+			return nil, nil, nil, internalErr(ctx, err)
 		}
 	}
 	q := store.MeshPacketQuery{Kinds: kinds, Limit: limit,
 		ChecksOnly: req.GetKind() == gridv1.MeshPacketKind_RADIO_CHECK, NoChecks: req.GetKind() == gridv1.MeshPacketKind_CHANNEL_TEXT}
+	rules := s.messageRules()
+	if ch := req.GetChannel(); ch != "" {
+		// Exactly as listed: a channel's key derives from its name's bytes.
+		if !slices.Contains(rules.channels, ch) {
+			return nil, nil, nil, invalidErr(fmt.Errorf("channel must be one of the public channels this server publishes: %s", rules.listed()))
+		}
+		q.Messages, q.MessageChannels = true, []string{ch}
+	} else if req.GetHasMessage() {
+		q.Messages, q.MessageChannels = true, rules.channels
+	}
 	if b := req.GetBefore(); b != "" {
 		if q.BeforeMs, q.BeforeHash, err = parsePacketCursor(b); err != nil {
-			return nil, invalidErr(err)
+			return nil, nil, nil, invalidErr(err)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, packetTimeout)
 	defer cancel()
 	floor, err := s.Store.MeshHeardFloor(ctx)
 	if err != nil {
-		return nil, packetErr(ctx, err)
+		return nil, nil, nil, packetErr(ctx, err)
 	}
+	from, to = s.rawWindow(now, floor, from, to)
+	scope, inScope := deliveryScope(place, radius)
+	out := &gridv1.MeshPacketList{From: timestamppb.New(from.UTC()), To: timestamppb.New(to.UTC()), KeptSince: tsOrNil(floor),
+		Packets: []*gridv1.MeshPacket{}, Scope: scope}
+	if !from.Before(to) {
+		return out, nil, nil, nil
+	}
+	radios, err := s.packetRadios(ctx, now)
+	if err != nil {
+		return nil, nil, nil, packetErr(ctx, err)
+	}
+	for k, n := range radios {
+		q.Receivers = append(q.Receivers, k)
+		if place != nil && inScope(n) {
+			q.Scope = append(q.Scope, k)
+		}
+	}
+	sort.Strings(q.Receivers)
+	sort.Strings(q.Scope)
+	if place != nil && q.Scope == nil {
+		return out, nil, nil, nil // no listed radio in the place: nothing to read
+	}
+	q.From, q.To = from, to
+	page, err := s.Store.MeshPackets(ctx, q)
+	if err != nil {
+		return nil, nil, nil, packetErr(ctx, err)
+	}
+	out.Truncated, out.ScanLimited = page.More, page.ScanLimited
+	if page.More {
+		out.NextBefore = fmt.Sprintf("%d-%s", page.NextMs, page.NextHash)
+	}
+	kept := make([]store.MeshPacket, 0, len(page.Packets))
+	for _, p := range page.Packets {
+		out.Packets = append(out.Packets, packetHeader(p, radios))
+		kept = append(kept, p)
+	}
+	if err := s.packetFacts(ctx, now, rules, radios, out.Packets); err != nil {
+		return nil, nil, nil, packetErr(ctx, err)
+	}
+	if q.Messages {
+		// A message taken down since the walk read it (a takedown the
+		// maintenance tick has not applied yet) is not listed.
+		n := 0
+		for i, p := range out.Packets {
+			if p.GetMessage() != nil {
+				out.Packets[n], kept[n] = p, kept[i]
+				n++
+			}
+		}
+		out.Packets, kept = out.Packets[:n], kept[:n]
+	}
+	return out, kept, radios, nil
+}
+
+// rawWindow clamps a requested window to the raw heard record: not after
+// now, and nothing older than the prune's floor, or before anything was
+// pruned the retention itself, so no request walks back to the year 1.
+// from == to when nothing is left.
+func (s *Service) rawWindow(now, floor, from, to time.Time) (time.Time, time.Time) {
 	if to.After(now) {
 		to = now
 	}
-	// Nothing older than the raw record: the prune's floor, or before
-	// anything was pruned the retention itself, so no request walks back
-	// to the year 1.
 	oldest := now.Add(-packetRetention)
 	if s.Cfg != nil && s.Cfg.Grid.Meshcore.HeardRetention > 0 {
 		oldest = now.Add(-s.Cfg.Grid.Meshcore.HeardRetention)
@@ -291,40 +370,7 @@ func (g *GridServer) ListMeshPackets(ctx context.Context, req *gridv1.ListMeshPa
 	if to.Before(from) {
 		to = from
 	}
-	scope, inScope := deliveryScope(place, radius)
-	out := &gridv1.MeshPacketList{From: timestamppb.New(from.UTC()), To: timestamppb.New(to.UTC()), KeptSince: tsOrNil(floor),
-		Packets: []*gridv1.MeshPacket{}, Scope: scope}
-	if !from.Before(to) {
-		return out, nil
-	}
-	radios, err := s.packetRadios(ctx, now)
-	if err != nil {
-		return nil, packetErr(ctx, err)
-	}
-	for k, n := range radios {
-		q.Receivers = append(q.Receivers, k)
-		if place != nil && inScope(n) {
-			q.Scope = append(q.Scope, k)
-		}
-	}
-	sort.Strings(q.Receivers)
-	sort.Strings(q.Scope)
-	if place != nil && q.Scope == nil {
-		return out, nil // no listed radio in the place: nothing to read
-	}
-	q.From, q.To = from, to
-	page, err := s.Store.MeshPackets(ctx, q)
-	if err != nil {
-		return nil, packetErr(ctx, err)
-	}
-	out.Truncated, out.ScanLimited = page.More, page.ScanLimited
-	if page.More {
-		out.NextBefore = fmt.Sprintf("%d-%s", page.NextMs, page.NextHash)
-	}
-	for _, p := range page.Packets {
-		out.Packets = append(out.Packets, packetHeader(p, radios))
-	}
-	return out, nil
+	return from, to
 }
 
 // parsePacketCursor reads a nextBefore: "{unix ms}-{hash, or nothing}".
@@ -391,7 +437,11 @@ func (g *GridServer) GetMeshPacket(ctx context.Context, req *gridv1.GetMeshPacke
 		return nil, packetErr(ctx, err)
 	}
 
-	out := &gridv1.MeshPacketDetail{Packet: packetHeader(p, radios),
+	header := packetHeader(p, radios)
+	if err := s.packetFacts(ctx, now, s.messageRules(), radios, []*gridv1.MeshPacket{header}); err != nil {
+		return nil, packetErr(ctx, err)
+	}
+	out := &gridv1.MeshPacketDetail{Packet: header,
 		Copies: []*gridv1.MeshPacketCopy{}, NotHeard: []*gridv1.MeshPacketNode{}, Unknown: []*gridv1.MeshPacketNode{},
 		Links: []*gridv1.MeshPacketLink{}}
 	type link struct {

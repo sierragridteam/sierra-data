@@ -19,28 +19,32 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GridService_ListEvents_FullMethodName        = "/grid.v1.GridService/ListEvents"
-	GridService_GetEvent_FullMethodName          = "/grid.v1.GridService/GetEvent"
-	GridService_GetEventTimeline_FullMethodName  = "/grid.v1.GridService/GetEventTimeline"
-	GridService_GetEventSamples_FullMethodName   = "/grid.v1.GridService/GetEventSamples"
-	GridService_ListRelatedEvents_FullMethodName = "/grid.v1.GridService/ListRelatedEvents"
-	GridService_GetEventHistory_FullMethodName   = "/grid.v1.GridService/GetEventHistory"
-	GridService_ListHistory_FullMethodName       = "/grid.v1.GridService/ListHistory"
-	GridService_Search_FullMethodName            = "/grid.v1.GridService/Search"
-	GridService_ListPlaces_FullMethodName        = "/grid.v1.GridService/ListPlaces"
-	GridService_ResolvePlace_FullMethodName      = "/grid.v1.GridService/ResolvePlace"
-	GridService_GetPlace_FullMethodName          = "/grid.v1.GridService/GetPlace"
-	GridService_GetPlaceSummary_FullMethodName   = "/grid.v1.GridService/GetPlaceSummary"
-	GridService_ListScanners_FullMethodName      = "/grid.v1.GridService/ListScanners"
-	GridService_ListCameras_FullMethodName       = "/grid.v1.GridService/ListCameras"
-	GridService_GetConditions_FullMethodName     = "/grid.v1.GridService/GetConditions"
-	GridService_ListSources_FullMethodName       = "/grid.v1.GridService/ListSources"
-	GridService_GetStats_FullMethodName          = "/grid.v1.GridService/GetStats"
-	GridService_GetRoadHistory_FullMethodName    = "/grid.v1.GridService/GetRoadHistory"
-	GridService_GetMeshTelemetry_FullMethodName  = "/grid.v1.GridService/GetMeshTelemetry"
-	GridService_GetMeshDelivery_FullMethodName   = "/grid.v1.GridService/GetMeshDelivery"
-	GridService_ListMeshPackets_FullMethodName   = "/grid.v1.GridService/ListMeshPackets"
-	GridService_GetMeshPacket_FullMethodName     = "/grid.v1.GridService/GetMeshPacket"
+	GridService_ListEvents_FullMethodName         = "/grid.v1.GridService/ListEvents"
+	GridService_GetEvent_FullMethodName           = "/grid.v1.GridService/GetEvent"
+	GridService_GetEventTimeline_FullMethodName   = "/grid.v1.GridService/GetEventTimeline"
+	GridService_GetEventSamples_FullMethodName    = "/grid.v1.GridService/GetEventSamples"
+	GridService_ListRelatedEvents_FullMethodName  = "/grid.v1.GridService/ListRelatedEvents"
+	GridService_GetEventHistory_FullMethodName    = "/grid.v1.GridService/GetEventHistory"
+	GridService_ListHistory_FullMethodName        = "/grid.v1.GridService/ListHistory"
+	GridService_Search_FullMethodName             = "/grid.v1.GridService/Search"
+	GridService_ListPlaces_FullMethodName         = "/grid.v1.GridService/ListPlaces"
+	GridService_ResolvePlace_FullMethodName       = "/grid.v1.GridService/ResolvePlace"
+	GridService_GetPlace_FullMethodName           = "/grid.v1.GridService/GetPlace"
+	GridService_GetPlaceSummary_FullMethodName    = "/grid.v1.GridService/GetPlaceSummary"
+	GridService_ListScanners_FullMethodName       = "/grid.v1.GridService/ListScanners"
+	GridService_ListCameras_FullMethodName        = "/grid.v1.GridService/ListCameras"
+	GridService_GetConditions_FullMethodName      = "/grid.v1.GridService/GetConditions"
+	GridService_ListSources_FullMethodName        = "/grid.v1.GridService/ListSources"
+	GridService_GetStats_FullMethodName           = "/grid.v1.GridService/GetStats"
+	GridService_GetRoadHistory_FullMethodName     = "/grid.v1.GridService/GetRoadHistory"
+	GridService_GetMeshTelemetry_FullMethodName   = "/grid.v1.GridService/GetMeshTelemetry"
+	GridService_GetMeshDelivery_FullMethodName    = "/grid.v1.GridService/GetMeshDelivery"
+	GridService_ListMeshPackets_FullMethodName    = "/grid.v1.GridService/ListMeshPackets"
+	GridService_GetMeshPacket_FullMethodName      = "/grid.v1.GridService/GetMeshPacket"
+	GridService_GetMeshHeardFrom_FullMethodName   = "/grid.v1.GridService/GetMeshHeardFrom"
+	GridService_ListMeshMessages_FullMethodName   = "/grid.v1.GridService/ListMeshMessages"
+	GridService_GetMeshAdvertReach_FullMethodName = "/grid.v1.GridService/GetMeshAdvertReach"
+	GridService_GetMeshReachOf_FullMethodName     = "/grid.v1.GridService/GetMeshReachOf"
 )
 
 // GridServiceClient is the client API for GridService service.
@@ -412,9 +416,27 @@ type GridServiceClient interface {
 	//
 	// What an entry is: a packet's header as a radio in range receives it
 	// (its hash, kind and route), when the first gateway radio recorded it
-	// and how many did. Never its content, and never who sent it: the Grid
-	// does not hold either. A channel packet's text is encrypted to the
-	// channel and is not stored.
+	// and how many did. Its content and its sender are not held, with two
+	// exceptions, each of them something any radio in range can read: an
+	// advert says which node it announces (`sender`), and a text message on
+	// one of the listed public channels carries its text and the sender's
+	// name as typed (`message`). Every other channel packet is encrypted to
+	// a channel the gateways hold no key for, and nothing of it is stored.
+	//
+	// **What is published of a message, and what never is.** Only the text
+	// messages of the PUBLIC channels this server lists (`channels` on
+	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+	// and hashtag channels, whose keys anyone has. Never a private channel's
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
+	// the radio that sent the message. It is not verified and proves nothing
+	// about who sent it**: anyone can send under any name. The text is a
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
@@ -462,13 +484,199 @@ type GridServiceClient interface {
 	// `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
-	// **The sender is not known and is never guessed.** A path starts at the
-	// first repeater, not at the radio that sent the packet, and a copy with
-	// no hops was heard straight from a sender the record does not name.
+	// **The sender is never guessed.** A path starts at the first repeater,
+	// not at the radio that sent the packet, and a copy with no hops was
+	// heard straight from a sender the path does not name. The sender is
+	// known in one case only: an advert says which node it announces
+	// (`packet.sender`). A public channel message carries the NAME its
+	// sender typed (`packet.message.senderName`), which is not a node and
+	// is not verified.
 	//
 	// The answer for a hash that is not on record, and for one that belongs
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(ctx context.Context, in *GetMeshPacketRequest, opts ...grpc.CallOption) (*MeshPacketDetail, error)
+	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
+	// directly": for each listed radio, the key prefixes its copies of
+	// broadcast packets last came through, counted over a window of the raw
+	// record.
+	//
+	// A flooded packet carries the key prefix of every repeater that
+	// forwarded it, and the LAST one is the repeater whose transmission the
+	// radio received: a radio link that worked, in that direction, with the
+	// signal it arrived at. A copy with no hops was received from the
+	// packet's sender itself, which the Grid never knows: those are one row,
+	// `fromSender`, not a node.
+	//
+	// A row is a PREFIX, not a node. Packets carry 1, 2 or 3 bytes of a
+	// repeater's key, as the sender's firmware chose, so one repeater can
+	// appear under several rows (`e1`, `e11a`, `e11a04`), and a 1-byte row
+	// can be several repeaters taken together. `node` is set only where the
+	// packet route would name the hop: 2 bytes or more and exactly one mesh
+	// node the events route serves; otherwise `null`, with `candidates`
+	// saying how many do. A name is an inference. The rows are not merged
+	// by node: add them up yourself only where `node` is set.
+	//
+	// What is counted: copies of the kinds `GET /api/v1/mesh/packets` lists
+	// (adverts, channel text, channel data; never a packet addressed to one
+	// node), so a row names a repeater or nobody: never a sender, never a
+	// recipient. Left out: a copy routed direct that still carries a path
+	// (the route ahead of it, not where it came from), and a radio's record
+	// of a radio check it sent itself.
+	//
+	// A packet is a hash, once per radio in the window: `packets` counts the
+	// packets whose FIRST copy at the radio came by that row (the earliest;
+	// then the fewest hops), so a radio's rows add up to its `packets`;
+	// `copies` counts every copy, repeats through other repeaters included.
+	// The figures are close to what the packets route lists but not the
+	// same count: there a hash heard again more than 10 minutes later is a
+	// second packet, here it is the same one; there a hash recorded more
+	// than 1,000 times is shown in pieces (`copiesCapped`), here every
+	// record of it is counted.
+	//
+	// A row is what the radio RECEIVED. A prefix missing from a radio's rows
+	// was not heard as a last hop in the window: the node's packets may have
+	// arrived through another repeater first, or the radio was off (a radio
+	// with nothing recorded in the window is not in the answer;
+	// `GET /api/v1/mesh/delivery` says when each was listening). It says
+	// nothing about the other direction.
+	//
+	// The window is whole hours of the raw record (about 7 days,
+	// `keptSince`): `from` and `to` are moved down to the hour, so the hour
+	// in progress is not answered, and the answer's `from` and `to` say what
+	// was covered. One request reads a bounded number of records: when the
+	// radios in scope recorded more in the window, `from` is moved later and
+	// `windowShortened` says so. Each radio lists at most 50 rows, most
+	// packets first.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
+	GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error)
+	// ListMeshMessages lists the text messages heard on the public channels
+	// this server publishes, newest first, each with how far it went: which
+	// gateway radios received it and over how many hops. A conversation
+	// view of the same record `GET /api/v1/mesh/packets` lists; `hash` opens
+	// a message's packet at `GET /api/v1/mesh/packets/{hash}`.
+	//
+	// **What is published of a message, and what never is.** Only the text
+	// messages of the PUBLIC channels this server lists (`channels` on
+	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+	// and hashtag channels, whose keys anyone has. Never a private channel's
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
+	// the radio that sent the message. It is not verified and proves nothing
+	// about who sent it**: anyone can send under any name. The text is a
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
+	//
+	// **What is proved, and what is not.** The server does not take a
+	// gateway's word for a text: a gateway reports the message's decrypted
+	// plaintext, and the server seals it again with the public channel's key
+	// and keeps it only if that is the packet whose hash the record gives.
+	// So the text served is what a packet with this hash says, and the name
+	// and the time are read from the same plaintext. Three limits:
+	// (1) a channel's key is public, so this cannot show the packet was ever
+	// on the air: a gateway host can make one up, as anyone with a radio can
+	// transmit one. `corroboratedBy` is how many listed gateway radios
+	// reported the same text themselves; **a message with 1 rests on that
+	// one host** (and the hash check). (2) A packet hash is 8 bytes: two
+	// different texts with one hash can be made with about 2^32 work, and a
+	// chosen text under one of N recorded hashes with about 2^64/N. When two
+	// different texts are verified for one hash the message is withheld
+	// from every route (its packet stays listed, without `message`).
+	// (3) Hops, path, signal, times and which radio received a packet are
+	// each gateway's own report, checked by nobody.
+	//
+	// A message is listed once, where its packet was first heard: the copies
+	// of its hash from the first listed radio's up to 10 minutes after it.
+	// `receivers` are the listed radios that recorded it then, each with its
+	// first copy. A radio that is not there may not have been listening: the
+	// packet's detail says which radios were listening and have no copy, and
+	// for which nothing can be said. A message that only radios which are
+	// not listed recorded is not listed.
+	//
+	// What is NOT here: messages nobody's gateway heard, messages heard
+	// while a gateway was in use by its host (nothing is recorded then), the
+	// messages of a gateway whose host does not share messages unless
+	// another gateway heard them too, and anything older than the raw record
+	// (about 7 days, `keptSince`). So a quiet channel here is not proof of a
+	// quiet channel on the air.
+	//
+	// Paging is the packet list's: when `truncated`, pass `nextBefore` back
+	// as `before` with the same other parameters; a page can be short or
+	// empty and still `truncated` (`scanLimited`).
+	ListMeshMessages(ctx context.Context, in *ListMeshMessagesRequest, opts ...grpc.CallOption) (*MeshMessageList, error)
+	// GetMeshAdvertReach answers "which nodes are heard most widely": the mesh
+	// nodes whose adverts the listed gateway radios recorded in a window,
+	// each with how many of those radios recorded one, most radios first.
+	//
+	// An advert is how a node announces itself: it is sent in the clear and
+	// carries the node's public key and a signature, which the gateway's
+	// software checks. So, unlike a path prefix, this names the node that
+	// sent the packet, for certain. Only nodes
+	// `GET /api/v1/events?layer=MESH` serves are listed and counted.
+	//
+	// What it measures is being HEARD: that a radio recorded a node's advert
+	// says the node's signal reached it, directly (`hopsMin` 0) or through
+	// repeaters. It says nothing of the other direction, and a node that
+	// rarely adverts is counted less than it is heard. A radio only records
+	// while nobody is using its gateway, so a node missing here was not
+	// necessarily out of reach. Adverts only: no message, channel or direct,
+	// is read for this.
+	//
+	// This is not the `reach` of `GET /api/v1/mesh/delivery`, which is
+	// about SIERRA's own radio checks: whether a test message one gateway
+	// radio sent arrived at the others.
+	//
+	// The window is whole hours of the raw record, shortened when it holds
+	// more records than one request reads (`windowShortened`), as on
+	// `GET /api/v1/mesh/heard-from`.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
+	GetMeshAdvertReach(ctx context.Context, in *GetMeshAdvertReachRequest, opts ...grpc.CallOption) (*MeshAdvertReach, error)
+	// GetMeshReachOf answers "which gateway radios hear this node": for one
+	// mesh node, the listed radios that recorded its adverts in a window,
+	// how many, over how many hops (median, fewest, most) and when last.
+	//
+	// The node is named by its advert, which carries its key and signature
+	// (see `GET /api/v1/mesh/advert-reach`): this is the node itself, not a prefix
+	// that several nodes could share. A radio's `hops` figures take each
+	// advert once, by the fewest hops any copy of it took to that radio; 0
+	// is the node heard directly. A radio that is not listed did not record
+	// an advert of the node in the window: it may be out of reach, or it
+	// was not listening (`GET /api/v1/mesh/delivery` says when each was),
+	// or the node did not advert. Adverts only: no message is read for this.
+	//
+	// The window is whole hours of the raw record (default the 24 before
+	// the current hour) and is never shortened: one node's adverts are few,
+	// so this is a cheap read that does not wait behind the summaries of
+	// `GET /api/v1/mesh/advert-reach` and `/mesh/heard-from`. It counts an
+	// advert as they do: a radio's record of it inside the window, whenever
+	// the advert was first heard, so `adverts` here and there agree. At most
+	// the newest 2,000 adverts are counted (`advertsCapped`). An answer is
+	// kept about a minute per node, radios and window; a `503` with
+	// `Retry-After` is possible and rare.
+	GetMeshReachOf(ctx context.Context, in *GetMeshReachOfRequest, opts ...grpc.CallOption) (*MeshReachOf, error)
 }
 
 type gridServiceClient struct {
@@ -693,6 +901,46 @@ func (c *gridServiceClient) GetMeshPacket(ctx context.Context, in *GetMeshPacket
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MeshPacketDetail)
 	err := c.cc.Invoke(ctx, GridService_GetMeshPacket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) GetMeshHeardFrom(ctx context.Context, in *GetMeshHeardFromRequest, opts ...grpc.CallOption) (*MeshHeardFrom, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshHeardFrom)
+	err := c.cc.Invoke(ctx, GridService_GetMeshHeardFrom_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) ListMeshMessages(ctx context.Context, in *ListMeshMessagesRequest, opts ...grpc.CallOption) (*MeshMessageList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshMessageList)
+	err := c.cc.Invoke(ctx, GridService_ListMeshMessages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) GetMeshAdvertReach(ctx context.Context, in *GetMeshAdvertReachRequest, opts ...grpc.CallOption) (*MeshAdvertReach, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshAdvertReach)
+	err := c.cc.Invoke(ctx, GridService_GetMeshAdvertReach_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gridServiceClient) GetMeshReachOf(ctx context.Context, in *GetMeshReachOfRequest, opts ...grpc.CallOption) (*MeshReachOf, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MeshReachOf)
+	err := c.cc.Invoke(ctx, GridService_GetMeshReachOf_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1068,9 +1316,27 @@ type GridServiceServer interface {
 	//
 	// What an entry is: a packet's header as a radio in range receives it
 	// (its hash, kind and route), when the first gateway radio recorded it
-	// and how many did. Never its content, and never who sent it: the Grid
-	// does not hold either. A channel packet's text is encrypted to the
-	// channel and is not stored.
+	// and how many did. Its content and its sender are not held, with two
+	// exceptions, each of them something any radio in range can read: an
+	// advert says which node it announces (`sender`), and a text message on
+	// one of the listed public channels carries its text and the sender's
+	// name as typed (`message`). Every other channel packet is encrypted to
+	// a channel the gateways hold no key for, and nothing of it is stored.
+	//
+	// **What is published of a message, and what never is.** Only the text
+	// messages of the PUBLIC channels this server lists (`channels` on
+	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+	// and hashtag channels, whose keys anyone has. Never a private channel's
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
+	// the radio that sent the message. It is not verified and proves nothing
+	// about who sent it**: anyone can send under any name. The text is a
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
 	//
 	// This reads the raw record, which is kept about 7 days
 	// (`keptSince` says from when), not the hourly figures: `from` is moved
@@ -1118,13 +1384,199 @@ type GridServiceServer interface {
 	// `links` are the hops
 	// those paths show, for drawing which nodes passed the packet to which.
 	//
-	// **The sender is not known and is never guessed.** A path starts at the
-	// first repeater, not at the radio that sent the packet, and a copy with
-	// no hops was heard straight from a sender the record does not name.
+	// **The sender is never guessed.** A path starts at the first repeater,
+	// not at the radio that sent the packet, and a copy with no hops was
+	// heard straight from a sender the path does not name. The sender is
+	// known in one case only: an advert says which node it announces
+	// (`packet.sender`). A public channel message carries the NAME its
+	// sender typed (`packet.message.senderName`), which is not a node and
+	// is not verified.
 	//
 	// The answer for a hash that is not on record, and for one that belongs
 	// to a packet addressed to one node, is the same `404`.
 	GetMeshPacket(context.Context, *GetMeshPacketRequest) (*MeshPacketDetail, error)
+	// GetMeshHeardFrom answers "which nodes does each gateway radio hear
+	// directly": for each listed radio, the key prefixes its copies of
+	// broadcast packets last came through, counted over a window of the raw
+	// record.
+	//
+	// A flooded packet carries the key prefix of every repeater that
+	// forwarded it, and the LAST one is the repeater whose transmission the
+	// radio received: a radio link that worked, in that direction, with the
+	// signal it arrived at. A copy with no hops was received from the
+	// packet's sender itself, which the Grid never knows: those are one row,
+	// `fromSender`, not a node.
+	//
+	// A row is a PREFIX, not a node. Packets carry 1, 2 or 3 bytes of a
+	// repeater's key, as the sender's firmware chose, so one repeater can
+	// appear under several rows (`e1`, `e11a`, `e11a04`), and a 1-byte row
+	// can be several repeaters taken together. `node` is set only where the
+	// packet route would name the hop: 2 bytes or more and exactly one mesh
+	// node the events route serves; otherwise `null`, with `candidates`
+	// saying how many do. A name is an inference. The rows are not merged
+	// by node: add them up yourself only where `node` is set.
+	//
+	// What is counted: copies of the kinds `GET /api/v1/mesh/packets` lists
+	// (adverts, channel text, channel data; never a packet addressed to one
+	// node), so a row names a repeater or nobody: never a sender, never a
+	// recipient. Left out: a copy routed direct that still carries a path
+	// (the route ahead of it, not where it came from), and a radio's record
+	// of a radio check it sent itself.
+	//
+	// A packet is a hash, once per radio in the window: `packets` counts the
+	// packets whose FIRST copy at the radio came by that row (the earliest;
+	// then the fewest hops), so a radio's rows add up to its `packets`;
+	// `copies` counts every copy, repeats through other repeaters included.
+	// The figures are close to what the packets route lists but not the
+	// same count: there a hash heard again more than 10 minutes later is a
+	// second packet, here it is the same one; there a hash recorded more
+	// than 1,000 times is shown in pieces (`copiesCapped`), here every
+	// record of it is counted.
+	//
+	// A row is what the radio RECEIVED. A prefix missing from a radio's rows
+	// was not heard as a last hop in the window: the node's packets may have
+	// arrived through another repeater first, or the radio was off (a radio
+	// with nothing recorded in the window is not in the answer;
+	// `GET /api/v1/mesh/delivery` says when each was listening). It says
+	// nothing about the other direction.
+	//
+	// The window is whole hours of the raw record (about 7 days,
+	// `keptSince`): `from` and `to` are moved down to the hour, so the hour
+	// in progress is not answered, and the answer's `from` and `to` say what
+	// was covered. One request reads a bounded number of records: when the
+	// radios in scope recorded more in the window, `from` is moved later and
+	// `windowShortened` says so. Each radio lists at most 50 rows, most
+	// packets first.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
+	GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error)
+	// ListMeshMessages lists the text messages heard on the public channels
+	// this server publishes, newest first, each with how far it went: which
+	// gateway radios received it and over how many hops. A conversation
+	// view of the same record `GET /api/v1/mesh/packets` lists; `hash` opens
+	// a message's packet at `GET /api/v1/mesh/packets/{hash}`.
+	//
+	// **What is published of a message, and what never is.** Only the text
+	// messages of the PUBLIC channels this server lists (`channels` on
+	// `GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel
+	// and hashtag channels, whose keys anyone has. Never a private channel's
+	// messages and never a direct message: the server itself only accepts
+	// a plaintext that, sealed with a listed PUBLIC channel's key, is the
+	// packet the record is of, so nothing else can be held. **A sender name is whatever was typed into
+	// the radio that sent the message. It is not verified and proves nothing
+	// about who sent it**: anyone can send under any name. The text is a
+	// stranger's too: show both as plain text, escaped, never as markup.
+	// Characters a reader cannot see (control and format characters, among
+	// them the ones that reverse a text's direction and zero-width ones)
+	// are taken out before a message is kept; everything visible is served
+	// as it was sent.
+	//
+	// **What is proved, and what is not.** The server does not take a
+	// gateway's word for a text: a gateway reports the message's decrypted
+	// plaintext, and the server seals it again with the public channel's key
+	// and keeps it only if that is the packet whose hash the record gives.
+	// So the text served is what a packet with this hash says, and the name
+	// and the time are read from the same plaintext. Three limits:
+	// (1) a channel's key is public, so this cannot show the packet was ever
+	// on the air: a gateway host can make one up, as anyone with a radio can
+	// transmit one. `corroboratedBy` is how many listed gateway radios
+	// reported the same text themselves; **a message with 1 rests on that
+	// one host** (and the hash check). (2) A packet hash is 8 bytes: two
+	// different texts with one hash can be made with about 2^32 work, and a
+	// chosen text under one of N recorded hashes with about 2^64/N. When two
+	// different texts are verified for one hash the message is withheld
+	// from every route (its packet stays listed, without `message`).
+	// (3) Hops, path, signal, times and which radio received a packet are
+	// each gateway's own report, checked by nobody.
+	//
+	// A message is listed once, where its packet was first heard: the copies
+	// of its hash from the first listed radio's up to 10 minutes after it.
+	// `receivers` are the listed radios that recorded it then, each with its
+	// first copy. A radio that is not there may not have been listening: the
+	// packet's detail says which radios were listening and have no copy, and
+	// for which nothing can be said. A message that only radios which are
+	// not listed recorded is not listed.
+	//
+	// What is NOT here: messages nobody's gateway heard, messages heard
+	// while a gateway was in use by its host (nothing is recorded then), the
+	// messages of a gateway whose host does not share messages unless
+	// another gateway heard them too, and anything older than the raw record
+	// (about 7 days, `keptSince`). So a quiet channel here is not proof of a
+	// quiet channel on the air.
+	//
+	// Paging is the packet list's: when `truncated`, pass `nextBefore` back
+	// as `before` with the same other parameters; a page can be short or
+	// empty and still `truncated` (`scanLimited`).
+	ListMeshMessages(context.Context, *ListMeshMessagesRequest) (*MeshMessageList, error)
+	// GetMeshAdvertReach answers "which nodes are heard most widely": the mesh
+	// nodes whose adverts the listed gateway radios recorded in a window,
+	// each with how many of those radios recorded one, most radios first.
+	//
+	// An advert is how a node announces itself: it is sent in the clear and
+	// carries the node's public key and a signature, which the gateway's
+	// software checks. So, unlike a path prefix, this names the node that
+	// sent the packet, for certain. Only nodes
+	// `GET /api/v1/events?layer=MESH` serves are listed and counted.
+	//
+	// What it measures is being HEARD: that a radio recorded a node's advert
+	// says the node's signal reached it, directly (`hopsMin` 0) or through
+	// repeaters. It says nothing of the other direction, and a node that
+	// rarely adverts is counted less than it is heard. A radio only records
+	// while nobody is using its gateway, so a node missing here was not
+	// necessarily out of reach. Adverts only: no message, channel or direct,
+	// is read for this.
+	//
+	// This is not the `reach` of `GET /api/v1/mesh/delivery`, which is
+	// about SIERRA's own radio checks: whether a test message one gateway
+	// radio sent arrived at the others.
+	//
+	// The window is whole hours of the raw record, shortened when it holds
+	// more records than one request reads (`windowShortened`), as on
+	// `GET /api/v1/mesh/heard-from`.
+	//
+	// **Under load this answers 503, and answers are kept per window.** It
+	// reads every record of its window, so the server computes at most two
+	// such summaries at a time (heard-from and advert-reach together) and
+	// answers `503` with `Retry-After` to a request that would wait: wait
+	// that long and ask again. An answer is kept about a minute for the same
+	// radios and the same whole-hour window, and identical requests share
+	// one computation. So ask for the default window (leave `from` and `to`
+	// out: the 24 whole hours before the current hour), or for bounds on the
+	// hour: every client that does gets the kept answer, where each window
+	// of its own is computed afresh and is the first to be refused.
+	GetMeshAdvertReach(context.Context, *GetMeshAdvertReachRequest) (*MeshAdvertReach, error)
+	// GetMeshReachOf answers "which gateway radios hear this node": for one
+	// mesh node, the listed radios that recorded its adverts in a window,
+	// how many, over how many hops (median, fewest, most) and when last.
+	//
+	// The node is named by its advert, which carries its key and signature
+	// (see `GET /api/v1/mesh/advert-reach`): this is the node itself, not a prefix
+	// that several nodes could share. A radio's `hops` figures take each
+	// advert once, by the fewest hops any copy of it took to that radio; 0
+	// is the node heard directly. A radio that is not listed did not record
+	// an advert of the node in the window: it may be out of reach, or it
+	// was not listening (`GET /api/v1/mesh/delivery` says when each was),
+	// or the node did not advert. Adverts only: no message is read for this.
+	//
+	// The window is whole hours of the raw record (default the 24 before
+	// the current hour) and is never shortened: one node's adverts are few,
+	// so this is a cheap read that does not wait behind the summaries of
+	// `GET /api/v1/mesh/advert-reach` and `/mesh/heard-from`. It counts an
+	// advert as they do: a radio's record of it inside the window, whenever
+	// the advert was first heard, so `adverts` here and there agree. At most
+	// the newest 2,000 adverts are counted (`advertsCapped`). An answer is
+	// kept about a minute per node, radios and window; a `503` with
+	// `Retry-After` is possible and rare.
+	GetMeshReachOf(context.Context, *GetMeshReachOfRequest) (*MeshReachOf, error)
 	mustEmbedUnimplementedGridServiceServer()
 }
 
@@ -1200,6 +1652,18 @@ func (UnimplementedGridServiceServer) ListMeshPackets(context.Context, *ListMesh
 }
 func (UnimplementedGridServiceServer) GetMeshPacket(context.Context, *GetMeshPacketRequest) (*MeshPacketDetail, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMeshPacket not implemented")
+}
+func (UnimplementedGridServiceServer) GetMeshHeardFrom(context.Context, *GetMeshHeardFromRequest) (*MeshHeardFrom, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMeshHeardFrom not implemented")
+}
+func (UnimplementedGridServiceServer) ListMeshMessages(context.Context, *ListMeshMessagesRequest) (*MeshMessageList, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListMeshMessages not implemented")
+}
+func (UnimplementedGridServiceServer) GetMeshAdvertReach(context.Context, *GetMeshAdvertReachRequest) (*MeshAdvertReach, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMeshAdvertReach not implemented")
+}
+func (UnimplementedGridServiceServer) GetMeshReachOf(context.Context, *GetMeshReachOfRequest) (*MeshReachOf, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMeshReachOf not implemented")
 }
 func (UnimplementedGridServiceServer) mustEmbedUnimplementedGridServiceServer() {}
 func (UnimplementedGridServiceServer) testEmbeddedByValue()                     {}
@@ -1618,6 +2082,78 @@ func _GridService_GetMeshPacket_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GridService_GetMeshHeardFrom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMeshHeardFromRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).GetMeshHeardFrom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_GetMeshHeardFrom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).GetMeshHeardFrom(ctx, req.(*GetMeshHeardFromRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GridService_ListMeshMessages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListMeshMessagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).ListMeshMessages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_ListMeshMessages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).ListMeshMessages(ctx, req.(*ListMeshMessagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GridService_GetMeshAdvertReach_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMeshAdvertReachRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).GetMeshAdvertReach(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_GetMeshAdvertReach_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).GetMeshAdvertReach(ctx, req.(*GetMeshAdvertReachRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GridService_GetMeshReachOf_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMeshReachOfRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GridServiceServer).GetMeshReachOf(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GridService_GetMeshReachOf_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GridServiceServer).GetMeshReachOf(ctx, req.(*GetMeshReachOfRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GridService_ServiceDesc is the grpc.ServiceDesc for GridService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1712,6 +2248,22 @@ var GridService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMeshPacket",
 			Handler:    _GridService_GetMeshPacket_Handler,
+		},
+		{
+			MethodName: "GetMeshHeardFrom",
+			Handler:    _GridService_GetMeshHeardFrom_Handler,
+		},
+		{
+			MethodName: "ListMeshMessages",
+			Handler:    _GridService_ListMeshMessages_Handler,
+		},
+		{
+			MethodName: "GetMeshAdvertReach",
+			Handler:    _GridService_GetMeshAdvertReach_Handler,
+		},
+		{
+			MethodName: "GetMeshReachOf",
+			Handler:    _GridService_GetMeshReachOf_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

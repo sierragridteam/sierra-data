@@ -274,3 +274,41 @@ func TestShippedConfigKeepsRadioChecksOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"cabin"}, cc.Retry)
 }
+
+// Public channels' messages are asked for only by name, only with heard
+// records, and only names of public channels: anything else stops the
+// relay instead of being left out quietly.
+func TestRelayAsksForHeardChannelsByName(t *testing.T) {
+	on := config.MeshRelayTelemetryConfig{Heard: true, GridURL: "https://grid.example", IngestToken: "t",
+		HeardChannels: []string{"Public", "#sierrahwy4", "#sierras", "#motherlode", "#fire"}}
+	require.NoError(t, checkTelemetry(testCtx(), on))
+	cfg, err := relayConfigFrom(config.MeshRelayConfig{Telemetry: on})
+	require.NoError(t, err)
+	assert.Equal(t, on.HeardChannels, cfg.HeardChannels)
+
+	none := on
+	none.HeardChannels = nil
+	require.NoError(t, checkTelemetry(testCtx(), none))
+	cfg, err = relayConfigFrom(config.MeshRelayConfig{Telemetry: none})
+	require.NoError(t, err)
+	assert.Empty(t, cfg.HeardChannels, "the default asks for nothing")
+
+	noToken := on
+	noToken.IngestToken = ""
+	cfg, err = relayConfigFrom(config.MeshRelayConfig{Telemetry: noToken})
+	require.NoError(t, err)
+	assert.Empty(t, cfg.HeardChannels, "nothing is asked that nothing would forward")
+
+	for name, change := range map[string]func(*config.MeshRelayTelemetryConfig){
+		"a private channel's name": func(c *config.MeshRelayTelemetryConfig) { c.HeardChannels = []string{"#fire", "Family"} },
+		"a key": func(c *config.MeshRelayTelemetryConfig) {
+			c.HeardChannels = []string{"8b3387e9c5cdea6ac9e5edbaa115cd72"}
+		},
+		"the wrong case": func(c *config.MeshRelayTelemetryConfig) { c.HeardChannels = []string{"public"} },
+		"without heard":  func(c *config.MeshRelayTelemetryConfig) { c.Heard = false },
+	} {
+		c := on
+		change(&c)
+		assert.Error(t, checkTelemetry(testCtx(), c), name)
+	}
+}

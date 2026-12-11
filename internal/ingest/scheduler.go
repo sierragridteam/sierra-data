@@ -73,6 +73,14 @@ type MeshMaintenance struct {
 	// rows the tick removes: grid.meshcore.heardForget. Never the retired
 	// ones, whose history stays.
 	HeardForget []string
+	// MessageChannels are the public channels whose stored messages are
+	// kept (grid.meshcore.messageChannels): the tick deletes every message
+	// of any other channel, so an empty list keeps none.
+	// MessageForgetHashes and MessageForgetSenders are the takedowns
+	// (grid.meshcore.messageForget), deleted whatever their channel.
+	MessageChannels      []string
+	MessageForgetHashes  []string
+	MessageForgetSenders []string
 	// SierraNodes are nodes (full public keys) to count as SIERRA's in
 	// the heard packets' origin split besides the ones a monitor reads
 	// (grid.meshcore.sierraNodes; heard_origin.go).
@@ -135,8 +143,11 @@ type Scheduler struct {
 	// heardQuietSaid marks the reporters whose stream going quiet has been
 	// logged, until one accepts a report again.
 	heardQuietSaid map[string]bool
-	roadSampling   RoadSampling
-	weatherSamp    WeatherSampling
+	// heardDisputed is the count of disputed messages and advert senders
+	// last said (MeshHeardDisputed).
+	heardDisputed [2]int64
+	roadSampling  RoadSampling
+	weatherSamp   WeatherSampling
 
 	// Lifecycle (Start/Stop). stopCh asks the loops to exit between ticks;
 	// cancel aborts a tick in progress; wg counts every goroutine Start ran.
@@ -617,6 +628,38 @@ func (s *Scheduler) heardMaintenance(ctx context.Context, now time.Time) (hours 
 		logging.Infow(ctx, "Mesh maintenance: removed the heard-packet record of radios in grid.meshcore.heardForget",
 			"radios", len(s.meshMaint.HeardForget), "rawRows", raw, "hourlyRows", hourly)
 	}
+	// Messages that are not to be kept: a channel taken off the list, a
+	// takedown. Counts only: a line here never names a sender or a text.
+	if n, err := s.store.PurgeMeshMessages(ctx, s.meshMaint.MessageChannels, s.meshMaint.MessageForgetHashes, s.meshMaint.MessageForgetSenders); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: removing public channel messages that are not kept failed", "error", err)
+	} else if n > 0 {
+		logging.Infow(ctx, "Mesh maintenance: removed public channel messages of channels no longer listed or taken down "+
+			"(grid.meshcore.messageChannels, messageForget)", "messages", n,
+			"channelsKept", len(s.meshMaint.MessageChannels),
+			"takedowns", len(s.meshMaint.MessageForgetHashes)+len(s.meshMaint.MessageForgetSenders))
+	}
+	// Planner statistics for the heard tables, when they have none or
+	// none since a large change (autovacuum normally keeps them; a new or
+	// restored table, or one filled fast, has none, and the window
+	// aggregates then plan badly).
+	if tables, err := s.store.AnalyzeMeshHeard(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: analysing the heard tables failed", "error", err, "analysed", len(tables))
+	} else if len(tables) > 0 {
+		logging.Infow(ctx, "Mesh maintenance: analysed heard tables that had no current planner statistics", "tables", tables)
+	}
+	// Disputed facts: two different contents verified for one packet
+	// hash, which does not happen by accident (a hash is 8 bytes: someone
+	// made a collision). They are withheld from every route; said when the
+	// count changes, with counts only.
+	if messages, adverts, err := s.store.MeshHeardDisputed(ctx); err != nil {
+		logging.Errorw(ctx, "Mesh maintenance: counting disputed heard facts failed", "error", err)
+	} else if d := [2]int64{messages, adverts}; d != s.heardDisputed {
+		if messages+adverts > 0 {
+			logging.Warnw(ctx, "Mesh maintenance: heard facts are DISPUTED and withheld: two different contents were verified for one packet hash "+
+				"(a made collision; look at which gateways reported them)", "messages", messages, "advertSenders", adverts)
+		}
+		s.heardDisputed = d
+	}
 	// A floor ahead of the clock (a prune that ran while the clock was
 	// wrong, or rows stamped in the future) means the hours from now to the
 	// floor are not being counted. The prune caps how far it can go, but
@@ -770,7 +813,12 @@ func (s *Scheduler) heardStreamLines(now time.Time) []heardStreamLine {
 		messages, skipped := h.Messages-prev.Messages, h.Skipped-prev.Skipped
 		fields := []any{"reporter", h.ReporterID, "reports", reports, "messages", messages,
 			"records", h.Records - prev.Records, "skippedMessages", skipped,
-			"notTakenMessages", h.NotTaken - prev.NotTaken}
+			"notTakenMessages", h.NotTaken - prev.NotTaken,
+			// What records said of their payloads: proved and kept,
+			// without a proof (an older relay or bridge), refused (a
+			// proof that does not hold: a wrong or a lying bridge).
+			"facts", h.Facts - prev.Facts, "factsUnproven", h.FactsUnproven - prev.FactsUnproven,
+			"factsRefused", h.FactsRefused - prev.FactsRefused}
 		switch {
 		case reports > 0 && messages == 0 && skipped > 0:
 			// Reports arrive and are answered 202, and nothing in them is

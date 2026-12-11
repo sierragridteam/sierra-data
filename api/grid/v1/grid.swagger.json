@@ -771,6 +771,90 @@
         ]
       }
     },
+    "/api/v1/mesh/advert-reach": {
+      "get": {
+        "summary": "GetMeshAdvertReach answers \"which nodes are heard most widely\": the mesh\nnodes whose adverts the listed gateway radios recorded in a window,\neach with how many of those radios recorded one, most radios first.",
+        "description": "An advert is how a node announces itself: it is sent in the clear and\ncarries the node's public key and a signature, which the gateway's\nsoftware checks. So, unlike a path prefix, this names the node that\nsent the packet, for certain. Only nodes\n`GET /api/v1/events?layer=MESH` serves are listed and counted.\n\nWhat it measures is being HEARD: that a radio recorded a node's advert\nsays the node's signal reached it, directly (`hopsMin` 0) or through\nrepeaters. It says nothing of the other direction, and a node that\nrarely adverts is counted less than it is heard. A radio only records\nwhile nobody is using its gateway, so a node missing here was not\nnecessarily out of reach. Adverts only: no message, channel or direct,\nis read for this.\n\nThis is not the `reach` of `GET /api/v1/mesh/delivery`, which is\nabout SIERRA's own radio checks: whether a test message one gateway\nradio sent arrived at the others.\n\nThe window is whole hours of the raw record, shortened when it holds\nmore records than one request reads (`windowShortened`), as on\n`GET /api/v1/mesh/heard-from`.\n\n**Under load this answers 503, and answers are kept per window.** It\nreads every record of its window, so the server computes at most two\nsuch summaries at a time (heard-from and advert-reach together) and\nanswers `503` with `Retry-After` to a request that would wait: wait\nthat long and ask again. An answer is kept about a minute for the same\nradios and the same whole-hour window, and identical requests share\none computation. So ask for the default window (leave `from` and `to`\nout: the 24 whole hours before the current hour), or for bounds on the\nhour: every client that does gets the kept answer, where each window\nof its own is computed afresh and is the first to be refused.",
+        "operationId": "GridService_GetMeshAdvertReach",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1MeshAdvertReach"
+            }
+          },
+          "400": {
+            "description": "INVALID_ARGUMENT: `from` not before `to`, `limit` negative, or `radiusKm` outside 0 to 50.",
+            "schema": {}
+          },
+          "404": {
+            "description": "NOT_FOUND: unknown `place`.",
+            "schema": {}
+          },
+          "503": {
+            "description": "UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "description": "Window start, RFC 3339, moved down to the hour. Default: 24 hours\nbefore `to`. Moved up to `keptSince` when earlier.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "to",
+            "description": "Window end, RFC 3339, exclusive, moved down to the hour. Default: the\nstart of the current hour.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "place",
+            "description": "Optional place slug or id: only the radios of the place count (chosen\nas on `GET /api/v1/mesh/delivery`, see `scope`).",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "name": "radiusKm",
+            "description": "For a `place` that is a point (a town): how far from it, in kilometres,\na radio may be. Default 10, at most 50.",
+            "in": "query",
+            "required": false,
+            "type": "number",
+            "format": "double",
+            "x-example": 10
+          },
+          {
+            "name": "limit",
+            "description": "Most nodes to list. Default 100, at most 500 (more is read as 500).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32",
+            "x-example": 100
+          }
+        ],
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
     "/api/v1/mesh/delivery": {
       "get": {
         "summary": "How much of what the mesh's other gateway radios hear each one hears.",
@@ -853,10 +937,180 @@
         ]
       }
     },
+    "/api/v1/mesh/heard-from": {
+      "get": {
+        "summary": "GetMeshHeardFrom answers \"which nodes does each gateway radio hear\ndirectly\": for each listed radio, the key prefixes its copies of\nbroadcast packets last came through, counted over a window of the raw\nrecord.",
+        "description": "A flooded packet carries the key prefix of every repeater that\nforwarded it, and the LAST one is the repeater whose transmission the\nradio received: a radio link that worked, in that direction, with the\nsignal it arrived at. A copy with no hops was received from the\npacket's sender itself, which the Grid never knows: those are one row,\n`fromSender`, not a node.\n\nA row is a PREFIX, not a node. Packets carry 1, 2 or 3 bytes of a\nrepeater's key, as the sender's firmware chose, so one repeater can\nappear under several rows (`e1`, `e11a`, `e11a04`), and a 1-byte row\ncan be several repeaters taken together. `node` is set only where the\npacket route would name the hop: 2 bytes or more and exactly one mesh\nnode the events route serves; otherwise `null`, with `candidates`\nsaying how many do. A name is an inference. The rows are not merged\nby node: add them up yourself only where `node` is set.\n\nWhat is counted: copies of the kinds `GET /api/v1/mesh/packets` lists\n(adverts, channel text, channel data; never a packet addressed to one\nnode), so a row names a repeater or nobody: never a sender, never a\nrecipient. Left out: a copy routed direct that still carries a path\n(the route ahead of it, not where it came from), and a radio's record\nof a radio check it sent itself.\n\nA packet is a hash, once per radio in the window: `packets` counts the\npackets whose FIRST copy at the radio came by that row (the earliest;\nthen the fewest hops), so a radio's rows add up to its `packets`;\n`copies` counts every copy, repeats through other repeaters included.\nThe figures are close to what the packets route lists but not the\nsame count: there a hash heard again more than 10 minutes later is a\nsecond packet, here it is the same one; there a hash recorded more\nthan 1,000 times is shown in pieces (`copiesCapped`), here every\nrecord of it is counted.\n\nA row is what the radio RECEIVED. A prefix missing from a radio's rows\nwas not heard as a last hop in the window: the node's packets may have\narrived through another repeater first, or the radio was off (a radio\nwith nothing recorded in the window is not in the answer;\n`GET /api/v1/mesh/delivery` says when each was listening). It says\nnothing about the other direction.\n\nThe window is whole hours of the raw record (about 7 days,\n`keptSince`): `from` and `to` are moved down to the hour, so the hour\nin progress is not answered, and the answer's `from` and `to` say what\nwas covered. One request reads a bounded number of records: when the\nradios in scope recorded more in the window, `from` is moved later and\n`windowShortened` says so. Each radio lists at most 50 rows, most\npackets first.\n\n**Under load this answers 503, and answers are kept per window.** It\nreads every record of its window, so the server computes at most two\nsuch summaries at a time (heard-from and advert-reach together) and\nanswers `503` with `Retry-After` to a request that would wait: wait\nthat long and ask again. An answer is kept about a minute for the same\nradios and the same whole-hour window, and identical requests share\none computation. So ask for the default window (leave `from` and `to`\nout: the 24 whole hours before the current hour), or for bounds on the\nhour: every client that does gets the kept answer, where each window\nof its own is computed afresh and is the first to be refused.",
+        "operationId": "GridService_GetMeshHeardFrom",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1MeshHeardFrom"
+            }
+          },
+          "400": {
+            "description": "INVALID_ARGUMENT: `from` not before `to`, or `radiusKm` outside 0 to 50.",
+            "schema": {}
+          },
+          "404": {
+            "description": "NOT_FOUND: unknown `place`.",
+            "schema": {}
+          },
+          "503": {
+            "description": "UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "description": "Window start, RFC 3339, moved down to the hour. Default: 24 hours\nbefore `to`. Moved up to `keptSince` when earlier.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "to",
+            "description": "Window end, RFC 3339, exclusive, moved down to the hour. Default: the\nstart of the current hour.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "place",
+            "description": "Optional place slug or id: only the radios of the place (chosen as on\n`GET /api/v1/mesh/delivery`, see `scope`).",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "name": "radiusKm",
+            "description": "For a `place` that is a point (a town): how far from it, in kilometres,\na radio may be. Default 10, at most 50.",
+            "in": "query",
+            "required": false,
+            "type": "number",
+            "format": "double",
+            "x-example": 10
+          }
+        ],
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
+    "/api/v1/mesh/messages": {
+      "get": {
+        "summary": "ListMeshMessages lists the text messages heard on the public channels\nthis server publishes, newest first, each with how far it went: which\ngateway radios received it and over how many hops. A conversation\nview of the same record `GET /api/v1/mesh/packets` lists; `hash` opens\na message's packet at `GET /api/v1/mesh/packets/{hash}`.",
+        "description": "**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the server itself only accepts\na plaintext that, sealed with a listed PUBLIC channel's key, is the\npacket the record is of, so nothing else can be held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\n**What is proved, and what is not.** The server does not take a\ngateway's word for a text: a gateway reports the message's decrypted\nplaintext, and the server seals it again with the public channel's key\nand keeps it only if that is the packet whose hash the record gives.\nSo the text served is what a packet with this hash says, and the name\nand the time are read from the same plaintext. Three limits:\n(1) a channel's key is public, so this cannot show the packet was ever\non the air: a gateway host can make one up, as anyone with a radio can\ntransmit one. `corroboratedBy` is how many listed gateway radios\nreported the same text themselves; **a message with 1 rests on that\none host** (and the hash check). (2) A packet hash is 8 bytes: two\ndifferent texts with one hash can be made with about 2^32 work, and a\nchosen text under one of N recorded hashes with about 2^64/N. When two\ndifferent texts are verified for one hash the message is withheld\nfrom every route (its packet stays listed, without `message`).\n(3) Hops, path, signal, times and which radio received a packet are\neach gateway's own report, checked by nobody.\n\nA message is listed once, where its packet was first heard: the copies\nof its hash from the first listed radio's up to 10 minutes after it.\n`receivers` are the listed radios that recorded it then, each with its\nfirst copy. A radio that is not there may not have been listening: the\npacket's detail says which radios were listening and have no copy, and\nfor which nothing can be said. A message that only radios which are\nnot listed recorded is not listed.\n\nWhat is NOT here: messages nobody's gateway heard, messages heard\nwhile a gateway was in use by its host (nothing is recorded then), the\nmessages of a gateway whose host does not share messages unless\nanother gateway heard them too, and anything older than the raw record\n(about 7 days, `keptSince`). So a quiet channel here is not proof of a\nquiet channel on the air.\n\nPaging is the packet list's: when `truncated`, pass `nextBefore` back\nas `before` with the same other parameters; a page can be short or\nempty and still `truncated` (`scanLimited`).",
+        "operationId": "GridService_ListMeshMessages",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1MeshMessageList"
+            }
+          },
+          "400": {
+            "description": "INVALID_ARGUMENT: `from` not before `to`; `limit` negative; `before` not a `nextBefore` value; `radiusKm` outside 0 to 50; or `channel` not one of the public channels this server publishes.",
+            "schema": {}
+          },
+          "404": {
+            "description": "NOT_FOUND: unknown `place`.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the list took longer than the route allows (5 seconds). Ask for a shorter window.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "from",
+            "description": "Window start, RFC 3339. Default: 24 hours before `to`. Moved up to\n`keptSince` when earlier.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "to",
+            "description": "Window end, RFC 3339, exclusive. Default: now.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "place",
+            "description": "Optional place slug or id: only messages a radio of the place recorded\n(chosen as on `GET /api/v1/mesh/delivery`, see `scope`). A message's\n`receivers` still lists every listed radio that recorded it.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "ebbetts-pass"
+          },
+          {
+            "name": "radiusKm",
+            "description": "For a `place` that is a point (a town): how far from it, in kilometres,\na radio may be. Default 10, at most 50.",
+            "in": "query",
+            "required": false,
+            "type": "number",
+            "format": "double",
+            "x-example": 10
+          },
+          {
+            "name": "channel",
+            "description": "Optional: only this channel, by its name in `channels` (`Public`,\n`#fire`; in a URL write `%23fire`). Default: every published channel.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "#fire"
+          },
+          {
+            "name": "limit",
+            "description": "Most messages to return. Default 100, at most 500 (more is read as 500).",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32",
+            "x-example": 100
+          },
+          {
+            "name": "before",
+            "description": "Continue a list: the `nextBefore` of the page before, with the same\nother parameters.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
     "/api/v1/mesh/packets": {
       "get": {
         "summary": "ListMeshPackets lists single packets SIERRA's gateway radios recorded,\nnewest first: a diagnostic for seeing how far one broadcast went. Follow\na `hash` to `GET /api/v1/mesh/packets/{hash}` for each radio's copy.",
-        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Never its content, and never who sent it: the Grid\ndoes not hold either. A channel packet's text is encrypted to the\nchannel and is not stored.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded from\nthe first up to 10 minutes after it (the bound `reach` uses for a radio\ncheck being heard); the same hash heard again after that is another\nentry. A radio check is one entry: the copies from 2 seconds before its\nsend to 10 minutes after, without the sending radio's own. So a\nbroadcast sent again with the SAME hash within 10 minutes (a retry the\nfirmware does not re-stamp) reads as one packet with late copies, not\nas two.\n\nPaging: when `truncated`, pass `nextBefore` back as `before` with the\nsame other parameters. One request reads a bounded number of records,\nso a page can hold fewer than `limit` entries, or none, and still be\n`truncated` (`scanLimited` says so): keep following `nextBefore`.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
+        "description": "Only broadcasts are listed: adverts and channel packets. **A packet\naddressed to one node is never listed here or returned by hash**: a\ndirect message, a request or its response, an acknowledgement, a\nreturned path, a trace. Those are counted in\n`GET /api/v1/mesh/delivery` and nowhere shown one by one.\n\nWhat an entry is: a packet's header as a radio in range receives it\n(its hash, kind and route), when the first gateway radio recorded it\nand how many did. Its content and its sender are not held, with two\nexceptions, each of them something any radio in range can read: an\nadvert says which node it announces (`sender`), and a text message on\none of the listed public channels carries its text and the sender's\nname as typed (`message`). Every other channel packet is encrypted to\na channel the gateways hold no key for, and nothing of it is stored.\n\n**What is published of a message, and what never is.** Only the text\nmessages of the PUBLIC channels this server lists (`channels` on\n`GET /api/v1/mesh/messages`): the firmware's built-in `Public` channel\nand hashtag channels, whose keys anyone has. Never a private channel's\nmessages and never a direct message: the server itself only accepts\na plaintext that, sealed with a listed PUBLIC channel's key, is the\npacket the record is of, so nothing else can be held. **A sender name is whatever was typed into\nthe radio that sent the message. It is not verified and proves nothing\nabout who sent it**: anyone can send under any name. The text is a\nstranger's too: show both as plain text, escaped, never as markup.\nCharacters a reader cannot see (control and format characters, among\nthem the ones that reverse a text's direction and zero-width ones)\nare taken out before a message is kept; everything visible is served\nas it was sent.\n\nThis reads the raw record, which is kept about 7 days\n(`keptSince` says from when), not the hourly figures: `from` is moved\nup to `keptSince`, and the newest entries can still gain receivers as\nlate records arrive. A packet is the copies of one hash recorded from\nthe first up to 10 minutes after it (the bound `reach` uses for a radio\ncheck being heard); the same hash heard again after that is another\nentry. A radio check is one entry: the copies from 2 seconds before its\nsend to 10 minutes after, without the sending radio's own. So a\nbroadcast sent again with the SAME hash within 10 minutes (a retry the\nfirmware does not re-stamp) reads as one packet with late copies, not\nas two.\n\nPaging: when `truncated`, pass `nextBefore` back as `before` with the\nsame other parameters. One request reads a bounded number of records,\nso a page can hold fewer than `limit` entries, or none, and still be\n`truncated` (`scanLimited` says so): keep following `nextBefore`.\n\nOnly listed radios count (as on `GET /api/v1/mesh/delivery`: a mesh\nnode the Grid holds, not retired, not asked to be left out), and a\npacket only such radios did not record is not listed.",
         "operationId": "GridService_ListMeshPackets",
         "responses": {
           "200": {
@@ -866,7 +1120,7 @@
             }
           },
           "400": {
-            "description": "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; or `radiusKm` outside 0 to 50.",
+            "description": "INVALID_ARGUMENT: `from` not before `to`; `kind` not one of ADVERT, CHANNEL_TEXT, CHANNEL_DATA, RADIO_CHECK; `limit` negative; `before` not a `nextBefore` value; `radiusKm` outside 0 to 50; or `channel` not one of the public channels this server publishes.",
             "schema": {}
           },
           "404": {
@@ -949,6 +1203,21 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "channel",
+            "description": "Optional: only text messages heard on this public channel, by its name\nas `GET /api/v1/mesh/messages` lists it in `channels` (`Public`,\n`#fire`; in a URL write `%23fire`). Implies `hasMessage`.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "#fire"
+          },
+          {
+            "name": "hasMessage",
+            "description": "Optional: only packets that carry a published message (`message` is\nset). Each is listed where its hash was first heard; the same hash\nheard again more than 10 minutes later is not listed a second time\nunder this filter.",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
           }
         ],
         "tags": [
@@ -959,7 +1228,7 @@
     "/api/v1/mesh/packets/{hash}": {
       "get": {
         "summary": "GetMeshPacket returns one broadcast packet and what each gateway radio\nrecorded of it: which radios received it, over how many hops and along\nwhich path, which were listening and did not, and for which nothing can\nbe said.",
-        "description": "`copies` is one entry per radio that received it, at any time in the\n10 minutes from the first copy: a copy that arrives minutes later,\nthrough a slow repeater, is the packet arriving `late`, not another\npacket and not a miss. `notHeard` are radios with no copy in those 10\nminutes whose record covers the minute from the first copy whole: they\nwere listening and did not receive it. That is the rule `reach` applies\nto a radio check, with the same bounds. `unknown` are radios that were\nnot listening then, or whose record of that minute is incomplete:\n**never read `unknown` as missed**.\n\nA `path` lists the repeaters a copy came through, first repeater first,\neach as the key prefix the packet carries (1 to 3 bytes). A prefix is\nnamed as a node only when exactly one known repeater carries it and it\nis at least 2 bytes; otherwise `candidates` says how many known nodes\nshare it, counted over the mesh nodes `GET /api/v1/events?layer=MESH`\nserves. A name is an inference: a repeater the Grid has never\ncatalogued, or has retired, can share a prefix with one it lists.\n`links` are the hops\nthose paths show, for drawing which nodes passed the packet to which.\n\n**The sender is not known and is never guessed.** A path starts at the\nfirst repeater, not at the radio that sent the packet, and a copy with\nno hops was heard straight from a sender the record does not name.\n\nThe answer for a hash that is not on record, and for one that belongs\nto a packet addressed to one node, is the same `404`.",
+        "description": "`copies` is one entry per radio that received it, at any time in the\n10 minutes from the first copy: a copy that arrives minutes later,\nthrough a slow repeater, is the packet arriving `late`, not another\npacket and not a miss. `notHeard` are radios with no copy in those 10\nminutes whose record covers the minute from the first copy whole: they\nwere listening and did not receive it. That is the rule `reach` applies\nto a radio check, with the same bounds. `unknown` are radios that were\nnot listening then, or whose record of that minute is incomplete:\n**never read `unknown` as missed**.\n\nA `path` lists the repeaters a copy came through, first repeater first,\neach as the key prefix the packet carries (1 to 3 bytes). A prefix is\nnamed as a node only when exactly one known repeater carries it and it\nis at least 2 bytes; otherwise `candidates` says how many known nodes\nshare it, counted over the mesh nodes `GET /api/v1/events?layer=MESH`\nserves. A name is an inference: a repeater the Grid has never\ncatalogued, or has retired, can share a prefix with one it lists.\n`links` are the hops\nthose paths show, for drawing which nodes passed the packet to which.\n\n**The sender is never guessed.** A path starts at the first repeater,\nnot at the radio that sent the packet, and a copy with no hops was\nheard straight from a sender the path does not name. The sender is\nknown in one case only: an advert says which node it announces\n(`packet.sender`). A public channel message carries the NAME its\nsender typed (`packet.message.senderName`), which is not a node and\nis not verified.\n\nThe answer for a hash that is not on record, and for one that belongs\nto a packet addressed to one node, is the same `404`.",
         "operationId": "GridService_GetMeshPacket",
         "responses": {
           "200": {
@@ -994,6 +1263,72 @@
           {
             "name": "at",
             "description": "Optional: the `firstHeardAt` of the packet wanted, when the hash was\nheard more than once (any time within the 10 minutes after it works).\nDefault: the newest.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          }
+        ],
+        "tags": [
+          "Mesh"
+        ]
+      }
+    },
+    "/api/v1/mesh/reach-of": {
+      "get": {
+        "summary": "GetMeshReachOf answers \"which gateway radios hear this node\": for one\nmesh node, the listed radios that recorded its adverts in a window,\nhow many, over how many hops (median, fewest, most) and when last.",
+        "description": "The node is named by its advert, which carries its key and signature\n(see `GET /api/v1/mesh/advert-reach`): this is the node itself, not a prefix\nthat several nodes could share. A radio's `hops` figures take each\nadvert once, by the fewest hops any copy of it took to that radio; 0\nis the node heard directly. A radio that is not listed did not record\nan advert of the node in the window: it may be out of reach, or it\nwas not listening (`GET /api/v1/mesh/delivery` says when each was),\nor the node did not advert. Adverts only: no message is read for this.\n\nThe window is whole hours of the raw record (default the 24 before\nthe current hour) and is never shortened: one node's adverts are few,\nso this is a cheap read that does not wait behind the summaries of\n`GET /api/v1/mesh/advert-reach` and `/mesh/heard-from`. It counts an\nadvert as they do: a radio's record of it inside the window, whenever\nthe advert was first heard, so `adverts` here and there agree. At most\nthe newest 2,000 adverts are counted (`advertsCapped`). An answer is\nkept about a minute per node, radios and window; a `503` with\n`Retry-After` is possible and rare.",
+        "operationId": "GridService_GetMeshReachOf",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1MeshReachOf"
+            }
+          },
+          "400": {
+            "description": "INVALID_ARGUMENT: `node` missing or not a node id or 64-character key, or `from` not before `to`.",
+            "schema": {}
+          },
+          "404": {
+            "description": "NOT_FOUND: no mesh node with that key is served by `GET /api/v1/events?layer=MESH`.",
+            "schema": {}
+          },
+          "503": {
+            "description": "UNAVAILABLE: as many summaries as the server computes at once are already running. The `Retry-After` header says how many seconds to wait. Asking for the default window makes this rare: its answer is kept about a minute and shared.",
+            "schema": {}
+          },
+          "504": {
+            "description": "DEADLINE_EXCEEDED: the read took longer than the route allows (5 seconds). Ask for a shorter window.",
+            "schema": {}
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "node",
+            "description": "The node: its event id (`meshcore:{public key}`) or its 64-character\npublic key.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "x-example": "meshcore:a30081749739257489c372a0183f5f7cfd1705eb1dc4441ae11dd30533927c71"
+          },
+          {
+            "name": "from",
+            "description": "Window start, RFC 3339, moved down to the hour. Default: 24 hours\nbefore `to`. Moved up to `keptSince` when earlier.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "to",
+            "description": "Window end, RFC 3339, exclusive, moved down to the hour. Default: the\nstart of the current hour.",
             "in": "query",
             "required": false,
             "type": "string",
@@ -3139,6 +3474,95 @@
       },
       "description": "MeshAdminTelemetry is one reading taken from a node's own admin interface by an\noperator-run monitor. It is the node's self-reported view, which is why it\nsits beside rather than replaces the gateway-reported `snr`/`rssi`: those are\nwhat a distant listener heard, these are what the node measured.\n\nGauges are nullable: `null` means the monitor could not read it, which is not\nthe same as 0 (a 0% battery and an unknown battery must not render alike).\nCounters are plain, count since the node's last boot (they reset at a\nreboot), and are 64-bit, so they arrive as JSON STRINGS."
     },
+    "v1MeshAdvertReach": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of what the answer covers: a whole hour, later than asked when\n`windowShortened`."
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of what the answer covers, exclusive: a whole hour."
+        },
+        "keptSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The raw record is held from here on. `null` while nothing has been\nremoved yet."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1MeshDeliveryScope",
+          "description": "How radios were chosen for `place`."
+        },
+        "radiosAsked": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many listed radios were asked about (the ones in scope). A node's\n`radios` is out of this many, of which some may not have listened."
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshAdvertReachNode"
+          },
+          "description": "Most radios first, then most adverts."
+        },
+        "totalNodes": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many nodes there are in all; `truncated` when more than listed."
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "windowShortened": {
+          "type": "boolean",
+          "description": "`true` when `from` was moved later to keep the read bounded."
+        }
+      },
+      "description": "MeshAdvertReach is the mesh nodes whose adverts the gateway radios recorded.",
+      "required": [
+        "from",
+        "to",
+        "scope"
+      ]
+    },
+    "v1MeshAdvertReachNode": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The node its adverts announce."
+        },
+        "radios": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of the radios asked about recorded an advert of it."
+        },
+        "adverts": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its distinct adverts those radios recorded."
+        },
+        "hopsMin": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The fewest repeaters any recorded copy had come through, to any radio:\n0 means some gateway radio hears the node directly. `null` when no\ncopy said how far it came."
+        },
+        "lastHeardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The latest record of one of its adverts."
+        }
+      },
+      "description": "MeshAdvertReachNode is one node and how widely its adverts were recorded.",
+      "required": [
+        "node",
+        "lastHeardAt"
+      ]
+    },
     "v1MeshDelivery": {
       "type": "object",
       "properties": {
@@ -3692,6 +4116,295 @@
       },
       "description": "MeshDetail is the MESH detail block, for one MeshCore radio node, keyed by its\nEd25519 public key.\n\nIdentity, location and reachability changes write a revision. The volatile\nsignal readings in `telemetry` change constantly without one.\n"
     },
+    "v1MeshHeardFrom": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of what the answer covers, a whole hour: the requested start\nmoved down to the hour, or later, to where the raw record starts\n(`keptSince`) or to what one request reads (`windowShortened`)."
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of what the answer covers, exclusive, a whole hour: never later\nthan the start of the current hour."
+        },
+        "keptSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The raw record is held from here on (about 7 days back). `null` while\nnothing has been removed yet."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1MeshDeliveryScope",
+          "description": "How radios were chosen for `place`."
+        },
+        "radios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshHeardFromRadio"
+          },
+          "description": "The radios in scope that recorded at least one counted copy in the\nwindow, most packets first. A listed radio that is absent recorded\nnone: that is not \"hears nobody\", it may not have been listening."
+        },
+        "windowShortened": {
+          "type": "boolean",
+          "description": "`true` when `from` was moved later because the radios in scope\nrecorded more in the window asked for than one request reads (whole\nhours are dropped from the old end). Ask for a place, or page the\nwindow with `to`."
+        }
+      },
+      "description": "MeshHeardFrom is, per gateway radio, the key prefixes it received\nbroadcast packets by.",
+      "required": [
+        "from",
+        "to",
+        "scope"
+      ]
+    },
+    "v1MeshHeardFromRadio": {
+      "type": "object",
+      "properties": {
+        "radio": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The receiving radio."
+        },
+        "packets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Distinct packets it recorded in the window, over every row (the ones\npast the 50 listed too): the sum of the rows' `packets`."
+        },
+        "copies": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every counted copy it recorded: the sum of the rows' `copies`."
+        },
+        "rows": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many rows there are in all: distinct prefixes, plus one for\n`fromSender`. Not a number of nodes: one node can be several prefixes\nand a 1-byte prefix several nodes."
+        },
+        "heardFrom": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshHeardFromRow"
+          },
+          "description": "Most `packets` first, then most `copies`, then by prefix; at most 50."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "`true` when there were more than 50 rows: the rest are in the totals\nonly."
+        }
+      },
+      "description": "MeshHeardFromRadio is one gateway radio's summary.",
+      "required": [
+        "radio"
+      ]
+    },
+    "v1MeshHeardFromRow": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "example": "e11a",
+          "description": "The key prefix the copies carry as their last hop: 2, 4 or 6 hex\ncharacters (1, 2 or 3 bytes). Empty on the `fromSender` row. The same\nrepeater appears under another row when other packets carried more or\nfewer bytes of its key."
+        },
+        "node": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The repeater, when the prefix is 2 bytes or more and exactly one mesh\nnode the events route serves carries it: an inference. `null`\notherwise, and always on a 1-byte prefix, whose row can hold the\ncopies of several repeaters."
+        },
+        "candidates": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many mesh nodes the events route serves carry the prefix: 0 when\nnone does, 2 or more when it is ambiguous. 0 on the `fromSender` row."
+        },
+        "fromSender": {
+          "type": "boolean",
+          "description": "`true` on the one row for copies that had come through no repeater:\nreceived from whoever sent each packet. Not one node: the senders are\nnot known and are not told apart."
+        },
+        "packets": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Distinct packets whose first copy at this radio (the earliest, then\nthe fewest hops) came by this row."
+        },
+        "copies": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every copy that came by it, later repeats of a packet included."
+        },
+        "snrMedian": {
+          "type": "number",
+          "format": "double",
+          "example": 11.9,
+          "description": "Median signal-to-noise ratio of those copies, dB."
+        },
+        "rssiMedian": {
+          "type": "number",
+          "format": "double",
+          "example": -71,
+          "description": "Median received signal strength of those copies, dBm."
+        },
+        "lastHeardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The latest of those copies."
+        }
+      },
+      "description": "MeshHeardFromRow is one key prefix a radio received copies by (the last\nhop on their path), or the packets' own senders taken together. A\nprefix, not a node: see `GET /api/v1/mesh/heard-from`.",
+      "required": [
+        "lastHeardAt"
+      ]
+    },
+    "v1MeshMessage": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "example": "d8a02454762c254b",
+          "description": "The packet's hash: `GET /api/v1/mesh/packets/{hash}` (with\n`firstHeardAt` as `at`) gives every radio's copy and path."
+        },
+        "firstHeardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the first listed radio recorded it, by the relay's clock."
+        },
+        "channel": {
+          "type": "string",
+          "example": "#fire",
+          "description": "The public channel's name."
+        },
+        "senderName": {
+          "type": "string",
+          "example": "Ridge 2",
+          "description": "The sender's name AS WRITTEN in the message. Not verified."
+        },
+        "text": {
+          "type": "string",
+          "example": "smoke seen to the north",
+          "description": "The message's text."
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The time the message itself gives, by its sender's clock, which can be\nwrong by any amount."
+        },
+        "receivers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshMessageReceiver"
+          },
+          "description": "The listed radios that recorded it within 10 minutes of the first,\nfirst to hear it first; each radio once, by its first copy. Never\nempty."
+        },
+        "maxHops": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The most repeaters any recorded copy had come through; `null` when it\nwas not flooded. How far it is KNOWN to have gone."
+        },
+        "firstHops": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The repeaters the first recorded copy had come through; `null` when\nthat copy was not flooded."
+        },
+        "copiesCapped": {
+          "type": "boolean",
+          "description": "`true` when the hash has more records than one request reads:\n`receivers` then describes the first 1,000 records of ten minutes."
+        },
+        "corroboratedBy": {
+          "type": "integer",
+          "format": "int32",
+          "example": 2,
+          "description": "How many of the LISTED gateway radios reported this exact text\nthemselves: each one's own record carried the identical plaintext,\nwhich the server checked against the packet's hash. It is not\n`receivers`: `receivers` counts the radios with a copy of the packet\n(its hash), which confirms that a packet was received and says nothing\nof its wording; a radio whose host does not share messages records\nthe packet without its text. **1 means the text rests on one gateway\nhost** (and the hash check). **It can be 0** while the message is\nserved: every radio that reported the text is no longer listed or its\nrecord was removed, and the text then rests on a report the answer\ncannot name. Not a count of people who saw the message."
+        }
+      },
+      "description": "MeshMessage is one text message heard on a public channel, with which\ngateway radios received it.\n\n**`senderName` and `text` are what a stranger typed into a radio.** The\nname is not verified and proves nothing about who sent the message. Show\nboth as plain text, escaped, never as markup.",
+      "required": [
+        "firstHeardAt",
+        "sentAt"
+      ]
+    },
+    "v1MeshMessageList": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of what the answer covers (see `MeshPacketList.from`)."
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of what the answer covers, exclusive; never later than now."
+        },
+        "keptSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The raw record is held from here on (about 7 days back). `null` while\nnothing has been removed yet."
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The public channels whose messages this server publishes, by name.\nEmpty: none, and `messages` is always empty. Messages of any other\nchannel, private channels and direct messages are never held: only a\nplaintext that verifies under one of these channels' keys is kept."
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshMessage"
+          },
+          "description": "Newest first, by `firstHeardAt`, then by `hash`."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "`true` when the window holds more after these: ask again with `before`\nset to `nextBefore`."
+        },
+        "scope": {
+          "$ref": "#/definitions/v1MeshDeliveryScope",
+          "description": "How radios were chosen for `place`."
+        },
+        "nextBefore": {
+          "type": "string",
+          "description": "When `truncated`: the `before` of the next page. Opaque."
+        },
+        "scanLimited": {
+          "type": "boolean",
+          "description": "`true` when the page was cut because the request had read as many\nrecords as one request may: `messages` can then be short or empty.\nNothing is lost: follow `nextBefore`."
+        }
+      },
+      "description": "MeshMessageList is a page of public channel messages, newest first.",
+      "required": [
+        "from",
+        "to",
+        "scope"
+      ]
+    },
+    "v1MeshMessageReceiver": {
+      "type": "object",
+      "properties": {
+        "radio": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The radio."
+        },
+        "heardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it recorded its first copy."
+        },
+        "hops": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many repeaters that copy had come through; 0 is straight from the\nsender. `null` when the copy was not flooded."
+        },
+        "late": {
+          "type": "boolean",
+          "description": "`true` when that copy came more than 60 seconds after the message was\nfirst heard: it arrived, late."
+        }
+      },
+      "description": "MeshMessageReceiver is one gateway radio's first copy of a message.",
+      "required": [
+        "radio",
+        "heardAt"
+      ]
+    },
     "v1MeshPacket": {
       "type": "object",
       "properties": {
@@ -3732,9 +4445,22 @@
         "copiesCapped": {
           "type": "boolean",
           "description": "`true` when this hash has more records than one request reads (1,000:\none packet repeated over and over, which a flood does not do). The\nentry is then cut from the newest 1,000 up to its place in the list:\n`firstHeardAt`, `receivers` and `maxHops`, and on the detail `copies`\nand `links`, describe those records only, and the entry can differ\nfrom one page to the next."
+        },
+        "firstHops": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many repeaters the packet's FIRST recorded copy had come through:\nthe `hops` of the first entry of the detail's `copies`. `null` when\nthat copy was not flooded. Not `maxHops`: this is one copy, the\nearliest, and another radio's copy can have come further. When two\nradios recorded it in the same millisecond the first is the copy with\nthe fewest hops, then the radio with the lowest key, in the list and\nin the detail alike."
+        },
+        "message": {
+          "$ref": "#/definitions/v1MeshPacketMessage",
+          "description": "For a text message heard on one of the public channels this server\npublishes: what it says. `null` for every other packet, including a\nchannel text packet of any other channel (its text is not held) and\none no gateway reported the text of."
+        },
+        "sender": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "For an `ADVERT`: the node it announces, when that is a mesh node\n`GET /api/v1/events?layer=MESH` serves. The advert carries the node's\nkey and signature, which the gateway's software checked. `null` for\nevery other kind, for an advert of a node the Grid does not serve,\nand for one no gateway reported the key of."
         }
       },
-      "description": "MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:\nits header, never its content or its sender.",
+      "description": "MeshPacket is one broadcast packet as SIERRA's gateway radios recorded it:\nits header, and of its content only what `sender` and `message` say.",
       "required": [
         "firstHeardAt"
       ]
@@ -3826,7 +4552,7 @@
             "type": "object",
             "$ref": "#/definitions/v1MeshPacketCopy"
           },
-          "description": "One entry per listed radio that recorded it, earliest first."
+          "description": "One entry per listed radio that recorded it, earliest first; in the\nsame millisecond, fewest hops first, then the lower radio key."
         },
         "notHeard": {
           "type": "array",
@@ -3971,6 +4697,41 @@
         "scope"
       ]
     },
+    "v1MeshPacketMessage": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "example": "#fire",
+          "description": "The public channel's name: `Public` or a hashtag name."
+        },
+        "senderName": {
+          "type": "string",
+          "example": "Ridge 2",
+          "description": "The sender's name AS WRITTEN in the message. Not verified."
+        },
+        "text": {
+          "type": "string",
+          "example": "smoke seen to the north",
+          "description": "The message's text, at most 160 bytes."
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The time the message itself gives, by its sender's clock, which can\nbe wrong by any amount (a radio with no clock set says 2024 or 1970).\n`firstHeardAt` is when it was received."
+        },
+        "corroboratedBy": {
+          "type": "integer",
+          "format": "int32",
+          "example": 2,
+          "description": "How many of the LISTED gateway radios reported this exact text\nthemselves: each one's own record carried the identical plaintext,\nwhich the server checked against the packet's hash. It is not\n`receivers`: `receivers` counts the radios with a copy of the packet\n(its hash), which confirms that a packet was received and says nothing\nof its wording; a radio whose host does not share messages records\nthe packet without its text. **1 means the text rests on one gateway\nhost** (and the hash check). **It can be 0** while the message is\nserved: every radio that reported the text is no longer listed or its\nrecord was removed, and the text then rests on a report the answer\ncannot name. Not a count of people who saw the message."
+        }
+      },
+      "description": "MeshPacketMessage is a text message heard on a public channel.\n\n**`senderName` and `text` are what a stranger typed into a radio.** The\nname is not verified and proves nothing about who sent the message:\nanyone can send under any name. Show both as plain text, escaped, never\nas markup. Characters a reader cannot see (Unicode control and format\ncharacters: direction marks, zero-width spaces and joiners; line and\nparagraph separators) were taken out before the message was kept; a\nname or a text with nothing else is not kept at all.",
+      "required": [
+        "sentAt"
+      ]
+    },
     "v1MeshPacketNode": {
       "type": "object",
       "properties": {
@@ -4038,6 +4799,109 @@
       "required": [
         "at",
         "receivedAt"
+      ]
+    },
+    "v1MeshReachOf": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Start of what the answer covers: a whole hour, later than asked when\n`windowShortened`."
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of what the answer covers, exclusive: a whole hour."
+        },
+        "keptSince": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The raw record is held from here on. `null` while nothing has been\nremoved yet."
+        },
+        "node": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The node asked about."
+        },
+        "radiosAsked": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many listed radios were asked about."
+        },
+        "adverts": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The node's distinct adverts any of them recorded in the window."
+        },
+        "advertsCapped": {
+          "type": "boolean",
+          "description": "`true` when the figures may be short of the truth: the node had more\nadverts in the window than one request counts (its newest 2,000), more\nadverts than one request looks at (5,000) before the window was\ncovered, or an advert with more records than are read of one packet\n(1,000). It can be `true` with `adverts` 0 and no radios."
+        },
+        "radios": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1MeshReachRadio"
+          },
+          "description": "The radios that recorded one, most adverts first. Empty: none did,\nwhich is not proof the node is out of reach."
+        },
+        "windowShortened": {
+          "type": "boolean",
+          "description": "`true` when `from` was moved later to keep the read bounded."
+        }
+      },
+      "description": "MeshReachOf is which gateway radios recorded one node's adverts.",
+      "required": [
+        "from",
+        "to",
+        "node"
+      ]
+    },
+    "v1MeshReachRadio": {
+      "type": "object",
+      "properties": {
+        "radio": {
+          "$ref": "#/definitions/v1MeshPacketNode",
+          "description": "The radio."
+        },
+        "adverts": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The node's distinct adverts this radio recorded."
+        },
+        "copies": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Every record of them, repeats through other repeaters included."
+        },
+        "hopsMedian": {
+          "type": "number",
+          "format": "double",
+          "description": "Over those adverts, each by the fewest hops any copy took to this\nradio: the median, the fewest and the most repeaters. 0 is heard\ndirectly. All three `null` when no copy said how far it came."
+        },
+        "hopsMin": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "hopsMax": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "firstHeardAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The first and the latest record of one of them in the window."
+        },
+        "lastHeardAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "MeshReachRadio is one gateway radio's record of a node's adverts.",
+      "required": [
+        "radio",
+        "firstHeardAt",
+        "lastHeardAt"
       ]
     },
     "v1MeshReachability": {

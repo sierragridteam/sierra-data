@@ -248,6 +248,23 @@ func checkTelemetry(ctx context.Context, t config.MeshRelayTelemetryConfig) erro
 			return fmt.Errorf("meshRelay.telemetry.gridUrl %q must be an http(s) URL", t.GridURL)
 		}
 	}
+	channels, err := t.HeardChannelNames()
+	if err != nil {
+		return err
+	}
+	// The library's own word on what it will ask bridges for: a name it
+	// would leave out must not be a silent gap.
+	if _, refused := meshrelay.HeardChannelNames(channels); len(refused) > 0 {
+		return fmt.Errorf("meshRelay.telemetry.heardChannels: the relay would not ask for %q", refused)
+	}
+	if len(channels) > 0 && !t.Heard {
+		return errors.New("meshRelay.telemetry.heardChannels needs meshRelay.telemetry.heard: " +
+			"a message is reported in a heard record")
+	}
+	if len(channels) > 0 && t.Enabled() {
+		// Names of public channels, which are configuration, not content.
+		logging.Infow(ctx, "Relay heard packets: asking bridges for public channels' messages", "channels", channels)
+	}
 	if t.Checks.Enabled {
 		cc, err := checksConfigFrom(t)
 		if err == nil {

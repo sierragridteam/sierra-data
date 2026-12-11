@@ -17,8 +17,14 @@
 package meshheard
 
 import (
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
 	"math"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Stream is the ingest stream's name: POST /api/v1/ingest/mesh.heard.
@@ -92,3 +98,115 @@ func ValidReceiver(s string) bool {
 	}
 	return true
 }
+
+// A public channel message, as both ends take it (sierra-meshrelay
+// PROTOCOL.md, "Public channel messages"). The sizes are the relay
+// library's (meshproto.MaxHeardSender, MaxGroupText), in bytes.
+const (
+	MaxSenderBytes = 64
+	MaxTextBytes   = 160
+	// KindChannelText and KindAdvert are the only payload types that carry
+	// one of the two published facts: a channel text packet its message,
+	// an advert the key it announces.
+	KindAdvert      = 4
+	KindChannelText = 5
+)
+
+// unseen says whether a rune is one a reader cannot see for what it is: a
+// control character (Unicode Cc), a format character (Cf: the marks that
+// reverse a text's direction, zero-width spaces and joiners), a line or
+// paragraph separator (Zl, Zp), and the rest of Unicode's
+// Default_Ignorable_Code_Point: variation selectors (U+FE00..FE0F,
+// U+E0100..E01EF), the combining grapheme joiner (U+034F), the Hangul
+// fillers (U+115F, U+1160, U+3164, U+FFA0) and the like, which show as
+// nothing; and the braille blank (U+2800), which shows as a space and is
+// none.
+//
+// This is MORE than the relay library takes out (meshproto's printable:
+// Cc, Cf, Zl, Zp), on purpose: the relay's cleaner is released and what it
+// lets through the Grid still must not publish or compare. So a name here
+// can be shorter than the one a bridge shows its host.
+func unseen(r rune) bool {
+	return r == 0x2800 || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// CleanText is a sender name or a message text as the Grid keeps it: s
+// without the characters a reader cannot see for what they are (unseen),
+// a tab, a line break or a line or paragraph separator turned into a
+// space, and trimmed. ok is false when s is over most bytes, is not UTF-8
+// or has nothing left: then nothing is kept of it. Markup, quotes and
+// every visible character stay as they are: the text is data, and escaping
+// it is for whoever shows it. Taking out a zero-width joiner splits an
+// emoji made of several into its parts.
+func CleanText(s string, most int) (clean string, ok bool) {
+	if len(s) > most || !utf8.ValidString(s) {
+		return "", false
+	}
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r' || unicode.In(r, unicode.Zl, unicode.Zp):
+			return ' '
+		case unseen(r):
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	return s, s != ""
+}
+
+// SenderKey is the form of a sender name that takedowns compare
+// (grid.meshcore.messageForget "sender:"), so that the same name typed a
+// little differently is the same name: compatibility-normalised (NFKC:
+// full-width letters, ligatures, a no-break space), case-folded, without
+// unseen characters, every run of white space one space, trimmed, and
+// without punctuation at its end ("Tom." and "Tom!!" are "tom"). A name
+// that is nothing but punctuation keeps it.
+//
+// What it cannot do: letters of another script that look the same (a
+// Cyrillic "м" for a Latin "m") are different letters, and no folding makes
+// them one without also joining names that are different. For those the
+// exact tool is a takedown by hash.
+//
+// The key of a key is itself (TestSenderKeyIsStable): one pass can leave
+// something a second would change (a fold that normalises further, a space
+// the trimmed punctuation stood after), so it is taken to its fixed point.
+func SenderKey(name string) string {
+	for i := 0; i < 8; i++ {
+		next := senderKeyOnce(name)
+		if next == name {
+			break
+		}
+		name = next
+	}
+	return name
+}
+
+func senderKeyOnce(name string) string {
+	s := norm.NFKC.String(cases.Fold().String(norm.NFKC.String(name)))
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		switch {
+		case unicode.IsSpace(r):
+			space = true
+		case unseen(r):
+		default:
+			if space && b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			space = false
+			b.WriteRune(r)
+		}
+	}
+	s = b.String()
+	if t := strings.TrimRightFunc(s, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) }); t != "" {
+		return t
+	}
+	return s
+}
+
+// ValidSender reports whether s is a node's full public key: 64 lowercase
+// hex characters (an advert's sender).
+func ValidSender(s string) bool { return ValidReceiver(s) }

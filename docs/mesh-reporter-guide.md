@@ -20,7 +20,8 @@ A token can be authorized for either or both.
 
 (Two more streams are the SIERRA mesh relay's own, and no operator token is
 granted either: `mesh.heard`, a record of each packet its gateways' radios
-receive, and `mesh.check`, the short test messages those radios send when
+receive (never a payload, except the text of messages on public channels
+the operator lists and the key an advert announces), and `mesh.check`, the short test messages those radios send when
 radio checks are on.)
 
 **What your reports add.** The Grid otherwise learns about mesh nodes from

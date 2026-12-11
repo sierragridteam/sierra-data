@@ -365,3 +365,55 @@ func TestMeshMaintenanceNamesASenderNobodyHears(t *testing.T) {
 	s.safeMeshMaintenance(ctx)
 	assert.Empty(t, s.logUnverifiedCheckSenders(ctx, now))
 }
+
+// A public channel taken off grid.meshcore.messageChannels, and a message
+// named in messageForget, are deleted by the next tick; the packets'
+// records stay. With every channel still listed the tick removes nothing.
+func TestMeshMaintenancePurgesMessagesThatAreNotKept(t *testing.T) {
+	st := newSchedStore(t)
+	ctx := testCtx()
+	const rx = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
+	h := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := h.Add(90 * time.Minute)
+	say := func(idx int, hash, channel, sender string) store.MeshHeardPacket {
+		at := h.Add(time.Duration(idx+1) * time.Minute)
+		return store.MeshHeardPacket{Idx: idx, HeardAt: at, Hash: hash, Route: 1, Kind: 5, SNR: 5, RSSI: -90,
+			Message: &store.MeshHeardMessage{Channel: channel, Sender: sender, Text: "text", SentAt: at}}
+	}
+	_, _, err := st.InsertMeshHeard(ctx, []store.MeshHeardWindow{{Receiver: rx, Boot: "b", Seq: 1, From: h, To: h.Add(10 * time.Minute),
+		ReceivedAt: now.Add(-time.Minute), Packets: []store.MeshHeardPacket{
+			say(0, "e100000000000000", "#fire", "Ridge 2"),
+			say(1, "e200000000000000", "#sierras", "Ridge 2"),
+			say(2, "e300000000000000", "#fire", "Takedown Tom"),
+			say(3, "e400000000000000", "#fire", "Ridge 2")}}})
+	require.NoError(t, err)
+	hashes := []string{"e100000000000000", "e200000000000000", "e300000000000000", "e400000000000000"}
+	held := func() int {
+		msgs, _, err := st.MeshPacketFacts(ctx, hashes, []string{"#fire", "#sierras"})
+		require.NoError(t, err)
+		return len(msgs)
+	}
+	tick := func(maint MeshMaintenance) {
+		maint.Interval, maint.ObservationRetention, maint.RollupRetention = time.Hour, time.Hour, time.Hour
+		maint.TelemetryRetention, maint.HeardRetention = time.Hour, 24*time.Hour
+		s := NewScheduler(st, SchedulerConfig{MeshMaintenance: maint})
+		now = now.Add(time.Hour)
+		s.now = func() time.Time { return now }
+		s.safeMeshMaintenance(ctx)
+	}
+	tick(MeshMaintenance{MessageChannels: []string{"#fire", "#sierras"}})
+	assert.Equal(t, 4, held())
+	tick(MeshMaintenance{MessageChannels: []string{"#fire"}, MessageForgetSenders: []string{"takedown tom"},
+		MessageForgetHashes: []string{"e400000000000000"}})
+	msgs, _, err := st.MeshPacketFacts(ctx, hashes, []string{"#fire", "#sierras"})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs, "e100000000000000")
+	// The records of the four packets are all still there.
+	page, err := st.MeshPackets(ctx, store.MeshPacketQuery{From: h, To: h.Add(time.Hour), Receivers: []string{rx}, Limit: 10})
+	require.NoError(t, err)
+	assert.Len(t, page.Packets, 4)
+	// No channel listed at all: no message is kept.
+	tick(MeshMaintenance{})
+	assert.Zero(t, held())
+}

@@ -181,6 +181,12 @@ type Registry struct {
 	// heardMaxAge is how long ago a stretch may have ended and still be
 	// taken (the raw retention less a day).
 	heardMaxAge time.Duration
+	// heardChannels are the public channels whose messages are kept (name
+	// to 1-byte channel hash, 2 hex); heardForgetHashes and
+	// heardForgetSenders the messages never kept (WithMeshMessages).
+	heardChannels      map[string]string
+	heardForgetHashes  map[string]bool
+	heardForgetSenders map[string]bool
 	// checks is the store the mesh.check stream stages rows in
 	// (WithMeshChecks).
 	checks CheckStore

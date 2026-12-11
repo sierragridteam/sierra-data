@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +29,24 @@ func TestConditionalGetFromAnotherOrigin(t *testing.T) {
 	dbURL := seededGridDB(t)
 	seedPlaceAndEvent(t, dbURL)
 	a, port := preparedGrid(t, dbURL)
+	// The writer term starts in the background (/readyz is the read
+	// path's), and its boot seed (places.Seed) bumps the places version
+	// that leads every validator: wait for it, or the two reads of a route
+	// can straddle it and the second is an honest 200. (Seen once on
+	// /api/v1/places.) TestConditionalGetThroughTheGateway waits the same
+	// way.
+	seeded := make(chan struct{})
+	a.activateHook = func(stage string) {
+		if stage == "seeded" {
+			close(seeded)
+		}
+	}
 	h := runGrid(t, a)
+	select {
+	case <-seeded:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the writer never finished seeding")
+	}
 	require.Equal(t, http.StatusOK, httpCode(t, port, "/readyz"))
 
 	const origin = "https://grid.sierragridteam.org"

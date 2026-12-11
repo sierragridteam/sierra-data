@@ -137,15 +137,19 @@ func TestListMeshPackets(t *testing.T) {
 	assert.Equal(t, "meshcore:"+dlvB, check.GetCheck().GetSender().GetId())
 	assert.Equal(t, "Gateway B", check.GetCheck().GetSender().GetName())
 	assert.Equal(t, int32(1), check.GetMaxHops().GetValue())
+	assert.Equal(t, int32(1), check.GetFirstHops().GetValue())
 
 	assert.Equal(t, pktHashText, again.GetHash(), "the same hash more than ten minutes on is another packet")
 	assert.True(t, again.GetFirstHeardAt().AsTime().Equal(at.Add(15*time.Minute)))
 	assert.Equal(t, int32(1), again.GetReceivers())
 	assert.Nil(t, again.GetCheck())
+	require.NotNil(t, again.FirstHops, "flooded and heard from its sender: 0, not null")
+	assert.Equal(t, int32(0), again.GetFirstHops().GetValue())
 
 	assert.Equal(t, gridv1.MeshPacketKind_ADVERT, advert.GetKind())
 	assert.Equal(t, gridv1.MeshPacketRoute_NOT_FLOODED, advert.GetRoute())
 	assert.Nil(t, advert.MaxHops, "not flooded: no hops to give, not zero")
+	assert.Nil(t, advert.FirstHops)
 
 	assert.Equal(t, pktHashText, text.GetHash())
 	assert.Equal(t, gridv1.MeshPacketKind_CHANNEL_TEXT, text.GetKind())
@@ -153,6 +157,7 @@ func TestListMeshPackets(t *testing.T) {
 	assert.True(t, text.GetFirstHeardAt().AsTime().Equal(at))
 	assert.Equal(t, int32(2), text.GetReceivers(), "A and B: not the radio with no mesh event, the retired or the forgotten one")
 	assert.Equal(t, int32(2), text.GetMaxHops().GetValue())
+	assert.Equal(t, int32(2), text.GetFirstHops().GetValue(), "the first copy's, A's at t; B's a second later had none")
 
 	for _, p := range list.GetPackets() {
 		assert.NotEqual(t, pktHashDM, p.GetHash())
@@ -368,7 +373,7 @@ func TestMeshPacketsOverHTTP(t *testing.T) {
 	var list struct {
 		Packets []struct {
 			Hash, Kind, Route, FirstHeardAt string
-			MaxHops                         *int
+			MaxHops, FirstHops              *int
 		} `json:"packets"`
 	}
 	require.Equal(t, 200, getJSON(t, url+"/api/v1/mesh/packets?kind=ADVERT", &list))
@@ -376,6 +381,7 @@ func TestMeshPacketsOverHTTP(t *testing.T) {
 	assert.Equal(t, "ADVERT", list.Packets[0].Kind)
 	assert.Equal(t, "NOT_FLOODED", list.Packets[0].Route)
 	assert.Nil(t, list.Packets[0].MaxHops)
+	assert.Nil(t, list.Packets[0].FirstHops, "not flooded: null, not 0")
 	var detail struct {
 		Copies []struct {
 			Hops *int `json:"hops"`
@@ -659,4 +665,42 @@ func TestMeshPacketUnknownAndFromHaveALimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, list.GetFrom().AsTime().Equal(base.Add(time.Minute).Add(-7*24*time.Hour)))
 	assert.Len(t, list.GetPackets(), 4)
+}
+
+// Two radios recorded a packet in the same millisecond: which copy is "the
+// first" is defined (fewest hops, then the lower receiver key), so the
+// list's firstHops and the detail's first copy are the same copy whatever
+// order the rows were stored or read in.
+func TestMeshPacketFirstCopyOnATie(t *testing.T) {
+	s, g, at := pktFixture(t)
+	t0 := at.Add(30 * time.Minute)
+	_, _, err := s.Store.InsertMeshHeard(context.Background(), []store.MeshHeardWindow{
+		{Receiver: dlvA, Boot: "z", Seq: 1, From: at, To: base, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pktCopy(0, t0, "71e0000000000000", 5, 1, 3, 2, "51e28822aaaa"), // A by three hops, B from the sender
+			pktCopy(1, t0, "71e0000000000001", 5, 1, 1, 2, "51e2"),         // both by one hop
+		}},
+		{Receiver: dlvB, Boot: "z", Seq: 1, From: at, To: base, ReceivedAt: base, Packets: []store.MeshHeardPacket{
+			pktCopy(0, t0, "71e0000000000000", 5, 1, 0, 0, ""),
+			pktCopy(1, t0, "71e0000000000001", 5, 1, 1, 2, "8822"),
+		}},
+	})
+	require.NoError(t, err)
+	list, err := g.ListMeshPackets(rpcBG(), &gridv1.ListMeshPacketsRequest{From: timestamppb.New(t0), To: timestamppb.New(t0.Add(time.Minute))})
+	require.NoError(t, err)
+	require.Len(t, list.GetPackets(), 2)
+	want := map[string]struct {
+		radio string
+		hops  int32
+	}{"71e0000000000000": {dlvB, 0}, "71e0000000000001": {dlvA, 1}}
+	for _, p := range list.GetPackets() {
+		w := want[p.GetHash()]
+		require.NotNil(t, p.FirstHops, p.GetHash())
+		assert.Equal(t, w.hops, p.GetFirstHops().GetValue(), p.GetHash())
+		d, err := g.GetMeshPacket(rpcBG(), &gridv1.GetMeshPacketRequest{Hash: p.GetHash(), At: p.GetFirstHeardAt()})
+		require.NoError(t, err)
+		require.Len(t, d.GetCopies(), 2)
+		assert.Equal(t, "meshcore:"+w.radio, d.Copies[0].GetRadio().GetId(), p.GetHash())
+		assert.Equal(t, w.hops, d.Copies[0].GetHops().GetValue())
+		assert.Equal(t, w.hops, d.GetPacket().GetFirstHops().GetValue())
+	}
 }
