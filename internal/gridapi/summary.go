@@ -380,9 +380,15 @@ func buildCondition(ctx context.Context, hb hazardsBuilder, area config.HazardAr
 }
 
 // isPlannedRoadwork reports a road closure window that is scheduled but not
-// set up (carve-out 3 in GetPlaceSummary).
+// set up, or a pass's seasonal closure (carve-out 3 in GetPlaceSummary). A
+// winter closure is ACTIVE from the first big snow until spring: the road's
+// yearly state, like the Ebbetts gate on chain_control, not today's news.
 func isPlannedRoadwork(ev *gridv1.Event) bool {
-	return ev.GetLayer() == gridv1.Layer_ROAD_INCIDENT && ev.GetStatus() == gridv1.EventStatus_SCHEDULED
+	if ev.GetLayer() != gridv1.Layer_ROAD_INCIDENT {
+		return false
+	}
+	return ev.GetStatus() == gridv1.EventStatus_SCHEDULED ||
+		hazards.IsSeasonalClosureWorkType(ev.GetRoadIncident().GetClosure().GetWorkType())
 }
 
 // withoutPlannedRoadwork returns events minus planned roadwork (isPlannedRoadwork).

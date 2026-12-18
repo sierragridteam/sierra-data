@@ -41,11 +41,15 @@ func SeverityFromNWSSeverity(s string) string { return fromNWSSeverity(s) }
 func SeverityFromRoadImpact(impact string) string { return fromRoadImpact(impact) }
 
 // SeverityFromLaneClosure grades a Caltrans planned lane closure from its
-// facility, closure type, lanes-closed list and lane count (see
+// work type, facility, closure type, lanes-closed list and lane count (see
 // fromLaneClosure). Deterministic: these closures are not AI-enhanced.
-func SeverityFromLaneClosure(facility, closureType, lanesClosed string, totalLanes int) string {
-	return fromLaneClosure(facility, closureType, lanesClosed, totalLanes)
+func SeverityFromLaneClosure(workType, facility, closureType, lanesClosed string, totalLanes int) string {
+	return fromLaneClosure(workType, facility, closureType, lanesClosed, totalLanes)
 }
+
+// IsSeasonalClosureWorkType reports whether a CWWP2 lane closure's work type
+// names a seasonal pass closure ("Winter Closure"), graded INFO.
+func IsSeasonalClosureWorkType(workType string) bool { return seasonalWorkType(workType) }
 
 // NormalizeEvacLevel maps Cal OES free-text STATUS to a coded level ("" only
 // for explicitly-inactive statuses; unrecognized active statuses default to a

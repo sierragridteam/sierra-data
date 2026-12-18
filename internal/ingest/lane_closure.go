@@ -199,7 +199,7 @@ func laneClosureEventID(lc cwwp2.LaneClosure) string {
 }
 
 func buildLaneClosureEvent(lc cwwp2.LaneClosure, status gridv1.EventStatus) *gridv1.Event {
-	sev := hazards.SeverityFromLaneClosure(lc.Facility, lc.ClosureType, lc.LanesClosed, lc.TotalLanes)
+	sev := hazards.SeverityFromLaneClosure(lc.WorkType, lc.Facility, lc.ClosureType, lc.LanesClosed, lc.TotalLanes)
 	ev := NewEvent(laneClosureEventID(lc), gridv1.Layer_ROAD_INCIDENT, SeverityFromLabel(sev), status, laneClosureHeadline(lc))
 	ev.Category = "closure" // the category road_incident closures have always carried
 	ev.Description = laneClosureDescription(lc)

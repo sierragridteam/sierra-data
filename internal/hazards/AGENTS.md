@@ -43,7 +43,10 @@ the rest of `/api/v1`. What remains, and what this package is now, is two things
   ingest normalizers (`internal/ingest`) use. `SeverityFromLaneClosure` grades
   a CWWP2 closure from its fields alone (no AI). The closure TYPE wins over the
   lane list: "Alternating Lanes" lists every lane it will ever close but closes
-  them in turn, so counting lanes would call it a full closure.
+  them in turn, so counting lanes would call it a full closure. The work type
+  wins over both: a "Winter Closure" (the pass closures, Ebbetts, Sonora,
+  Monitor, Tioga) is `INFO`, the road's yearly state, as the Ebbetts gate on
+  `chain_control` and `road.beyond[]` already are.
 
 ## Fail-loud (still enforced for the condition layers)
 

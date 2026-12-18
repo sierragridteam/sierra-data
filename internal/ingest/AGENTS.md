@@ -858,6 +858,12 @@ not have saved much.
   re-wording minted a revision. Two KML-era closures reached revisions 40 and 56
   that way. The headline is what and why, the area label is where, and the
   description is the lanes. Times are typed fields and are not repeated in text.
+  A work type of "Winter Closure" grades `INFO` whatever it closes (since
+  2026-12-18): Caltrans files each pass's winter closure as a full closure
+  standing until spring, and at SEVERE the four in scope led every "most
+  severe" list all winter. Being ACTIVE, they still show; just not as news,
+  and the place summary leaves them out like SCHEDULED roadwork
+  (`isPlannedRoadwork`).
 - **Geometry is the begin point**, not a begin→end LineString. A straight chord
   across a winding mountain road attaches to places the road never touches.
 

@@ -21,6 +21,20 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-18 (later)
+
+### Changed: a pass's winter closure is `INFO`
+
+A Caltrans lane closure whose work type is "Winter Closure" (the seasonal
+closures of Ebbetts, Sonora, Monitor and Tioga passes, e.g.
+`caltrans:d10-T108GA-0002-2026-12-15-104500`) now has severity `INFO`
+instead of `SEVERE`, the same as the Ebbetts Pass gate on the
+`chain_control` layer and `road.beyond[]` on `road_segment`. They stay
+`ACTIVE` in `/api/v1/events?layer=road_incident` and on the map, and each
+gets one new revision for the change. The place summary leaves them out of
+`totalActive`, `severityCounts`, `topEvents` and the roads domain, as it
+does planned (SCHEDULED) roadwork. No field or shape changes.
+
 ## 2026-12-18
 
 ### Changed: stricter request handling from the framework (prefab 0.7.0)

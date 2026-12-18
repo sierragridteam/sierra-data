@@ -741,6 +741,12 @@ func TestSummary_ScheduledRoadworkExcludedFromRollup(t *testing.T) {
 		upsert(t, s.Store, road("caltrans:d10-planned-"+strconv.Itoa(i), gridv1.Severity_SEVERE, gridv1.EventStatus_SCHEDULED))
 	}
 	upsert(t, s.Store, road("caltrans:d10-setup", gridv1.Severity_MODERATE, gridv1.EventStatus_ACTIVE))
+	// A pass's winter closure is ACTIVE all winter and is the road's yearly
+	// state, not news: it is left out like a planned window.
+	winter := road("caltrans:d10-planned-winter", gridv1.Severity_INFO, gridv1.EventStatus_ACTIVE)
+	winter.Detail = &gridv1.Event_RoadIncident{RoadIncident: &gridv1.RoadIncidentDetail{
+		Closure: &gridv1.LaneClosureDetail{WorkType: "Winter Closure", ClosureType: "Full"}}}
+	upsert(t, s.Store, winter)
 	collision := road("chp:collision", gridv1.Severity_MINOR, gridv1.EventStatus_ACTIVE)
 	collision.Provenance.SourceId = "chp"
 	upsert(t, s.Store, collision)
