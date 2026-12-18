@@ -199,7 +199,10 @@ func (s *Service) buildPlaceSummary(ctx context.Context, hb hazardsBuilder, plac
 	//     the "what is happening on the roads" answer. They stay in /events
 	//     and on the map, where `status` says SCHEDULED. A SCHEDULED weather
 	//     watch or PSPS shutoff still counts: those warn of a hazard, and
-	//     planned roadwork is a calendar.
+	//     planned roadwork is a calendar. So is a pass's winter closure (work
+	//     type "Winter Closure", graded INFO): ACTIVE from the first big snow
+	//     until spring, the road's yearly state like the Ebbetts gate on
+	//     chain_control, it is left out the same way.
 	hazardEvents := make([]*gridv1.Event, 0, len(events))
 	for _, ev := range events {
 		if ambientLayer(ev.GetLayer()) || countedElsewhere(ev.GetLayer()) {
@@ -208,7 +211,7 @@ func (s *Service) buildPlaceSummary(ctx context.Context, hb hazardsBuilder, plac
 		if ev.GetLayer() == gridv1.Layer_POWER && ev.GetSeverity() == gridv1.Severity_INFO {
 			continue
 		}
-		if isPlannedRoadwork(ev) {
+		if isRoadCalendar(ev) {
 			continue
 		}
 		hazardEvents = append(hazardEvents, ev)
@@ -282,7 +285,7 @@ func (s *Service) buildPlaceSummary(ctx context.Context, hb hazardsBuilder, plac
 			eventItems(byLayer[gridv1.Layer_WEATHER_ALERT])),
 		buildDomain("roads",
 			[]string{eventLayerStatus(hazards.LayerRoadIncident), condChain.status, condSegment.status},
-			append(eventItems(withoutPlannedRoadwork(byLayer[gridv1.Layer_ROAD_INCIDENT])),
+			append(eventItems(withoutRoadCalendar(byLayer[gridv1.Layer_ROAD_INCIDENT])),
 				append(featureItems(append(condChain.features, condSegment.features...)), beyondItems(condSegment.features)...)...)),
 		buildDomain("seismic",
 			[]string{eventLayerStatus(hazards.LayerEarthquake)},
@@ -379,11 +382,12 @@ func buildCondition(ctx context.Context, hb hazardsBuilder, area config.HazardAr
 	return conditionResult{features: features, status: status}
 }
 
-// isPlannedRoadwork reports a road closure window that is scheduled but not
-// set up, or a pass's seasonal closure (carve-out 3 in GetPlaceSummary). A
+// isRoadCalendar reports a road closure that is a calendar, not news: a
+// window that is scheduled but not set up, or a pass's winter closure
+// (carve-out 3 in GetPlaceSummary). A
 // winter closure is ACTIVE from the first big snow until spring: the road's
 // yearly state, like the Ebbetts gate on chain_control, not today's news.
-func isPlannedRoadwork(ev *gridv1.Event) bool {
+func isRoadCalendar(ev *gridv1.Event) bool {
 	if ev.GetLayer() != gridv1.Layer_ROAD_INCIDENT {
 		return false
 	}
@@ -391,11 +395,11 @@ func isPlannedRoadwork(ev *gridv1.Event) bool {
 		hazards.IsSeasonalClosureWorkType(ev.GetRoadIncident().GetClosure().GetWorkType())
 }
 
-// withoutPlannedRoadwork returns events minus planned roadwork (isPlannedRoadwork).
-func withoutPlannedRoadwork(events []*gridv1.Event) []*gridv1.Event {
+// withoutRoadCalendar returns events minus calendar closures (isRoadCalendar).
+func withoutRoadCalendar(events []*gridv1.Event) []*gridv1.Event {
 	out := make([]*gridv1.Event, 0, len(events))
 	for _, ev := range events {
-		if !isPlannedRoadwork(ev) {
+		if !isRoadCalendar(ev) {
 			out = append(out, ev)
 		}
 	}

@@ -192,7 +192,7 @@ func TestSeverityFromLaneClosure(t *testing.T) {
 		{"case and padding are not drift", "", "conventional hwy", " full ", "", 2, SevSevere},
 		{"T108GA Sonora Pass winter closure: the yearly state, not news", "Winter Closure", "Conventional Hwy", "Full", "All", 2, SevInfo},
 		{"winter closure wording drift", "  winter  CLOSURE ", "Conventional Hwy", "Full", "All", 2, SevInfo},
-		{"seasonal closure", "Seasonal Closure", "Conventional Hwy", "Full", "All", 2, SevInfo},
+		{"a winter closure that is not full is still the yearly state", "Winter Closure", "Conventional Hwy", "One-Way Traffic", "1", 2, SevInfo},
 		{"other work on a full closure stays SEVERE", "Construction", "Conventional Hwy", "Full", "All", 2, SevSevere},
 	}
 	for _, c := range cases {

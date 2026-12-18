@@ -697,7 +697,8 @@ gateway's `EmitUnpopulated` marshaler.
   description/summary/impact/metadata), with `severity` driven by the model's
   impact assessment. Caltrans lane closures (CWWP2) are not: their text and
   severity are composed from Caltrans's fields, and a planned window not yet set
-  up is `SCHEDULED` (excluded from the place summary's rollups).
+  up is `SCHEDULED` (excluded from the place summary's rollups). A pass's
+  winter closure (work type "Winter Closure") is `INFO` and excluded the same way.
 - `GET /api/v1/events/{id}` / `GET /api/v1/events/{id}/history` - current revision /
   revision timeline.
 - `GET /api/v1/history` - cross-event revision archive (`place,from,to,layer`).

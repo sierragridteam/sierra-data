@@ -742,11 +742,17 @@ func TestSummary_ScheduledRoadworkExcludedFromRollup(t *testing.T) {
 	}
 	upsert(t, s.Store, road("caltrans:d10-setup", gridv1.Severity_MODERATE, gridv1.EventStatus_ACTIVE))
 	// A pass's winter closure is ACTIVE all winter and is the road's yearly
-	// state, not news: it is left out like a planned window.
-	winter := road("caltrans:d10-planned-winter", gridv1.Severity_INFO, gridv1.EventStatus_ACTIVE)
-	winter.Detail = &gridv1.Event_RoadIncident{RoadIncident: &gridv1.RoadIncidentDetail{
-		Closure: &gridv1.LaneClosureDetail{WorkType: "Winter Closure", ClosureType: "Full"}}}
-	upsert(t, s.Store, winter)
+	// state, not news: it is left out like a planned window. The second is
+	// one still stored SEVERE (before its first poll on this release): the
+	// rule keys on the work type, so it is left out too.
+	winter := func(id string, sev gridv1.Severity) *gridv1.Event {
+		ev := road(id, sev, gridv1.EventStatus_ACTIVE)
+		ev.Detail = &gridv1.Event_RoadIncident{RoadIncident: &gridv1.RoadIncidentDetail{
+			Closure: &gridv1.LaneClosureDetail{WorkType: "Winter Closure", ClosureType: "Full"}}}
+		return ev
+	}
+	upsert(t, s.Store, winter("caltrans:d10-winter-sonora", gridv1.Severity_INFO))
+	upsert(t, s.Store, winter("caltrans:d10-winter-ebbetts", gridv1.Severity_SEVERE))
 	collision := road("chp:collision", gridv1.Severity_MINOR, gridv1.EventStatus_ACTIVE)
 	collision.Provenance.SourceId = "chp"
 	upsert(t, s.Store, collision)
@@ -762,12 +768,14 @@ func TestSummary_ScheduledRoadworkExcludedFromRollup(t *testing.T) {
 		"six SEVERE planned windows add nothing")
 	for _, te := range out.Summary.TopEvents {
 		assert.NotContains(t, te.ID, "planned", "a planned window must not reach top headlines")
+		assert.NotContains(t, te.ID, "winter", "a winter closure must not reach top headlines")
 	}
 
 	roads := out.domain(t, "roads")
 	assert.Equal(t, roadsBefore.ActiveCount+2, roads.ActiveCount, "the set-up closure and the collision")
 	for _, h := range roads.Headlines {
 		assert.NotContains(t, h.ID, "planned", "a planned window must not take a roads headline")
+		assert.NotContains(t, h.ID, "winter", "a winter closure must not take a roads headline")
 	}
 }
 

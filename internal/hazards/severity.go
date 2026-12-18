@@ -153,12 +153,12 @@ func fromLaneClosure(workType, facility, closureType, lanesClosed string, totalL
 	}
 }
 
-// seasonalWorkType reports whether a CWWP2 work type names a seasonal
-// closure ("Winter Closure"; "Seasonal Closure" in case Caltrans words it so).
+// seasonalWorkType reports whether a CWWP2 work type names a pass's winter
+// closure ("Winter Closure", the only seasonal wording seen in the feed).
 // IsSeasonalClosureWorkType exports it for the place summary.
 func seasonalWorkType(workType string) bool {
 	switch strings.ToLower(strings.Join(strings.Fields(workType), " ")) {
-	case "winter closure", "seasonal closure":
+	case "winter closure":
 		return true
 	}
 	return false

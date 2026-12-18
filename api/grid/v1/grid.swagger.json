@@ -1524,7 +1524,7 @@
     "/api/v1/places/{place}/summary": {
       "get": {
         "summary": "Summarize a place in one call.",
-        "description": "The dashboard headline: `mode` (QUIET, WATCH, ACTIVE), a cross-layer hazard\nrollup (`summary`), one block per domain (`domains`), and a source-health\nsidecar (`sources`). Built from the place's ACTIVE and SCHEDULED events\nplus the live condition layers (road segments, chain control, fire\nweather).\n\nAmbient state is kept out of the hazard rollup (`totalActive`,\n`severityCounts`, `topEvents`, `mode`): MESH nodes, BURN_STATUS, INFO-level\nPOWER outages, and SCHEDULED road closures. MESH and BURN_STATUS appear only\nin their own `comms` and `burn` domains. The `evacuation` invariant: see\n`summary.activeEvacuations`. Computed fresh on each call; no ETag.",
+        "description": "The dashboard headline: `mode` (QUIET, WATCH, ACTIVE), a cross-layer hazard\nrollup (`summary`), one block per domain (`domains`), and a source-health\nsidecar (`sources`). Built from the place's ACTIVE and SCHEDULED events\nplus the live condition layers (road segments, chain control, fire\nweather).\n\nAmbient state is kept out of the hazard rollup (`totalActive`,\n`severityCounts`, `topEvents`, `mode`): MESH nodes, BURN_STATUS, INFO-level\nPOWER outages, SCHEDULED road closures, and the seasonal pass closures\n(work type \"Winter Closure\"). MESH and BURN_STATUS appear only\nin their own `comms` and `burn` domains. The `evacuation` invariant: see\n`summary.activeEvacuations`. Computed fresh on each call; no ETag.",
         "operationId": "GridService_GetPlaceSummary",
         "responses": {
           "200": {
@@ -6290,7 +6290,7 @@
           "description": "`comms` only: how the place's gateway radios heard the mesh over the\nlast 24 whole hours (`GET /api/v1/mesh/delivery?place=`, one `WINDOW`\nbucket). `null` on every other domain and when it is unknown: no\nreceiver of the place could be compared with another. Never zero for\nunknown. It does not move `status`, `highestSeverity`, `activeCount` or\nthe summary's `mode`, and it may be up to a minute old."
         }
       },
-      "description": "SummaryDomain is one subject area's status for the place.\n\nDomain inputs: `fire` = WILDFIRE events + the fire_weather condition;\n`evacuation` = EVACUATION; `weather` = WEATHER_ALERT; `roads` = ROAD_INCIDENT\nevents (not SCHEDULED roadwork) + the chain_control and road_segment\nconditions; `seismic` = EARTHQUAKE; `power` = POWER (including INFO\noutages); `burn` = BURN_STATUS; `comms` = MESH. A domain counts every one of\nits ACTIVE and SCHEDULED events at any severity, but a condition only when it\nis above INFO (an open road or normal fire weather is not \"active\")."
+      "description": "SummaryDomain is one subject area's status for the place.\n\nDomain inputs: `fire` = WILDFIRE events + the fire_weather condition;\n`evacuation` = EVACUATION; `weather` = WEATHER_ALERT; `roads` = ROAD_INCIDENT\nevents (not SCHEDULED roadwork or a pass's winter closure) + the\nchain_control and road_segment conditions; `seismic` = EARTHQUAKE; `power` =\nPOWER (including INFO outages); `burn` = BURN_STATUS; `comms` = MESH. A\ndomain counts every one of its other ACTIVE and SCHEDULED events at any\nseverity, but a condition only when it is above INFO (an open road or normal\nfire weather is not \"active\")."
     },
     "v1SummaryDomainHeadline": {
       "type": "object",
@@ -6501,7 +6501,7 @@
           "description": "The authoritative evacuation viewer (Genasys Protect), the same link as\nthe `evacuation` map layer's `metadata.sourceUrl`. Always set, whatever\n`evacuationStatus` says: it is where to send people when the count is\n`null` (\"unknown, check Genasys\") and the place to confirm a 0 or an N.\nFor one zone's own page use the event's `provenance.sourceUrl`."
         }
       },
-      "description": "SummaryStats is the place's hazard rollup.\n\nIt counts the place's ACTIVE and SCHEDULED events except four carve-outs:\nMESH nodes and BURN_STATUS (ambient state, shown in their own domains), POWER\noutages at INFO (single-customer service calls), and SCHEDULED road closures\n(planned roadwork). A SCHEDULED weather watch or PSPS still counts. Condition\nlayers never count here."
+      "description": "SummaryStats is the place's hazard rollup.\n\nIt counts the place's ACTIVE and SCHEDULED events except four carve-outs:\nMESH nodes and BURN_STATUS (ambient state, shown in their own domains), POWER\noutages at INFO (single-customer service calls), and road closures that are\na calendar, not news: SCHEDULED windows (planned roadwork) and a pass's\nwinter closure (work type \"Winter Closure\", ACTIVE all winter). A SCHEDULED\nweather watch or PSPS still counts. Condition layers never count here."
     },
     "v1SummaryTopEvent": {
       "type": "object",

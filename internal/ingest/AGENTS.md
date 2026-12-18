@@ -863,7 +863,7 @@ not have saved much.
   standing until spring, and at SEVERE the four in scope led every "most
   severe" list all winter. Being ACTIVE, they still show; just not as news,
   and the place summary leaves them out like SCHEDULED roadwork
-  (`isPlannedRoadwork`).
+  (`isRoadCalendar` in `internal/gridapi/summary.go`).
 - **Geometry is the begin point**, not a begin→end LineString. A straight chord
   across a winding mountain road attaches to places the road never touches.
 
