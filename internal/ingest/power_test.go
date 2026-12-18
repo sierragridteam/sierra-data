@@ -648,15 +648,6 @@ func TestPowerPoll_UnknownCustomerCountIsNotSuppressed(t *testing.T) {
 	assert.Equal(t, "Power outage — customer count not reported (fire)", ev.GetHeadline())
 }
 
-// TestPowerPoll_BlankPolygonLayerDoesNotChurnGeometry is the regression test for
-// the churn this whole path exists to stop, and it asserts the thing that
-// actually cost us: the CONTENT HASH does not move.
-//
-// PG&E's polygon layer blinks (see pge.ErrPolygonLayerBlank). Before this, every
-// blink redrew each outage as its own centre point, and the poll after it drew
-// the area back — two revisions per flip, per outage, forever, on a record whose
-// customer count and crew status had not changed. A 7-customer planned outage
-// had 25 of them in one afternoon.
 // A blank POINT layer that reading again could not confirm (here the re-read
 // failed) is the same partial failure as a blank polygon layer: the outages
 // the polygon layer lists land, and the source degrades so the sweep does not
@@ -675,6 +666,15 @@ func TestPowerPoll_UnconfirmedBlankPointLayerSkipsTheSweep(t *testing.T) {
 	assert.Equal(t, "pge:330217", res.Events[0].GetId())
 }
 
+// TestPowerPoll_BlankPolygonLayerDoesNotChurnGeometry is the regression test for
+// the churn this whole path exists to stop, and it asserts the thing that
+// actually cost us: the CONTENT HASH does not move.
+//
+// PG&E's polygon layer blinks (see pge.ErrPolygonLayerBlank). Before this, every
+// blink redrew each outage as its own centre point, and the poll after it drew
+// the area back — two revisions per flip, per outage, forever, on a record whose
+// customer count and crew status had not changed. A 7-customer planned outage
+// had 25 of them in one afternoon.
 func TestPowerPoll_BlankPolygonLayerDoesNotChurnGeometry(t *testing.T) {
 	// Poll 1: a complete fetch. The outage gets its published footprint.
 	d := freshDoer()

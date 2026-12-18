@@ -206,9 +206,10 @@ var ErrPolygonLayerBlank = errors.New("PG&E outage polygon layer returned no row
 // must not treat the set as complete: an outage the point layer lists without
 // a polygon is missing from it, and a sweep over it would resolve that outage.
 //
-// An empty point layer that every re-read confirms is NOT reported: the
-// polygon layer routinely lists a few outages the point layer does not (about
-// five statewide on 2026-12-18), so in a small box polygon-only is a real state.
+// An empty point layer that every read showed, with the polygon layer
+// non-empty each time, is NOT reported: both layers are queried by envelope
+// intersection, so an outage whose area reaches into the box while its point
+// lies outside it is genuinely polygon-only there.
 var ErrPointLayerBlank = errors.New("PG&E outage point layer returned no rows while the polygon layer had outages")
 
 // GetOutages returns active outages intersecting the bounding box, with the
@@ -370,24 +371,24 @@ func joinOutages(points, polys []outageFeature) ([]Outage, error) {
 // PG&E republishes the outage layers every three minutes or so. Sampled live
 // on 2026-12-18 every two seconds for fourteen minutes (372 samples, five
 // republishes): seven samples had one layer empty, four the polygon layer and
-// three the point layer, each followed by a whole sample; twice the point
-// layer was empty two seconds before the polygon layer; no sample had both
-// empty. A poll that landed in such a gap used to report ErrPolygonLayerBlank
-// and mark the source stale until the next poll five minutes later: four
-// times between 18:00 and 19:20 UTC that day. A 10-minute run of this function
-// against the live service (442 polls a second apart) saw three half-empty
-// first reads, each whole on the first re-read.
+// three the point layer. Twice the point layer was empty two seconds before
+// the polygon layer; every other blank was followed by a whole sample, and no
+// sample had both empty. A poll that landed in such a gap used to report
+// ErrPolygonLayerBlank and mark the source stale until the next poll five
+// minutes later: four times between 18:00 and 19:20 UTC that day.
 //
-// A re-read does NOT guarantee a matched pair. During one republish
-// (19:35-19:36) consecutive requests alternated for a minute between two
-// versions of the map, so a point read and a polygon read can come from
-// different versions with neither empty. Nothing here detects that.
+// A re-read does NOT guarantee a matched pair. Around two republishes
+// consecutive requests alternated between two versions of the map (for a
+// minute at 19:35-19:36), and those samples paired one version's points with
+// the other's polygons (104/109 and 103/110 between a stable 104/110 and
+// 103/109). Neither layer is empty then, so nothing here detects it.
 //
 //   - Exactly one layer empty: read both again, up to swapRereads times. Both,
 //     not only the empty one: the other half may predate the republish. A pair
 //     still half-empty after that is returned as it is: GetOutages reports an
-//     empty polygon layer (ErrPolygonLayerBlank) and takes an empty point layer
-//     as polygon-only outages.
+//     empty polygon layer (ErrPolygonLayerBlank), and takes an empty point
+//     layer as polygon-only outages only when every read had it empty and the
+//     polygon layer not (otherwise ErrPointLayerBlank).
 //   - Both layers empty: accepted only when the read before it was empty too.
 //     A poll can catch the point layer's gap and then the polygon layer's, and
 //     an empty answer resolves every stored outage (`pge` is a resolve
@@ -400,6 +401,7 @@ func joinOutages(points, polys []outageFeature) ([]Outage, error) {
 func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys []outageFeature, reads int, fallback, err error) {
 	half := func(p, g []outageFeature) bool { return (len(p) == 0) != (len(g) == 0) }
 	none := func(p, g []outageFeature) bool { return len(p) == 0 && len(g) == 0 }
+	polygonOnlyEveryRead := true
 	for reads = 1; ; reads++ {
 		p, g, rerr := c.readBothOutageLayers(ctx, b)
 		if rerr != nil {
@@ -408,6 +410,7 @@ func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys 
 			}
 			return nil, nil, reads, nil, rerr
 		}
+		polygonOnlyEveryRead = polygonOnlyEveryRead && len(p) == 0 && len(g) > 0
 		switch {
 		case !half(p, g) && !none(p, g):
 			return p, g, reads, nil, nil
@@ -415,6 +418,8 @@ func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys 
 			return p, g, reads, nil, nil
 		case reads > swapRereads && none(p, g):
 			return points, polys, reads, errors.New("the last read had both layers empty"), nil
+		case reads > swapRereads && len(p) == 0 && !polygonOnlyEveryRead:
+			return p, g, reads, errors.New("an earlier read did not have the point layer empty"), nil
 		case reads > swapRereads:
 			return p, g, reads, nil, nil
 		}

@@ -92,7 +92,7 @@ func main() {
 	blank := errors.Is(err, pge.ErrPolygonLayerBlank) || errors.Is(err, pge.ErrPointLayerBlank)
 	switch {
 	case reads > 1 && len(outages) == 0 && err == nil:
-		fmt.Println("  both layers empty, read twice to confirm")
+		fmt.Printf("  both layers empty, confirmed by reading again (%d reads)\n", reads)
 	case reads > 1 && (err == nil || blank):
 		fmt.Printf("  read both layers %d times: PG&E looked mid-republish\n", reads)
 	}
