@@ -14,12 +14,12 @@ import (
 
 	"github.com/dpup/prefab/logging"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/meshcore"
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -388,7 +388,7 @@ func parsePacketCursor(v string) (int64, string, error) {
 func packetErr(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		logging.Infow(logging.EnsureLogger(ctx), "gridapi: a mesh packets read passed its deadline", "error", err)
-		return status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
+		return httperr.Presentable(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
 	}
 	return internalErr(ctx, err)
 }

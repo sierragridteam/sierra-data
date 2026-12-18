@@ -230,6 +230,16 @@ curl -s http://localhost:8181/api/v1/events?layer=road_incident | jq .
 - No authentication required
 - Cache-friendly with appropriate TTLs
 
+**Errors a client reads (prefab >= v0.7.0).** prefab decides what a client learns from an
+error: the message of a client-facing code (`InvalidArgument`, `NotFound`, ...) is sent as
+written, and anything with a server-fault code (`Unavailable`, `DeadlineExceeded`,
+`Internal`, `Unknown`) or no code at all is answered with a generic message
+(`service unavailable`, `internal error`), its own text kept for the log. So
+`status.Error(codes.Unavailable, "... retry shortly")` compiles, looks right, and never
+reaches the caller. When such a message tells the caller what to do, return
+`httperr.Presentable(code, msg)` (`internal/lib/httperr`); a test there fails on a bare
+`status.Error` with `Unavailable` or `DeadlineExceeded`. Never pass it another error's text.
+
 ## Deploys, and the archived legacy branch
 
 `main` is the only line. It runs on PostgreSQL in the Grid AWS account,

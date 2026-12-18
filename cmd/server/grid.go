@@ -272,12 +272,16 @@ func (a *gridApp) Serve(ctx context.Context) error {
 	server := prefab.New(
 		prefab.WithContext(a.ctx),
 		prefab.WithGRPCReflection(),
-		prefab.WithGRPCInterceptor(gate.UnaryInterceptor()),
+		// The three interceptors below are unary only, on purpose: every
+		// GridService method is unary, and the one streaming service
+		// registered is gRPC reflection, which needs none of them.
+		// StreamPassthrough says so (prefab warns at startup otherwise).
+		prefab.WithGRPCInterceptors(gate.UnaryInterceptor(), prefab.StreamPassthrough),
 		// Cache-Control: public, max-age=30 on every (read-only) GridService
 		// response — the freshness lifetime that complements the ETag revalidation
 		// below. Restores what the hand-built /v1 handlers set before the migration.
-		prefab.WithGRPCInterceptor(gridapi.CacheControlInterceptor(30)),
-		prefab.WithGRPCInterceptor(gridapi.NatureInterceptor()),
+		prefab.WithGRPCInterceptors(gridapi.CacheControlInterceptor(30), prefab.StreamPassthrough),
+		prefab.WithGRPCInterceptors(gridapi.NatureInterceptor(), prefab.StreamPassthrough),
 		// Conditional GET (ETag/If-None-Match -> 304) for RPCs that call
 		// etag.Guard — event detail (revision + in-place refreshes), the
 		// event/history lists (DataVersion + per-layer RefreshVersion +

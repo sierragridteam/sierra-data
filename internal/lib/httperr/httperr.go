@@ -13,6 +13,7 @@ import (
 	"net/http"
 
 	"github.com/dpup/prefab"
+	"github.com/dpup/prefab/errors"
 	"google.golang.org/genproto/googleapis/rpc/code"
 	"google.golang.org/grpc/codes"
 )
@@ -36,4 +37,14 @@ func Write(w http.ResponseWriter, httpStatus int, c codes.Code, msg string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(httpStatus)
 	_, _ = w.Write(body)
+}
+
+// Presentable is an error with a message written for the caller, for the
+// codes prefab otherwise answers with a generic message: the server-fault
+// ones (Unavailable, DeadlineExceeded, Internal), where it withholds the
+// error's own text so that internals never reach a public client. Use it
+// where the message tells the caller what to do ("retry shortly", "ask for a
+// shorter window"); never pass it another error's text.
+func Presentable(c codes.Code, msg string) error {
+	return errors.NewC(msg, c).WithUserPresentableMessage("%s", msg)
 }

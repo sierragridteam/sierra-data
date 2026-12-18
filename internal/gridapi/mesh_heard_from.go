@@ -12,10 +12,10 @@ import (
 
 	"github.com/dpup/prefab/serverutil"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -100,10 +100,10 @@ func cachedSummary[T any](ctx context.Context, c *heardFromCache, now time.Time,
 func summaryErr(ctx context.Context, err error) error {
 	if errors.Is(err, store.ErrMeshHeardFromBusy) {
 		_ = serverutil.SendHeader(ctx, "retry-after", heardFromRetryAfter)
-		return status.Error(codes.Unavailable, "too many summaries of the packet record are being computed; retry in a few seconds")
+		return httperr.Presentable(codes.Unavailable, "too many summaries of the packet record are being computed; retry in a few seconds")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return status.Error(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
+		return httperr.Presentable(codes.DeadlineExceeded, "reading the packet record took too long; ask for a shorter window")
 	}
 	return packetErr(ctx, err)
 }
