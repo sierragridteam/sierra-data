@@ -1,7 +1,7 @@
 server:
   port: 8181  # Local dev port. Production (Docker/ECS) overrides via PF__SERVER__PORT=8080.
   security:
-    xFramesOptions: DENY  # X-Frame-Options header (prefab reads xFramesOptions, plural)
+    xFrameOptions: DENY  # X-Frame-Options header (xFramesOptions, plural, is the deprecated spelling)
 
     # CORS settings — OPEN.
     # This is a public, read-only, keyless data service, so we serve every

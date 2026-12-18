@@ -15,6 +15,7 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/cwwp2"
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 	"github.com/sierragridteam/sierra-data/internal/search"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
@@ -60,11 +61,11 @@ func searchInvalid(err error) error {
 func searchErr(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, store.ErrSearchNotReady):
-		return status.Error(codes.Unavailable, "the search index is still being built; retry shortly (requests without q or counts are unaffected)")
+		return httperr.Presentable(codes.Unavailable, "the search index is still being built; retry shortly (requests without q or counts are unaffected)")
 	case errors.Is(err, search.ErrQueryEmpty), errors.Is(err, search.ErrQueryTooLong):
 		return searchInvalid(err)
 	case errors.Is(err, store.ErrSearchTimeout):
-		return status.Error(codes.DeadlineExceeded, "the search took too long; narrow it with more words, a layer, a place or a time window")
+		return httperr.Presentable(codes.DeadlineExceeded, "the search took too long; narrow it with more words, a layer, a place or a time window")
 	}
 	return tokenOrInternal(ctx, err)
 }

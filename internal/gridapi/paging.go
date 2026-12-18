@@ -6,9 +6,10 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 )
 
 // Response size. The gateway reaches the GridService over a loopback gRPC
@@ -74,7 +75,7 @@ func fitToBudget[T proto.Message](items []T, budget int) int {
 // UNAVAILABLE (503), retryable, like the gate's own refusal.
 func interruptedErr(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return status.Error(codes.DeadlineExceeded, "request timed out before it finished; retry")
+		return httperr.Presentable(codes.DeadlineExceeded, "request timed out before it finished; retry")
 	}
-	return status.Error(codes.Unavailable, "request interrupted before it finished (the service may be handing over to a new instance); retry")
+	return httperr.Presentable(codes.Unavailable, "request interrupted before it finished (the service may be handing over to a new instance); retry")
 }

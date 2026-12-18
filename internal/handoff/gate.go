@@ -8,7 +8,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 )
 
 // Gate admits production requests until it is closed, and counts the ones in
@@ -102,7 +103,7 @@ func (g *Gate) UnaryInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		ctx, done, ok := g.enter(ctx)
 		if !ok {
-			return nil, status.Error(codes.Unavailable, "service is handing over to a new instance; retry")
+			return nil, httperr.Presentable(codes.Unavailable, "service is handing over to a new instance; retry")
 		}
 		defer done()
 		return handler(ctx, req)

@@ -31,6 +31,7 @@ import (
 	api "github.com/sierragridteam/sierra-data/api/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/census"
 	"github.com/sierragridteam/sierra-data/internal/clients/nws"
+	"github.com/sierragridteam/sierra-data/internal/lib/httperr"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
@@ -629,7 +630,7 @@ func (g *GridServer) ResolvePlace(ctx context.Context, req *gridv1.ResolvePlaceR
 		}
 		if err != nil {
 			logError(ctx, "gridapi: census geocode failed", err)
-			return nil, status.Error(codes.Unavailable, "address geocoder unavailable; retry later or resolve by lat/lng")
+			return nil, httperr.Presentable(codes.Unavailable, "address geocoder unavailable; retry later or resolve by lat/lng")
 		}
 	default:
 		return nil, status.Error(codes.InvalidArgument, "lat+lng or address query parameters required")
