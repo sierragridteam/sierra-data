@@ -315,7 +315,46 @@ Three feeds, four requests:
   afternoon**, every one of them its area redrawn as its own centre point and
   back, with the Hwy 4 corridor place attaching and detaching each time.
 
-  `GetOutages` reports it as `ErrPolygonLayerBlank` **and still returns the
+  **Most blanks are PG&E republishing the map.** Sampled every 2 s for
+  fourteen minutes on 2026-12-18 (372 samples): the `lastupdate_time` stamp
+  moved five times, and seven samples had one layer empty (four layer 8,
+  three layer 4). Twice layer 4 was empty two seconds before layer 8; every
+  other blank was followed by a whole sample, and no sample had both empty.
+  That afternoon a 5-minute poll landed in such a gap four times in 80
+  minutes. So `GetOutages` re-reads both layers, 5 s apart
+  (`readOutageLayers`):
+
+  - one layer empty: up to twice more (the other half may predate the
+    republish, so both are read again);
+  - both empty: accepted only when the read before was empty too. A poll that
+    catches layer 4's gap and then layer 8's would otherwise read as "no
+    outages", and `pge` resolves on absence. On a quiet day that is one read
+    more;
+  - a re-read that fails, or an empty read that is never confirmed, falls back
+    to the half-empty read before it, reported as `ErrPolygonLayerBlank` or
+    `ErrPointLayerBlank`. After an empty read it is an error.
+
+  An empty layer 4 is taken as polygon-only outages only when every read had
+  it empty and layer 8 not: both layers are queried by envelope intersection,
+  so an outage whose area reaches into the box while its point lies outside is
+  genuinely polygon-only there. Any other empty layer 4 at the end is
+  `ErrPointLayerBlank`. (Layer 8 has more ROWS than layer 4, 112 against 103
+  on 2026-12-18, but the same 103 outage ids: a multi-part area is several
+  rows.) The poller logs each poll that was read again and found outages or
+  failed; `./bin/test-pge` prints the count.
+
+  **A re-read does not guarantee a matched pair.** Around two republishes
+  consecutive requests alternated between two versions of the map (for a
+  minute at 19:35-19:36 UTC), and those samples paired one version's points
+  with the other's polygons: 104/109 and 103/110, between a stable 104/110
+  before and 103/109 after. Neither layer is empty then, so nothing detects
+  it, and an outage present in one version's points and not the other's
+  polygons is drawn as a point for that poll. It fits the "one bad backend"
+  hypothesis below better than a pure timing window does.
+
+  If the pair is still half-empty after that, `GetOutages` reports it as
+  `ErrPolygonLayerBlank` (or `ErrPointLayerBlank` when the point layer is the
+  empty one) **and still returns the
   outages** — the point rows are good, only the footprints are missing. The
   poller treats it like the freshness gate: degrade the `pge` source, skip its
   sweep, keep the events, and carry each outage's last-known footprint rather

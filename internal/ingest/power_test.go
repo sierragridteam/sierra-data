@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,8 +30,12 @@ type pgeDoer struct {
 	psps      string
 	stamp     string
 	pointsErr error
-	pspsErr   error
-	urls      []string
+	// pointsFailFrom, when set, makes points request number pointsFailFrom and
+	// later fail with pointsErr (counted from 1); earlier ones answer.
+	pointsFailFrom int
+	pointsCalls    int
+	pspsErr        error
+	urls           []string
 }
 
 func (d *pgeDoer) Do(req *http.Request) (*http.Response, error) {
@@ -38,7 +43,8 @@ func (d *pgeDoer) Do(req *http.Request) (*http.Response, error) {
 	body := ""
 	switch {
 	case strings.Contains(req.URL.Path, "/outages/MapServer/4/"):
-		if d.pointsErr != nil {
+		d.pointsCalls++
+		if d.pointsErr != nil && d.pointsCalls >= d.pointsFailFrom {
 			return nil, d.pointsErr
 		}
 		body = d.points
@@ -640,6 +646,24 @@ func TestPowerPoll_UnknownCustomerCountIsNotSuppressed(t *testing.T) {
 		"an unknown count is not evidence of a small outage")
 	// The headline still says plainly that we don't know.
 	assert.Equal(t, "Power outage — customer count not reported (fire)", ev.GetHeadline())
+}
+
+// A blank POINT layer that reading again could not confirm (here the re-read
+// failed) is the same partial failure as a blank polygon layer: the outages
+// the polygon layer lists land, and the source degrades so the sweep does not
+// resolve an outage published only as a point.
+func TestPowerPoll_UnconfirmedBlankPointLayerSkipsTheSweep(t *testing.T) {
+	d := freshDoer()
+	d.points = emptyCollection()
+	d.polygons = collection(pgePolygonRow("330217", -120.3, 38.2))
+	d.pointsErr = errors.New("connection reset")
+	d.pointsFailFrom = 2
+
+	res, err := newPowerNormalizer(d, testNow).Poll(testCtx(), nil)
+	require.NoError(t, err, "a blank point layer is a partial failure, not a dead tick")
+	assert.ErrorIs(t, res.PerSource["pge"], pge.ErrPointLayerBlank)
+	require.Len(t, res.Events, 1, "the polygon layer's outage still lands")
+	assert.Equal(t, "pge:330217", res.Events[0].GetId())
 }
 
 // TestPowerPoll_BlankPolygonLayerDoesNotChurnGeometry is the regression test for

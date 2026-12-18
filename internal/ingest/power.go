@@ -79,17 +79,27 @@ func (n *PowerNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult, e
 
 	res := &PollResult{PerSource: map[string]error{}}
 
-	outages, oerr := n.client.GetOutages(ctx, bounds)
+	outages, reads, oerr := n.client.GetOutagesReads(ctx, bounds)
+	if reads > 1 && (len(outages) > 0 || oerr != nil) {
+		// PG&E looked mid-republish and the layers were read again; see
+		// pge.readOutageLayers. Logged so the rate is visible, not as a fault.
+		// A quiet box (both layers empty, confirmed by the one re-read) is not
+		// logged: that is every poll on a day with no outages.
+		logging.Infow(ctx, "PG&E outage layers read again", "reads", reads, "outages", len(outages), "error", oerr)
+	}
 	// A blank polygon layer is a PARTIAL failure, handled like the freshness gate
 	// below: the outages it came with are real and still upsert, while the
 	// source's health degrades and its disappearance sweep is skipped. Failing
 	// the whole tick instead would throw away good point-layer updates (crew
 	// status, customer count, ETOR) every time layer 8 blinked.
 	polygonLayerBlank := errors.Is(oerr, pge.ErrPolygonLayerBlank)
-	if polygonLayerBlank {
+	// A blank POINT layer is the same partial failure from the other side: the
+	// outages built from the polygon rows land, but the set is not complete (an
+	// outage published only as a point is missing), so the sweep is skipped.
+	if polygonLayerBlank || errors.Is(oerr, pge.ErrPointLayerBlank) {
 		res.PerSource[powerSourceOutages] = oerr
-		logging.Warnw(ctx, "PG&E polygon layer blank; keeping each outage's last-known footprint",
-			"outages", len(outages))
+		logging.Warnw(ctx, "PG&E outage layer blank; keeping what it returned, skipping the sweep",
+			"outages", len(outages), "error", oerr)
 		oerr = nil
 	}
 	if oerr != nil {

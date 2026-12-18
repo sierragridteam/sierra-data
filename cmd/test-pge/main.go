@@ -85,17 +85,33 @@ func main() {
 
 	// --- outages ---
 	fmt.Println("\n== outages ==")
-	outages, err := client.GetOutages(ctx, b)
+	outages, reads, err := client.GetOutagesReads(ctx, b)
+	// The client reads both layers again when they look caught mid-republish
+	// (one empty, or both), so a blink that the re-read fixed shows here only as
+	// the read count; one that lasted through the re-reads comes back as below.
+	blank := errors.Is(err, pge.ErrPolygonLayerBlank) || errors.Is(err, pge.ErrPointLayerBlank)
+	switch {
+	case reads > 1 && len(outages) == 0 && err == nil:
+		fmt.Printf("  both layers empty, confirmed by reading again (%d reads)\n", reads)
+	case reads > 1 && (err == nil || blank):
+		fmt.Printf("  read both layers %d times: PG&E looked mid-republish\n", reads)
+	}
 	// The blank-polygon-layer case comes back WITH its outages: the point rows are
 	// good and only the footprints are missing. Report it as the partial failure
 	// the poller records rather than as a dead fetch — this tool exists to say
-	// what the poller would do, and running it twice a minute apart is how you
-	// catch layer 8 blinking.
+	// what the poller would do.
 	if errors.Is(err, pge.ErrPolygonLayerBlank) {
 		failed = true
 		fmt.Printf("  POLYGON LAYER BLANK: %v\n", err)
 		fmt.Println("  -> the poller would degrade `pge`, skip its sweep, and keep each")
 		fmt.Println("     outage's last-known footprint rather than redraw it as a point")
+		err = nil
+	}
+	if errors.Is(err, pge.ErrPointLayerBlank) {
+		failed = true
+		fmt.Printf("  POINT LAYER BLANK: %v\n", err)
+		fmt.Println("  -> the poller would degrade `pge`, skip its sweep, and keep the")
+		fmt.Println("     outages the polygon layer listed")
 		err = nil
 	}
 	if err != nil {
