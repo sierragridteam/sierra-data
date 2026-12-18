@@ -757,6 +757,7 @@ func (d *failDoer) Do(req *http.Request) (*http.Response, error) {
 	if strings.Contains(req.URL.Path, d.path) {
 		d.n++
 		if d.n == d.failAt {
+			d.lastURLs = append(d.lastURLs, req.URL.String())
 			return &http.Response{StatusCode: 500, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("busy"))}, nil
 		}
 	}
@@ -777,8 +778,113 @@ func TestGetOutagesFailedRereadKeepsTheHalfRead(t *testing.T) {
 	if len(out) != 2 {
 		t.Errorf("got %d outages, want the 2 identified point rows", len(out))
 	}
-	if reads != 1 {
-		t.Errorf("reads = %d, want 1: the pair returned is the first read", reads)
+	if reads != 2 {
+		t.Errorf("reads = %d, want 2: both layers were asked for twice", reads)
+	}
+	if !strings.Contains(err.Error(), "not used") {
+		t.Errorf("the error should say a later read was not used: %v", err)
+	}
+}
+
+// seqDoer answers each layer from a script, one step per request: F a whole
+// layer, E an empty one, X a 500. The last step repeats.
+type seqDoer struct {
+	*routeDoer
+	script map[string]string
+	n      map[string]int
+}
+
+func newSeqDoer(points, polygons string) *seqDoer {
+	return &seqDoer{routeDoer: outageDoer(), n: map[string]int{}, script: map[string]string{
+		"/outages/MapServer/4/query": points, "/outages/MapServer/8/query": polygons}}
+}
+
+func (d *seqDoer) Do(req *http.Request) (*http.Response, error) {
+	for path, steps := range d.script {
+		if !strings.Contains(req.URL.Path, path) {
+			continue
+		}
+		i := min(d.n[path], len(steps)-1)
+		d.n[path]++
+		switch steps[i] {
+		case 'E':
+			d.lastURLs = append(d.lastURLs, req.URL.String())
+			return &http.Response{StatusCode: 200, Header: make(http.Header),
+				Body: io.NopCloser(strings.NewReader(`{"type":"FeatureCollection","features":[]}`))}, nil
+		case 'X':
+			d.lastURLs = append(d.lastURLs, req.URL.String())
+			return &http.Response{StatusCode: 500, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("busy"))}, nil
+		}
+	}
+	return d.routeDoer.Do(req)
+}
+
+func wholeRead(t *testing.T) []Outage {
+	t.Helper()
+	out, err := NewClientWithHTTPDoer("https://pge.test/43", outageDoer()).GetOutages(context.Background(), testBounds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The read-again rules, one script per case. points/polygons give each
+// request's answer in order (F whole, E empty, X 500).
+func TestGetOutagesReadAgainRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, points, polygons string
+		reads                  int
+		want                   string // "whole", "empty", "polygon-blank", "point-blank", "polygon-only", "error"
+	}{
+		{"whole", "F", "F", 1, "whole"},
+		{"quiet day: two empty reads", "E", "E", 2, "empty"},
+		{"empty then whole", "EF", "EF", 2, "whole"},
+		// A polygon gap, then the point layer's gap and the polygon layer's on
+		// the re-read: that empty pair is not "no outages".
+		{"half, empty, whole", "FEF", "EEF", 3, "whole"},
+		// Two empty reads in a row confirm each other, whatever came before.
+		{"half, empty, empty is a confirmed quiet box", "FEE", "EEE", 3, "empty"},
+		{"empty, half, empty falls back to the half", "EFE", "EEE", 3, "polygon-blank"},
+		{"empty, empty after a half is confirmed", "EEE", "FEE", 3, "empty"},
+		{"polygon layer empty throughout", "F", "E", 3, "polygon-blank"},
+		{"point layer empty throughout is polygon-only", "E", "F", 3, "polygon-only"},
+		{"point gap, then the re-read fails", "EX", "F", 2, "point-blank"},
+		{"polygon gap, re-read fails on the third read", "FFX", "EE", 3, "polygon-blank"},
+		{"empty pair, then the re-read fails", "EX", "E", 2, "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewClientWithHTTPDoer("https://pge.test/43", newSeqDoer(tc.points, tc.polygons))
+			out, reads, err := c.GetOutagesReads(context.Background(), testBounds())
+			if reads != tc.reads {
+				t.Errorf("reads = %d, want %d", reads, tc.reads)
+			}
+			switch tc.want {
+			case "whole":
+				if err != nil || !reflect.DeepEqual(out, wholeRead(t)) {
+					t.Errorf("got %d outages, %v; want a whole read", len(out), err)
+				}
+			case "empty":
+				if err != nil || len(out) != 0 {
+					t.Errorf("got %d outages, %v; want a clean empty answer", len(out), err)
+				}
+			case "polygon-blank":
+				if !errors.Is(err, ErrPolygonLayerBlank) || len(out) == 0 {
+					t.Errorf("got %d outages, %v; want the point rows with ErrPolygonLayerBlank", len(out), err)
+				}
+			case "point-blank":
+				if !errors.Is(err, ErrPointLayerBlank) || len(out) == 0 {
+					t.Errorf("got %d outages, %v; want the polygon rows with ErrPointLayerBlank", len(out), err)
+				}
+			case "polygon-only":
+				if err != nil || len(out) == 0 {
+					t.Errorf("got %d outages, %v; want the polygon rows and no error", len(out), err)
+				}
+			case "error":
+				if err == nil || errors.Is(err, ErrPolygonLayerBlank) || errors.Is(err, ErrPointLayerBlank) {
+					t.Errorf("got %d outages, %v; want a plain failure", len(out), err)
+				}
+			}
+		})
 	}
 }
 

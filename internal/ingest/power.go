@@ -93,10 +93,13 @@ func (n *PowerNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult, e
 	// the whole tick instead would throw away good point-layer updates (crew
 	// status, customer count, ETOR) every time layer 8 blinked.
 	polygonLayerBlank := errors.Is(oerr, pge.ErrPolygonLayerBlank)
-	if polygonLayerBlank {
+	// A blank POINT layer is the same partial failure from the other side: the
+	// outages built from the polygon rows land, but the set is not complete (an
+	// outage published only as a point is missing), so the sweep is skipped.
+	if polygonLayerBlank || errors.Is(oerr, pge.ErrPointLayerBlank) {
 		res.PerSource[powerSourceOutages] = oerr
-		logging.Warnw(ctx, "PG&E polygon layer blank; keeping each outage's last-known footprint",
-			"outages", len(outages))
+		logging.Warnw(ctx, "PG&E outage layer blank; keeping what it returned, skipping the sweep",
+			"outages", len(outages), "error", oerr)
 		oerr = nil
 	}
 	if oerr != nil {
