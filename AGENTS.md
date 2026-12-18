@@ -237,8 +237,10 @@ written, and anything with a server-fault code (`Unavailable`, `DeadlineExceeded
 (`service unavailable`, `internal error`), its own text kept for the log. So
 `status.Error(codes.Unavailable, "... retry shortly")` compiles, looks right, and never
 reaches the caller. When such a message tells the caller what to do, return
-`httperr.Presentable(code, msg)` (`internal/lib/httperr`); a test there fails on a bare
-`status.Error` with `Unavailable` or `DeadlineExceeded`. Never pass it another error's text.
+`httperr.Presentable(code, msg)` (`internal/lib/httperr`); a test there fails on a
+`status.Error`, `status.Errorf` or prefab `errors.NewC` call that names a server-fault code
+(it cannot see a code in a variable, a plain Go error, or a dependency such as the relay
+library, which follows the same rule in its own repository). Never pass it another error's text.
 
 ## Deploys, and the archived legacy branch
 

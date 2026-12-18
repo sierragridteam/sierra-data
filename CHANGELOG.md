@@ -21,6 +21,29 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-18
+
+### Changed: stricter request handling from the framework (prefab 0.7.0)
+
+The service moved to prefab 0.7.0, a security-hardening release. Status
+codes, error codes, the messages that say what to do ("retry shortly",
+"ask for a shorter window"), caching and CORS headers are unchanged. Four
+things a client could observe did change; none is used by a known
+consumer:
+
+- **`X-HTTP-Method-Override` is ignored.** A form `POST` to a read-only
+  path carrying `X-HTTP-Method-Override: GET` used to be answered as the
+  `GET`; it is now a `POST` and gets `400 FAILED_PRECONDITION`. Send `GET`.
+- **`GET /api/meta/config`** no longer sets a `pf-ct` cookie, returns
+  `"csrfToken": ""` and is `Cache-Control: no-store`. The API has no
+  sessions and never used the token.
+- **An internal failure never carries its own text.** A `500` says
+  `internal error`; a request that ran out of time says
+  `deadline exceeded` (it said `context deadline exceeded`). Match on
+  `code` / `codeName`, not on `message`.
+- **Error responses that are `Cache-Control: no-store`** also send
+  `Pragma: no-cache`.
+
 ## 2026-12-10 (latest: public channel messages, advert senders, reach)
 
 ### Added: the text of messages on listed PUBLIC channels
