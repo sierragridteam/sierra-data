@@ -79,7 +79,14 @@ func (n *PowerNormalizer) Poll(ctx context.Context, prior Prior) (*PollResult, e
 
 	res := &PollResult{PerSource: map[string]error{}}
 
-	outages, oerr := n.client.GetOutages(ctx, bounds)
+	outages, reads, oerr := n.client.GetOutagesReads(ctx, bounds)
+	if reads > 1 && (len(outages) > 0 || oerr != nil) {
+		// PG&E looked mid-republish and the layers were read again; see
+		// pge.readOutageLayers. Logged so the rate is visible, not as a fault.
+		// A quiet box (both layers empty, confirmed by the one re-read) is not
+		// logged: that is every poll on a day with no outages.
+		logging.Infow(ctx, "PG&E outage layers read again", "reads", reads, "outages", len(outages), "error", oerr)
+	}
 	// A blank polygon layer is a PARTIAL failure, handled like the freshness gate
 	// below: the outages it came with are real and still upsert, while the
 	// source's health degrades and its disappearance sweep is skipped. Failing

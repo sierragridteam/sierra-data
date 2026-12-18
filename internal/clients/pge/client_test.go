@@ -696,20 +696,107 @@ func TestGetOutagesStillBlankAfterRereadsReportsItself(t *testing.T) {
 	}
 }
 
-// A quiet poll (both layers empty) and a normal one are read once.
-func TestGetOutagesReadsAMatchedPairOnce(t *testing.T) {
+// A normal poll is read once; a quiet one (both layers empty) once more, to
+// confirm it.
+func TestGetOutagesReadCounts(t *testing.T) {
 	empty := `{"type":"FeatureCollection","features":[]}`
-	for name, doer := range map[string]*routeDoer{
-		"both empty": {routes: map[string]string{"/outages/MapServer/4/query": empty, "/outages/MapServer/8/query": empty}},
-		"both full":  outageDoer(),
+	for name, tc := range map[string]struct {
+		doer  *routeDoer
+		reads int
+	}{
+		"both full":  {outageDoer(), 1},
+		"both empty": {&routeDoer{routes: map[string]string{"/outages/MapServer/4/query": empty, "/outages/MapServer/8/query": empty}}, 2},
 	} {
-		c := NewClientWithHTTPDoer("https://pge.test/43", doer)
-		if _, err := c.GetOutages(context.Background(), testBounds()); err != nil {
+		c := NewClientWithHTTPDoer("https://pge.test/43", tc.doer)
+		out, reads, err := c.GetOutagesReads(context.Background(), testBounds())
+		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if n := len(doer.urlsContaining("/outages/MapServer/8/query")); n != 1 {
-			t.Errorf("%s: polygon layer read %d times, want 1", name, n)
+		if name == "both empty" && len(out) != 0 {
+			t.Errorf("%s: got %d outages", name, len(out))
 		}
+		if reads != tc.reads {
+			t.Errorf("%s: read %d times, want %d", name, reads, tc.reads)
+		}
+		if n := len(tc.doer.urlsContaining("/outages/MapServer/8/query")); n != tc.reads {
+			t.Errorf("%s: polygon layer requested %d times, want %d", name, n, tc.reads)
+		}
+	}
+}
+
+// A poll that catches the point layer's gap and then the polygon layer's reads
+// both empty. Taken as is, that is "no outages", and the resolve sweep would
+// restore every stored outage. The one re-read finds them.
+func TestGetOutagesBothLayersCaughtMidRepublishAreReadAgain(t *testing.T) {
+	doer := newSwapDoer(map[string]int{"/outages/MapServer/4/query": 1, "/outages/MapServer/8/query": 1})
+	c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+
+	out, err := c.GetOutages(context.Background(), testBounds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := NewClientWithHTTPDoer("https://pge.test/43", outageDoer()).GetOutages(context.Background(), testBounds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, want) {
+		t.Errorf("got %d outages, want the %d of a whole read", len(out), len(want))
+	}
+}
+
+// failDoer answers like a swapDoer, except that read number failAt of path
+// (counted from 1) is a 500.
+type failDoer struct {
+	*swapDoer
+	path   string
+	failAt int
+	n      int
+}
+
+func (d *failDoer) Do(req *http.Request) (*http.Response, error) {
+	if strings.Contains(req.URL.Path, d.path) {
+		d.n++
+		if d.n == d.failAt {
+			return &http.Response{StatusCode: 500, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("busy"))}, nil
+		}
+	}
+	return d.swapDoer.Do(req)
+}
+
+// A re-read that fails after a half-empty read keeps that read: its point rows
+// are good, and the caller already handles a blank polygon layer as a partial
+// failure. Failing the whole poll would lose their updates for the tick.
+func TestGetOutagesFailedRereadKeepsTheHalfRead(t *testing.T) {
+	doer := &failDoer{swapDoer: newSwapDoer(map[string]int{"/outages/MapServer/8/query": 1}), path: "/outages/MapServer/4/query", failAt: 2}
+	c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+
+	out, reads, err := c.GetOutagesReads(context.Background(), testBounds())
+	if !errors.Is(err, ErrPolygonLayerBlank) {
+		t.Fatalf("got %v, want the half read reported as a blank polygon layer", err)
+	}
+	if len(out) != 2 {
+		t.Errorf("got %d outages, want the 2 identified point rows", len(out))
+	}
+	if reads != 1 {
+		t.Errorf("reads = %d, want 1: the pair returned is the first read", reads)
+	}
+}
+
+// After a both-empty read, a failed re-read is a failure: an unconfirmed empty
+// answer would resolve every stored outage.
+func TestGetOutagesFailedRereadNeverConfirmsEmpty(t *testing.T) {
+	doer := &failDoer{
+		swapDoer: newSwapDoer(map[string]int{"/outages/MapServer/4/query": 1, "/outages/MapServer/8/query": 1}),
+		path:     "/outages/MapServer/8/query", failAt: 2,
+	}
+	c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+
+	out, err := c.GetOutages(context.Background(), testBounds())
+	if err == nil {
+		t.Fatalf("got %d outages and no error; an empty read that could not be confirmed must fail", len(out))
+	}
+	if !strings.Contains(err.Error(), "polygons") {
+		t.Errorf("the error should name the layer: %v", err)
 	}
 }
 

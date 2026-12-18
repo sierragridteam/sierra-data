@@ -207,10 +207,24 @@ var ErrPolygonLayerBlank = errors.New("PG&E outage polygon layer returned no row
 // the event content hash, so every blip would mint a spurious revision pair in
 // the history of an outage that never changed.
 func (c *Client) GetOutages(ctx context.Context, b Bounds) ([]Outage, error) {
-	points, polys, err := c.readOutageLayers(ctx, b)
+	out, _, err := c.GetOutagesReads(ctx, b)
+	return out, err
+}
+
+// GetOutagesReads is GetOutages, also saying how many times it read both
+// layers: more than one means PG&E looked mid-republish (see readOutageLayers).
+func (c *Client) GetOutagesReads(ctx context.Context, b Bounds) ([]Outage, int, error) {
+	points, polys, reads, err := c.readOutageLayers(ctx, b)
 	if err != nil {
-		return nil, err
+		return nil, reads, err
 	}
+	out, err := joinOutages(points, polys)
+	return out, reads, err
+}
+
+// joinOutages joins the polygon rows onto the point rows by OUTAGE_ID and
+// applies the schema-break and blank-layer guards.
+func joinOutages(points, polys []outageFeature) ([]Outage, error) {
 
 	// An outage can be published as several polygon rows (a multi-part affected
 	// area). Combine them into one MultiPolygon so the outage stays ONE event.
@@ -324,40 +338,63 @@ func (c *Client) GetOutages(ctx context.Context, b Bounds) ([]Outage, error) {
 	return out, nil
 }
 
-// readOutageLayers reads the point and polygon layers, and reads both again
-// (up to swapRereads times, swapWait apart) while exactly one of them is empty.
+// readOutageLayers reads the point and polygon layers, and reads both again,
+// swapWait apart, while what it got looks like PG&E caught mid-republish. It
+// returns the pair it settled on and how many times it read both layers.
 //
 // PG&E republishes the outage layers every three minutes or so, one layer at a
 // time, and a layer reads as empty for a second or two while it is replaced.
-// Sampled live on 2026-12-18 every two seconds over ten minutes: each of the
-// four republishes showed one sample with the polygon layer empty (and one also
-// with the point layer empty), the next sample full again. A poll that lands in
-// that gap used to report ErrPolygonLayerBlank and mark the source stale until
-// the next poll five minutes later, about one poll in four that afternoon.
-// Reading both layers again a few seconds later gets a matched pair.
+// Sampled live on 2026-12-18 every two seconds over fourteen minutes, across
+// four republishes: three showed a sample with the polygon layer empty, and in
+// one of those the sample before had the point layer empty, two seconds
+// earlier; each next sample was whole, and no single sample had both empty.
+// The 10-minute live run that followed (442 polls of this function) saw three
+// half-empty first reads, each whole on the first re-read, and none both
+// empty. A poll that lands in that gap used to report
+// ErrPolygonLayerBlank and mark the source stale until the next poll five
+// minutes later: four times between 18:00 and 19:20 UTC that day.
 //
-// A pair that is still half-empty after the re-reads is returned as it is, and
-// GetOutages reports it as before. Both layers empty is a quiet poll, not a
-// republish, and is not read again.
-func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys []outageFeature, err error) {
-	for read := 0; ; read++ {
-		points, err = c.queryOutageLayer(ctx, outagePointsPath, b)
-		if err != nil {
-			return nil, nil, fmt.Errorf("PG&E outage points: %w", err)
+//   - Exactly one layer empty: read both again, up to swapRereads times. Both,
+//     not only the empty one: the other half may predate the republish. A pair
+//     still half-empty after that is returned as it is, and GetOutages reports
+//     it as before.
+//   - Both layers empty: read both again once. It is usually a quiet day, but
+//     a poll could catch the point layer's gap and then the polygon layer's,
+//     and an empty answer resolves every stored outage (`pge` is a resolve
+//     source). One read more costs nothing on a quiet day.
+//   - A re-read that fails after a half-empty read returns that half-empty
+//     pair, which is the partial failure the caller already handles: the point
+//     rows are good. After a both-empty read it returns the error, so a
+//     suspected blink is never taken as "no outages" unconfirmed.
+func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys []outageFeature, reads int, err error) {
+	halfEmpty := func(p, g []outageFeature) bool { return (len(p) == 0) != (len(g) == 0) }
+	for reads = 1; ; reads++ {
+		p, perr := c.queryOutageLayer(ctx, outagePointsPath, b)
+		var g []outageFeature
+		var gerr error
+		if perr == nil {
+			g, gerr = c.queryOutageLayer(ctx, outagePolygonsPath, b)
 		}
-		polys, err = c.queryOutageLayer(ctx, outagePolygonsPath, b)
-		if err != nil {
-			return nil, nil, fmt.Errorf("PG&E outage polygons: %w", err)
+		if perr != nil || gerr != nil {
+			if reads > 1 && halfEmpty(points, polys) {
+				return points, polys, reads - 1, nil
+			}
+			if perr != nil {
+				return nil, nil, reads, fmt.Errorf("PG&E outage points: %w", perr)
+			}
+			return nil, nil, reads, fmt.Errorf("PG&E outage polygons: %w", gerr)
 		}
-		if (len(points) == 0) == (len(polys) == 0) || read == swapRereads {
-			return points, polys, nil
+		points, polys = p, g
+		again := (halfEmpty(p, g) && reads <= swapRereads) || (len(p) == 0 && len(g) == 0 && reads == 1)
+		if !again {
+			return points, polys, reads, nil
 		}
 		if c.swapWait > 0 {
 			t := time.NewTimer(c.swapWait)
 			select {
 			case <-ctx.Done():
 				t.Stop()
-				return nil, nil, ctx.Err()
+				return nil, nil, reads, fmt.Errorf("PG&E outage layers: waiting to read again: %w", ctx.Err())
 			case <-t.C:
 			}
 		}
