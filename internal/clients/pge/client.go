@@ -93,18 +93,27 @@ type HTTPDoer interface {
 type Client struct {
 	httpClient HTTPDoer
 	baseURL    string
+	// swapWait is how long GetOutages waits before reading both outage layers
+	// again when one came back empty and the other did not. See readOutageLayers.
+	swapWait time.Duration
 }
+
+// swapRereads is how many times GetOutages reads both outage layers again when
+// one came back empty and the other did not.
+const swapRereads = 2
 
 // NewClient creates a PG&E client against the live service.
 func NewClient() *Client {
 	return &Client{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 		baseURL:    DefaultBaseURL,
+		swapWait:   5 * time.Second,
 	}
 }
 
 // NewClientWithHTTPDoer creates a client with a custom doer + service root
-// (testing). The root is folder 43; layer paths are appended.
+// (testing). The root is folder 43; layer paths are appended. It re-reads a
+// half-empty pair of outage layers without waiting.
 func NewClientWithHTTPDoer(baseURL string, httpClient HTTPDoer) *Client {
 	return &Client{httpClient: httpClient, baseURL: strings.TrimSuffix(baseURL, "/")}
 }
@@ -198,13 +207,9 @@ var ErrPolygonLayerBlank = errors.New("PG&E outage polygon layer returned no row
 // the event content hash, so every blip would mint a spurious revision pair in
 // the history of an outage that never changed.
 func (c *Client) GetOutages(ctx context.Context, b Bounds) ([]Outage, error) {
-	points, err := c.queryOutageLayer(ctx, outagePointsPath, b)
+	points, polys, err := c.readOutageLayers(ctx, b)
 	if err != nil {
-		return nil, fmt.Errorf("PG&E outage points: %w", err)
-	}
-	polys, err := c.queryOutageLayer(ctx, outagePolygonsPath, b)
-	if err != nil {
-		return nil, fmt.Errorf("PG&E outage polygons: %w", err)
+		return nil, err
 	}
 
 	// An outage can be published as several polygon rows (a multi-part affected
@@ -317,6 +322,46 @@ func (c *Client) GetOutages(ctx context.Context, b Bounds) ([]Outage, error) {
 		return out, ErrPolygonLayerBlank
 	}
 	return out, nil
+}
+
+// readOutageLayers reads the point and polygon layers, and reads both again
+// (up to swapRereads times, swapWait apart) while exactly one of them is empty.
+//
+// PG&E republishes the outage layers every three minutes or so, one layer at a
+// time, and a layer reads as empty for a second or two while it is replaced.
+// Sampled live on 2026-12-18 every two seconds over ten minutes: each of the
+// four republishes showed one sample with the polygon layer empty (and one also
+// with the point layer empty), the next sample full again. A poll that lands in
+// that gap used to report ErrPolygonLayerBlank and mark the source stale until
+// the next poll five minutes later, about one poll in four that afternoon.
+// Reading both layers again a few seconds later gets a matched pair.
+//
+// A pair that is still half-empty after the re-reads is returned as it is, and
+// GetOutages reports it as before. Both layers empty is a quiet poll, not a
+// republish, and is not read again.
+func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys []outageFeature, err error) {
+	for read := 0; ; read++ {
+		points, err = c.queryOutageLayer(ctx, outagePointsPath, b)
+		if err != nil {
+			return nil, nil, fmt.Errorf("PG&E outage points: %w", err)
+		}
+		polys, err = c.queryOutageLayer(ctx, outagePolygonsPath, b)
+		if err != nil {
+			return nil, nil, fmt.Errorf("PG&E outage polygons: %w", err)
+		}
+		if (len(points) == 0) == (len(polys) == 0) || read == swapRereads {
+			return points, polys, nil
+		}
+		if c.swapWait > 0 {
+			t := time.NewTimer(c.swapWait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, nil, ctx.Err()
+			case <-t.C:
+			}
+		}
+	}
 }
 
 // GetPSPSAreas returns PSPS coverage polygon rows intersecting the bounding

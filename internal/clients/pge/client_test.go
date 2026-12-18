@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -616,6 +617,117 @@ func TestGetOutagesBlankPolygonLayerReportsItself(t *testing.T) {
 		if o.HasPolygon {
 			t.Errorf("%s has no polygon this fetch; the caller decides what to do about it", o.ID)
 		}
+	}
+}
+
+// swapDoer answers like routeDoer, except that the first blank[path] reads of a
+// path return an empty layer: PG&E's map mid-republish.
+type swapDoer struct {
+	*routeDoer
+	blank map[string]int
+	reads map[string]int
+}
+
+func (d *swapDoer) Do(req *http.Request) (*http.Response, error) {
+	for frag, n := range d.blank {
+		if strings.Contains(req.URL.Path, frag) {
+			d.reads[frag]++
+			if d.reads[frag] <= n {
+				d.lastURLs = append(d.lastURLs, req.URL.String())
+				return &http.Response{StatusCode: 200, Header: make(http.Header),
+					Body: io.NopCloser(strings.NewReader(`{"type":"FeatureCollection","features":[]}`))}, nil
+			}
+		}
+	}
+	return d.routeDoer.Do(req)
+}
+
+func newSwapDoer(blank map[string]int) *swapDoer {
+	return &swapDoer{routeDoer: outageDoer(), blank: blank, reads: map[string]int{}}
+}
+
+// PG&E republishes the outage layers every few minutes, one at a time, and a
+// layer reads as empty for a second or two while it is replaced. A poll that
+// lands there reads both layers again and gets the matched pair: no blank
+// report, every footprint joined.
+func TestGetOutagesRereadsALayerCaughtMidRepublish(t *testing.T) {
+	for _, path := range []string{"/outages/MapServer/8/query", "/outages/MapServer/4/query"} {
+		t.Run(path, func(t *testing.T) {
+			doer := newSwapDoer(map[string]int{path: 1})
+			c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+
+			out, err := c.GetOutages(context.Background(), testBounds())
+			if err != nil {
+				t.Fatalf("the second read is whole; got %v", err)
+			}
+			want, err := NewClientWithHTTPDoer("https://pge.test/43", outageDoer()).GetOutages(context.Background(), testBounds())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(out, want) {
+				t.Errorf("got %+v\nwant the outages of a whole read %+v", out, want)
+			}
+			// Both layers are read again, not only the empty one: the other half of the
+			// first read may be from before the republish.
+			for _, layer := range []string{"/outages/MapServer/4/query", "/outages/MapServer/8/query"} {
+				if n := len(doer.urlsContaining(layer)); n != 2 {
+					t.Errorf("%s read %d times, want 2", layer, n)
+				}
+			}
+		})
+	}
+}
+
+// A layer still empty after the re-reads is reported as before, and the reads
+// stop: three of each, no more.
+func TestGetOutagesStillBlankAfterRereadsReportsItself(t *testing.T) {
+	doer := newSwapDoer(map[string]int{"/outages/MapServer/8/query": 100})
+	c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+
+	out, err := c.GetOutages(context.Background(), testBounds())
+	if !errors.Is(err, ErrPolygonLayerBlank) {
+		t.Fatalf("a polygon layer blank on every read must report itself, got %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("got %d outages, want the 2 identified point rows", len(out))
+	}
+	if n := len(doer.urlsContaining("/outages/MapServer/8/query")); n != 1+swapRereads {
+		t.Errorf("polygon layer read %d times, want %d", n, 1+swapRereads)
+	}
+}
+
+// A quiet poll (both layers empty) and a normal one are read once.
+func TestGetOutagesReadsAMatchedPairOnce(t *testing.T) {
+	empty := `{"type":"FeatureCollection","features":[]}`
+	for name, doer := range map[string]*routeDoer{
+		"both empty": {routes: map[string]string{"/outages/MapServer/4/query": empty, "/outages/MapServer/8/query": empty}},
+		"both full":  outageDoer(),
+	} {
+		c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+		if _, err := c.GetOutages(context.Background(), testBounds()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := len(doer.urlsContaining("/outages/MapServer/8/query")); n != 1 {
+			t.Errorf("%s: polygon layer read %d times, want 1", name, n)
+		}
+	}
+}
+
+// The wait between reads gives way to the caller's context.
+func TestGetOutagesWaitEndsWithTheContext(t *testing.T) {
+	doer := newSwapDoer(map[string]int{"/outages/MapServer/8/query": 100})
+	c := NewClientWithHTTPDoer("https://pge.test/43", doer)
+	c.swapWait = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := c.GetOutages(ctx, testBounds())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the context's error", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("waited %s after the context ended", d)
 	}
 }
 

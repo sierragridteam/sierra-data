@@ -315,7 +315,17 @@ Three feeds, four requests:
   afternoon**, every one of them its area redrawn as its own centre point and
   back, with the Hwy 4 corridor place attaching and detaching each time.
 
-  `GetOutages` reports it as `ErrPolygonLayerBlank` **and still returns the
+  **Most blanks are PG&E republishing the map.** Sampled every 2 s for ten
+  minutes on 2026-12-18: the `lastupdate_time` stamp moved every ~3 minutes,
+  and around each move one sample had layer 8 empty (once, layer 4), the next
+  sample whole. That afternoon one 5-minute poll in four landed in such a gap.
+  So `GetOutages` reads both layers again, up to twice, 5 s apart
+  (`readOutageLayers`), whenever exactly one came back empty, and uses the
+  matched pair. Both layers are read again, not only the empty one: the other
+  half may predate the republish. Both empty is a quiet poll and is read once.
+
+  If the pair is still half-empty after that, `GetOutages` reports it as
+  `ErrPolygonLayerBlank` **and still returns the
   outages** — the point rows are good, only the footprints are missing. The
   poller treats it like the freshness gate: degrade the `pge` source, skip its
   sweep, keep the events, and carry each outage's last-known footprint rather
