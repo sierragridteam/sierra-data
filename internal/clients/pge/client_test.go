@@ -781,8 +781,8 @@ func TestGetOutagesFailedRereadKeepsTheHalfRead(t *testing.T) {
 	if reads != 2 {
 		t.Errorf("reads = %d, want 2: both layers were asked for twice", reads)
 	}
-	if !strings.Contains(err.Error(), "not used") {
-		t.Errorf("the error should say a later read was not used: %v", err)
+	if !strings.Contains(err.Error(), "reading again failed") {
+		t.Errorf("the error should say the re-read failed: %v", err)
 	}
 }
 

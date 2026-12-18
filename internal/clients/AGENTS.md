@@ -353,7 +353,8 @@ Three feeds, four requests:
   hypothesis below better than a pure timing window does.
 
   If the pair is still half-empty after that, `GetOutages` reports it as
-  `ErrPolygonLayerBlank` **and still returns the
+  `ErrPolygonLayerBlank` (or `ErrPointLayerBlank` when the point layer is the
+  empty one) **and still returns the
   outages** — the point rows are good, only the footprints are missing. The
   poller treats it like the freshness gate: degrade the `pge` source, skip its
   sweep, keep the events, and carry each outage's last-known footprint rather

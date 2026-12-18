@@ -94,12 +94,12 @@ type Client struct {
 	httpClient HTTPDoer
 	baseURL    string
 	// swapWait is how long GetOutages waits before reading both outage layers
-	// again when one came back empty and the other did not. See readOutageLayers.
+	// again when one or both came back empty. See readOutageLayers.
 	swapWait time.Duration
 }
 
-// swapRereads is how many times GetOutages reads both outage layers again when
-// one came back empty and the other did not.
+// swapRereads is how many times, at most, GetOutages reads both outage layers
+// again when one or both came back empty.
 const swapRereads = 2
 
 // NewClient creates a PG&E client against the live service.
@@ -112,8 +112,8 @@ func NewClient() *Client {
 }
 
 // NewClientWithHTTPDoer creates a client with a custom doer + service root
-// (testing). The root is folder 43; layer paths are appended. It re-reads a
-// half-empty pair of outage layers without waiting.
+// (testing). The root is folder 43; layer paths are appended. It re-reads an
+// empty or half-empty pair of outage layers without waiting.
 func NewClientWithHTTPDoer(baseURL string, httpClient HTTPDoer) *Client {
 	return &Client{httpClient: httpClient, baseURL: strings.TrimSuffix(baseURL, "/")}
 }
@@ -200,7 +200,8 @@ var ErrPolygonLayerBlank = errors.New("PG&E outage polygon layer returned no row
 
 // ErrPointLayerBlank reports that the outage POINT layer answered with no rows
 // while the polygon layer had outages, and reading again could not confirm it
-// (the re-read failed, or came back with both layers empty): PG&E was probably
+// (a re-read failed, came back with both layers empty, or an earlier read did
+// not have the same shape): PG&E was probably
 // caught mid-republish (see readOutageLayers). The outages built from the
 // polygon rows are RETURNED with it, like ErrPolygonLayerBlank, and the caller
 // must not treat the set as complete: an outage the point layer lists without
@@ -241,7 +242,7 @@ func (c *Client) GetOutagesReads(ctx context.Context, b Bounds) ([]Outage, int, 
 		err = ErrPointLayerBlank
 	}
 	if err != nil && fallback != nil {
-		err = fmt.Errorf("%w (a later read was not used: %v)", err, fallback)
+		err = fmt.Errorf("%w (%v)", err, fallback)
 	}
 	return out, reads, err
 }
@@ -406,7 +407,7 @@ func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys 
 		p, g, rerr := c.readBothOutageLayers(ctx, b)
 		if rerr != nil {
 			if reads > 1 && half(points, polys) {
-				return points, polys, reads, rerr, nil
+				return points, polys, reads, fmt.Errorf("reading again failed: %w", rerr), nil
 			}
 			return nil, nil, reads, nil, rerr
 		}
@@ -417,9 +418,9 @@ func (c *Client) readOutageLayers(ctx context.Context, b Bounds) (points, polys 
 		case none(p, g) && reads > 1 && none(points, polys):
 			return p, g, reads, nil, nil
 		case reads > swapRereads && none(p, g):
-			return points, polys, reads, errors.New("the last read had both layers empty"), nil
+			return points, polys, reads, errors.New("the read after it had both layers empty and was not used"), nil
 		case reads > swapRereads && len(p) == 0 && !polygonOnlyEveryRead:
-			return p, g, reads, errors.New("an earlier read did not have the point layer empty"), nil
+			return p, g, reads, errors.New("not every read had the point layer empty and the polygon layer not, so polygon-only is unconfirmed"), nil
 		case reads > swapRereads:
 			return p, g, reads, nil, nil
 		}
