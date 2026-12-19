@@ -113,7 +113,18 @@ func fromRoadImpact(impact string) string {
 //
 // Anything unrecognized grades MODERATE: nothing says how much is closed, and
 // under-rating a closure is the worse error.
-func fromLaneClosure(facility, closureType, lanesClosed string, totalLanes int) string {
+//
+// A seasonal pass closure is INFO whatever it closes: Caltrans files the
+// winter closures of Ebbetts (T4PA), Sonora (T108GA), Monitor (T89AA) and
+// Tioga (T120BA) passes as full closures with work type "Winter Closure",
+// standing from the first big snow until spring. That is the road's yearly
+// state, not today's news, as the Ebbetts gate on chain_control and
+// road.beyond[] on road_segment already say; at SEVERE all four led every
+// "most severe" list all winter.
+func fromLaneClosure(workType, facility, closureType, lanesClosed string, totalLanes int) string {
+	if seasonalWorkType(workType) {
+		return SevInfo
+	}
 	ramp := strings.Contains(strings.ToLower(facility), "ramp")
 	closed := func() string {
 		if ramp {
@@ -140,6 +151,17 @@ func fromLaneClosure(facility, closureType, lanesClosed string, totalLanes int) 
 	default:
 		return SevModerate
 	}
+}
+
+// seasonalWorkType reports whether a CWWP2 work type names a pass's winter
+// closure ("Winter Closure", the only seasonal wording seen in the feed).
+// IsSeasonalClosureWorkType exports it for the place summary.
+func seasonalWorkType(workType string) bool {
+	switch strings.ToLower(strings.Join(strings.Fields(workType), " ")) {
+	case "winter closure":
+		return true
+	}
+	return false
 }
 
 // closedLanes reads CWWP2's lanesClosed list ("1, RShoulder", "All",

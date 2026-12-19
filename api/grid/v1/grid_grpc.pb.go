@@ -267,7 +267,8 @@ type GridServiceClient interface {
 	//
 	// Ambient state is kept out of the hazard rollup (`totalActive`,
 	// `severityCounts`, `topEvents`, `mode`): MESH nodes, BURN_STATUS, INFO-level
-	// POWER outages, and SCHEDULED road closures. MESH and BURN_STATUS appear only
+	// POWER outages, SCHEDULED road closures, and the seasonal pass closures
+	// (work type "Winter Closure"). MESH and BURN_STATUS appear only
 	// in their own `comms` and `burn` domains. The `evacuation` invariant: see
 	// `summary.activeEvacuations`. Computed fresh on each call; no ETag.
 	GetPlaceSummary(ctx context.Context, in *GetPlaceSummaryRequest, opts ...grpc.CallOption) (*PlaceSummary, error)
@@ -1167,7 +1168,8 @@ type GridServiceServer interface {
 	//
 	// Ambient state is kept out of the hazard rollup (`totalActive`,
 	// `severityCounts`, `topEvents`, `mode`): MESH nodes, BURN_STATUS, INFO-level
-	// POWER outages, and SCHEDULED road closures. MESH and BURN_STATUS appear only
+	// POWER outages, SCHEDULED road closures, and the seasonal pass closures
+	// (work type "Winter Closure"). MESH and BURN_STATUS appear only
 	// in their own `comms` and `burn` domains. The `evacuation` invariant: see
 	// `summary.activeEvacuations`. Computed fresh on each call; no ETag.
 	GetPlaceSummary(context.Context, *GetPlaceSummaryRequest) (*PlaceSummary, error)

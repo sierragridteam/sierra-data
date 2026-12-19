@@ -572,3 +572,19 @@ func TestLaneClosurePoll_OverrunGraceDefault(t *testing.T) {
 	assert.Nil(t, findEvent(res.Events, overrun), "past the default grace: not emitted, so the sweep resolves it")
 	assert.Nil(t, res.PerSource)
 }
+
+// A pass's winter closure is the road's yearly state: INFO, not the SEVERE a
+// full closure otherwise is. T108GA is Sonora Pass as CWWP2 listed it on
+// 2026-12-15; Ebbetts (T4PA), Monitor (T89AA) and Tioga (T120BA) read the same.
+func TestLaneClosureEvent_WinterClosureIsInfo(t *testing.T) {
+	gate := cwwp2.Location{Route: "SR-108", Name: "Closure Gate #1", Latitude: 38.250716, Longitude: -119.997818, HasPosition: true}
+	lc := cwwp2.LaneClosure{District: 10, ID: "T108GA-0002-2026-12-15-10:45:00", ClosureID: "T108GA", LogNumber: "2",
+		FlowDirection: "East / West", Facility: "Conventional Hwy", ClosureType: "Full", WorkType: "Winter Closure",
+		LanesClosed: "All", TotalLanes: 2, Begin: gate, End: cwwp2.Location{Route: "SR-108", Name: "Sonora Pass"}}
+	ev := buildLaneClosureEvent(lc, gridv1.EventStatus_ACTIVE)
+	assert.Equal(t, gridv1.Severity_INFO, ev.GetSeverity())
+
+	lc.WorkType = "Paving"
+	assert.Equal(t, gridv1.Severity_SEVERE, buildLaneClosureEvent(lc, gridv1.EventStatus_ACTIVE).GetSeverity(),
+		"any other full closure stays SEVERE")
+}

@@ -11544,9 +11544,10 @@ func (x *PlaceSummary) GetSources() []*SummarySourceHealth {
 //
 // It counts the place's ACTIVE and SCHEDULED events except four carve-outs:
 // MESH nodes and BURN_STATUS (ambient state, shown in their own domains), POWER
-// outages at INFO (single-customer service calls), and SCHEDULED road closures
-// (planned roadwork). A SCHEDULED weather watch or PSPS still counts. Condition
-// layers never count here.
+// outages at INFO (single-customer service calls), and road closures that are
+// a calendar, not news: SCHEDULED windows (planned roadwork) and a pass's
+// winter closure (work type "Winter Closure", ACTIVE all winter). A SCHEDULED
+// weather watch or PSPS still counts. Condition layers never count here.
 type SummaryStats struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Highest severity among the counted events; `INFO` when there are none.
@@ -11763,11 +11764,12 @@ func (x *SummaryTopEvent) GetSource() string {
 //
 // Domain inputs: `fire` = WILDFIRE events + the fire_weather condition;
 // `evacuation` = EVACUATION; `weather` = WEATHER_ALERT; `roads` = ROAD_INCIDENT
-// events (not SCHEDULED roadwork) + the chain_control and road_segment
-// conditions; `seismic` = EARTHQUAKE; `power` = POWER (including INFO
-// outages); `burn` = BURN_STATUS; `comms` = MESH. A domain counts every one of
-// its ACTIVE and SCHEDULED events at any severity, but a condition only when it
-// is above INFO (an open road or normal fire weather is not "active").
+// events (not SCHEDULED roadwork or a pass's winter closure) + the
+// chain_control and road_segment conditions; `seismic` = EARTHQUAKE; `power` =
+// POWER (including INFO outages); `burn` = BURN_STATUS; `comms` = MESH. A
+// domain counts every one of its other ACTIVE and SCHEDULED events at any
+// severity, but a condition only when it is above INFO (an open road or normal
+// fire weather is not "active").
 type SummaryDomain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Domain name.
