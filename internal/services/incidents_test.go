@@ -15,6 +15,7 @@ import (
 	"github.com/sierragridteam/sierra-data/internal/clients/caltrans"
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/lib/alerts"
+	"github.com/sierragridteam/sierra-data/internal/lib/routing"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -739,26 +740,49 @@ func TestEnhanceIncident_BudgetCap(t *testing.T) {
 	}
 }
 
-// A model that hangs is asked once per refresh, not once per incident; any
-// other failure spends one call of the budget.
-func TestEnhanceIncident_TimeoutEndsTheRefreshsBudget(t *testing.T) {
-	for _, c := range []struct {
-		err  error
-		want int
+// A model that hangs is asked once per pass, not once per alert, and incidents
+// and road alerts share the pause. Any other failure does not hold calls back,
+// and neither does a caller whose own context ran out.
+func TestEnhancement_TimeoutPausesTheModel(t *testing.T) {
+	timeout := fmt.Errorf("alert enhancer: %w", context.DeadlineExceeded)
+	expired, cancel := context.WithDeadline(testCtx(), time.Unix(0, 0))
+	defer cancel()
+	for name, c := range map[string]struct {
+		ctx       context.Context
+		err       error
+		wantCalls int
 	}{
-		{fmt.Errorf("alert enhancer: %w", context.DeadlineExceeded), maxIncidentEnhancementsPerRefresh},
-		{errors.New("throttled"), 1},
+		"timeout":        {testCtx(), timeout, 1},
+		"other failure":  {testCtx(), errors.New("throttled"), 3},
+		"caller gave up": {expired, timeout, 3},
 	} {
-		s := enhancementTestService(&mockEnhancer{err: c.err})
-		apiCalls := 0
-		inc := &api.Incident{Id: "c1", Description: "Car Fire", Location: &api.Coordinates{Latitude: 38.1, Longitude: -120.5}}
-		s.enhanceIncident(testCtx(), inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire", StyleUrl: "#chp"}, &apiCalls)
-		if apiCalls != c.want {
-			t.Errorf("%v: budget used = %d, want %d", c.err, apiCalls, c.want)
-		}
-		if inc.Description != "Car Fire" {
-			t.Errorf("%v: structural fields changed: %+v", c.err, inc)
-		}
+		t.Run(name, func(t *testing.T) {
+			enhancer := &mockEnhancer{err: c.err}
+			s := enhancementTestService(enhancer)
+			now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+			s.now = func() time.Time { return now }
+
+			apiCalls := 0
+			inc := &api.Incident{Id: "c1", Description: "Car Fire", Location: &api.Coordinates{Latitude: 38.1, Longitude: -120.5}}
+			s.enhanceIncident(c.ctx, inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire"}, &apiCalls)
+			for _, text := range []string{"one", "two"} {
+				if _, err := s.EnhanceAlertWithAI(c.ctx, routing.ClassifiedAlert{UnclassifiedAlert: routing.UnclassifiedAlert{Title: text, Description: text}}); err == nil {
+					t.Fatal("want an error")
+				}
+			}
+			if enhancer.calls != c.wantCalls {
+				t.Errorf("model calls = %d, want %d", enhancer.calls, c.wantCalls)
+			}
+			if inc.Description != "Car Fire" {
+				t.Errorf("structural fields changed: %+v", inc)
+			}
+
+			now = now.Add(modelPause)
+			_, _ = s.EnhanceAlertWithAI(c.ctx, routing.ClassifiedAlert{UnclassifiedAlert: routing.UnclassifiedAlert{Title: "three", Description: "three"}})
+			if enhancer.calls != c.wantCalls+1 {
+				t.Errorf("after the pause: model calls = %d, want %d", enhancer.calls, c.wantCalls+1)
+			}
+		})
 	}
 }
 

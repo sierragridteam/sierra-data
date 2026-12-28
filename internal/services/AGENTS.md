@@ -249,8 +249,9 @@ only the placeholder until enhancement lands. Cache-miss calls are capped at
 `maxIncidentEnhancementsPerRefresh` per refresh to bound latency/cost;
 deferred incidents pick up enhancement on a later refresh. Enhancement is
 strictly additive: failures keep the structural fields and heuristic severity.
-A call that times out ends enhancement for the refresh, so a model that hangs
-costs one `ai.timeout` and not five. The model is `ai.model` in prefab.yaml, on
+After a call that times out, `enhanceRawAlert` does not ask the model again for
+`modelPause` (incidents and road alerts share it), so a model that hangs costs a
+refresh one `ai.timeout` and not one per alert. The model is `ai.model` in prefab.yaml, on
 Amazon Bedrock (root `AGENTS.md`).
 
 Each incident normalizes to the same primitives the other APIs use (shared

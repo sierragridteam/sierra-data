@@ -64,6 +64,11 @@ type RoadsService struct {
 	// (nil = time.Now; tests pin it).
 	laneClosureSource LaneClosureFetcher
 	now               func() time.Time
+
+	// modelPausedUntil is set when a model call times out: until then a cache
+	// miss is not sent. Guarded by modelPauseMu; see enhanceRawAlert.
+	modelPauseMu     sync.Mutex
+	modelPausedUntil time.Time
 }
 
 // trafficData holds traffic information for a road
@@ -881,11 +886,35 @@ func (s *RoadsService) EnhanceAlertWithAI(ctx context.Context, classifiedAlert r
 // because the caller's per-refresh model budget was exhausted.
 var errEnhancementBudget = errors.New("enhancement budget exhausted for this refresh")
 
+// errModelPaused signals that a cache-miss enhancement was skipped because the
+// model timed out moments ago.
+var errModelPaused = errors.New("the model timed out; not asked again yet")
+
+// modelPause is how long after a timeout the model is not asked. Alerts are
+// enhanced one after another, so without it each would wait out ai.timeout and
+// hold up the whole refresh. It outlasts the rest of a pass, whose other
+// alerts then fail at once, and is over by the next refresh.
+const modelPause = 2 * time.Minute
+
+// modelPaused reports whether a recent timeout still holds calls back.
+func (s *RoadsService) modelPaused() bool {
+	s.modelPauseMu.Lock()
+	defer s.modelPauseMu.Unlock()
+	return s.clock().Before(s.modelPausedUntil)
+}
+
+func (s *RoadsService) pauseModel() {
+	s.modelPauseMu.Lock()
+	defer s.modelPauseMu.Unlock()
+	s.modelPausedUntil = s.clock().Add(modelPause)
+}
+
 // enhanceRawAlert runs the content-hash → cache → model → cache pipeline for
 // a raw alert. Shared by per-road alerts and the region-wide incidents feed.
 // calledAPI reports whether a model call was actually made (false on cache
 // hits), letting callers budget API usage. When allowAPICall is false a cache
-// miss returns errEnhancementBudget instead of calling the model.
+// miss returns errEnhancementBudget instead of calling the model, and for
+// modelPause after a timeout it returns errModelPaused.
 func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawAlert, allowAPICall bool) (enhancedAlert *alerts.EnhancedAlert, calledAPI bool, err error) {
 	// Generate content hash for cache key
 	contentHash := s.contentHasher.HashRawAlert(rawAlert)
@@ -901,6 +930,9 @@ func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawA
 	if !allowAPICall {
 		return nil, false, errEnhancementBudget
 	}
+	if s.modelPaused() {
+		return nil, false, errModelPaused
+	}
 
 	logging.Infow(ctx, "Cache miss for alert content hash - calling the model", "hash", contentHash[:8])
 
@@ -908,6 +940,11 @@ func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawA
 	enhanced, err := s.alertEnhancer.EnhanceAlert(ctx, rawAlert)
 	if err != nil {
 		logging.Errorw(ctx, "AI enhancement failed", "hash", contentHash[:8], "error", err)
+		// Only the enhancer's own timeout counts: a caller whose context ran
+		// out says nothing about the model.
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			s.pauseModel()
+		}
 		return nil, true, err
 	}
 

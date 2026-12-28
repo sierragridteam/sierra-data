@@ -313,12 +313,6 @@ func (s *RoadsService) enhanceIncident(ctx context.Context, inc *api.Incident, i
 		*apiCalls++
 	}
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			// The provider is not answering. The other incidents would each
-			// wait out the same timeout and hold up the whole feed; they are
-			// tried again on the next refresh.
-			*apiCalls = maxIncidentEnhancementsPerRefresh
-		}
 		if errors.Is(err, errEnhancementBudget) {
 			logging.Infow(ctx, "Incident enhancement deferred to next refresh (per-refresh budget reached)",
 				"id", inc.Id, "budget", maxIncidentEnhancementsPerRefresh)
