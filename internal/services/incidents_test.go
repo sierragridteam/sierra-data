@@ -565,12 +565,16 @@ func TestListIncidents_StaleFallbackGatedByVeryStale(t *testing.T) {
 // mockEnhancer counts EnhanceAlert calls and returns a canned enhancement.
 type mockEnhancer struct {
 	calls int
+	err   error
 }
 
 var reported = "reported"
 
 func (m *mockEnhancer) EnhanceAlert(ctx context.Context, raw alerts.RawAlert) (alerts.EnhancedAlert, error) {
 	m.calls++
+	if m.err != nil {
+		return alerts.EnhancedAlert{}, m.err
+	}
 	return alerts.EnhancedAlert{
 		ID:               raw.ID,
 		CondensedSummary: "Injury collision, expect delays.",
@@ -583,8 +587,6 @@ func (m *mockEnhancer) EnhanceAlert(ctx context.Context, raw alerts.RawAlert) (a
 		},
 	}, nil
 }
-
-func (m *mockEnhancer) HealthCheck(ctx context.Context) error { return nil }
 
 func enhancementTestService(enhancer alerts.AlertEnhancer) *RoadsService {
 	return &RoadsService{
@@ -608,7 +610,7 @@ func TestEnhanceIncident_AllSeveritiesAndCached(t *testing.T) {
 	apiCalls := 0
 	s.enhanceIncident(testCtx(), crit, raw, &apiCalls)
 	if enhancer.calls != 1 || apiCalls != 1 {
-		t.Fatalf("expected one OpenAI call, got calls=%d budgetUsed=%d", enhancer.calls, apiCalls)
+		t.Fatalf("expected one model call, got calls=%d budgetUsed=%d", enhancer.calls, apiCalls)
 	}
 	if crit.Description != "A collision with injuries occurred; emergency services are on scene." {
 		t.Errorf("description not enhanced: %q", crit.Description)
@@ -719,7 +721,7 @@ func TestSeverityFromImpact(t *testing.T) {
 }
 
 // Once the per-refresh budget is exhausted, cache-miss enhancements are
-// deferred (structural fields kept) rather than calling OpenAI.
+// deferred (structural fields kept) rather than calling the model.
 func TestEnhanceIncident_BudgetCap(t *testing.T) {
 	enhancer := &mockEnhancer{}
 	s := enhancementTestService(enhancer)
@@ -730,10 +732,33 @@ func TestEnhanceIncident_BudgetCap(t *testing.T) {
 	s.enhanceIncident(testCtx(), inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire", StyleUrl: "#chp"}, &apiCalls)
 
 	if enhancer.calls != 0 {
-		t.Fatalf("budget-capped enhancement must not call OpenAI, got %d calls", enhancer.calls)
+		t.Fatalf("budget-capped enhancement must not call the model, got %d calls", enhancer.calls)
 	}
 	if inc.Description != "Car Fire" || inc.CondensedSummary != "" {
 		t.Errorf("capped incident should keep structural fields: %+v", inc)
+	}
+}
+
+// A model that hangs is asked once per refresh, not once per incident; any
+// other failure spends one call of the budget.
+func TestEnhanceIncident_TimeoutEndsTheRefreshsBudget(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("alert enhancer: %w", context.DeadlineExceeded), maxIncidentEnhancementsPerRefresh},
+		{errors.New("throttled"), 1},
+	} {
+		s := enhancementTestService(&mockEnhancer{err: c.err})
+		apiCalls := 0
+		inc := &api.Incident{Id: "c1", Description: "Car Fire", Location: &api.Coordinates{Latitude: 38.1, Longitude: -120.5}}
+		s.enhanceIncident(testCtx(), inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire", StyleUrl: "#chp"}, &apiCalls)
+		if apiCalls != c.want {
+			t.Errorf("%v: budget used = %d, want %d", c.err, apiCalls, c.want)
+		}
+		if inc.Description != "Car Fire" {
+			t.Errorf("%v: structural fields changed: %+v", c.err, inc)
+		}
 	}
 }
 

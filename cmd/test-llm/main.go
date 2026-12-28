@@ -14,6 +14,10 @@
 //	OPENAI_API_KEY=lr_... OPENAI_BASE_URL=https://gw.lunaroute.com/v1 \
 //	  test-llm -models glm-5.3,deepseek-4.1-flash -audio recording.mp3
 //	OPENAI_API_KEY=sk-... test-llm -models gpt-5-mini -transcribe-model whisper-1
+//	test-llm -provider bedrock -models deepseek.v3.2,zai.glm-5 -replay 20
+//
+// -provider=bedrock is the server's own provider: it runs the two enhancers
+// themselves on AWS credentials, and replays published alerts (bedrock.go).
 //
 // .github/workflows/llm-probe.yml runs it on demand from CI, where the keys
 // live, against both providers so the report carries a baseline.
@@ -41,10 +45,20 @@ import (
 	"github.com/sierragridteam/sierra-data/internal/lib/alerts"
 )
 
+const (
+	openaiDefaultModels  = "glm-5.3,deepseek-4.1-flash,glm-5.3-flash"
+	bedrockDefaultModels = "deepseek.v3.2"
+)
+
 func main() {
 	var (
+		provider    = flag.String("provider", "openai", "openai (any OpenAI-compatible API, with a key) or bedrock (the server's enhancers on Amazon Bedrock, with AWS credentials)")
+		region      = flag.String("region", "us-west-2", "bedrock: AWS Region")
+		replay      = flag.Int("replay", 20, "bedrock: how many published incidents, and weather alerts, to send again and compare")
+		replayFrom  = flag.String("replay-from", "2026-12-01", "bedrock: first day (UTC) of the published alerts to replay; it must be one on which they were enhanced")
+		gridURL     = flag.String("grid", "https://data.sierragridteam.org", "bedrock: the Grid whose history is replayed")
 		baseURL     = flag.String("base-url", os.Getenv("OPENAI_BASE_URL"), "API base URL (default $OPENAI_BASE_URL; empty = api.openai.com)")
-		models      = flag.String("models", "glm-5.3,deepseek-4.1-flash,glm-5.3-flash", "comma-separated chat model ids to probe")
+		models      = flag.String("models", "", "comma-separated chat model ids to probe (default "+openaiDefaultModels+"; bedrock: "+bedrockDefaultModels+")")
 		transcribe  = flag.String("transcribe-model", "whisper-large-v3", "transcription model id (whisper-1 on OpenAI)")
 		audio       = flag.String("audio", "", "audio file to transcribe (mp3/wav); skipped when empty")
 		runs        = flag.Int("runs", 3, "repetitions of the incident request for the latency figures")
@@ -55,6 +69,37 @@ func main() {
 		out         = flag.String("out", "", "also write the Markdown report to this file")
 	)
 	flag.Parse()
+
+	if *models == "" {
+		*models = openaiDefaultModels
+		if *provider == "bedrock" {
+			*models = bedrockDefaultModels
+		}
+	}
+	var ids []string
+	for _, m := range strings.Split(*models, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			ids = append(ids, m)
+		}
+	}
+	switch *provider {
+	case "openai":
+	case "bedrock":
+		from, err := time.Parse(time.DateOnly, *replayFrom)
+		if err == nil {
+			var r *report
+			r, err = runBedrock(*region, ids, *runs, bedrockProbe{timeout: *timeout, grid: *gridURL, from: from, replay: *replay})
+			if err == nil {
+				writeReport(r, *out)
+				return
+			}
+		}
+		fmt.Fprintln(os.Stderr, "test-llm:", err)
+		os.Exit(1)
+	default:
+		fmt.Fprintf(os.Stderr, "test-llm: -provider must be openai or bedrock, not %q\n", *provider)
+		os.Exit(2)
+	}
 
 	key := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 	if key == "" {
@@ -76,13 +121,6 @@ func main() {
 		timeout:    *timeout,
 		effort:     *effort,
 		noThinking: *noThinking,
-	}
-
-	var ids []string
-	for _, m := range strings.Split(*models, ",") {
-		if m = strings.TrimSpace(m); m != "" {
-			ids = append(ids, m)
-		}
 	}
 
 	r := &report{}
@@ -107,12 +145,14 @@ func main() {
 		p.concurrency(r, ids[0], *concurrency)
 	}
 
-	fmt.Print(r.String())
-	if *out != "" {
-		if err := os.WriteFile(*out, []byte(r.String()), 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "test-llm: write %s: %v\n", *out, err)
-			os.Exit(1)
-		}
+	writeReport(r, *out)
+}
+
+// strictFormat is the response format production's schemas are sent in.
+func strictFormat(name string, schema json.RawMessage) *openai.ChatCompletionResponseFormat {
+	return &openai.ChatCompletionResponseFormat{
+		Type:       openai.ChatCompletionResponseFormatTypeJSONSchema,
+		JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{Name: name, Strict: true, Schema: schema},
 	}
 }
 
@@ -284,9 +324,9 @@ func (p *probe) chat(req openai.ChatCompletionRequest) result {
 	return res
 }
 
-// incidentRequest mirrors internal/lib/alerts/enhancer.go exactly (keep in
-// sync): system prompt, JSON-marshalled RawAlert in the user prompt, strict
-// schema, max_completion_tokens 3000, no temperature.
+// incidentRequest mirrors internal/lib/alerts/enhancer.go (keep in sync):
+// system prompt, JSON-marshalled RawAlert in the user prompt, strict schema,
+// max_completion_tokens 3000. No temperature, which the gpt-5 family rejects.
 func incidentRequest(model string) openai.ChatCompletionRequest {
 	raw, _ := json.Marshal(incidentFixture)
 	user := fmt.Sprintf(`Parse this traffic incident report and return structured JSON:
@@ -303,10 +343,7 @@ For the condensed summary, follow the examples provided - do NOT include locatio
 			{Role: openai.ChatMessageRoleSystem, Content: alerts.SystemPrompt},
 			{Role: openai.ChatMessageRoleUser, Content: user},
 		},
-		ResponseFormat: &openai.ChatCompletionResponseFormat{
-			Type:       openai.ChatCompletionResponseFormatTypeJSONSchema,
-			JSONSchema: &alerts.AlertEnhancementSchema,
-		},
+		ResponseFormat:      strictFormat(alerts.AlertEnhancementSchemaName, alerts.AlertEnhancementSchema),
 		MaxCompletionTokens: 3000,
 	}
 }
@@ -315,12 +352,8 @@ For the condensed summary, follow the examples provided - do NOT include locatio
 // a list of {key, value} pairs. Everything else (prompt, strictness, budget)
 // is identical, so a pass here isolates the schema construct.
 func portableIncidentRequest(model string) openai.ChatCompletionRequest {
-	encoded, err := json.Marshal(alerts.AlertEnhancementSchema.Schema)
-	if err != nil {
-		panic(err)
-	}
 	var schema map[string]any
-	if err := json.Unmarshal(encoded, &schema); err != nil {
+	if err := json.Unmarshal(alerts.AlertEnhancementSchema, &schema); err != nil {
 		panic(err)
 	}
 	props := schema["properties"].(map[string]any)
@@ -340,12 +373,7 @@ func portableIncidentRequest(model string) openai.ChatCompletionRequest {
 	schema["required"] = append(schema["required"].([]any), "additional_info")
 	raw, _ := json.Marshal(schema)
 	req := incidentRequest(model)
-	req.ResponseFormat = &openai.ChatCompletionResponseFormat{
-		Type: openai.ChatCompletionResponseFormatTypeJSONSchema,
-		JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{
-			Name: "alert_enhancement_portable", Strict: true, Schema: json.RawMessage(raw),
-		},
-	}
+	req.ResponseFormat = strictFormat("alert_enhancement_portable", raw)
 	return req
 }
 
@@ -362,10 +390,7 @@ func nwsRequest(model string) openai.ChatCompletionRequest {
 			{Role: openai.ChatMessageRoleSystem, Content: ingest.NWSSystemPrompt},
 			{Role: openai.ChatMessageRoleUser, Content: "Summarize this NWS alert:\n" + string(input)},
 		},
-		ResponseFormat: &openai.ChatCompletionResponseFormat{
-			Type:       openai.ChatCompletionResponseFormatTypeJSONSchema,
-			JSONSchema: &ingest.NWSSummarySchema,
-		},
+		ResponseFormat:      strictFormat(ingest.NWSSummarySchemaName, ingest.NWSSummarySchema),
 		MaxCompletionTokens: 1500,
 	}
 }

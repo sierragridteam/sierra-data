@@ -134,8 +134,6 @@ func (closedEnhancer) EnhanceAlert(_ context.Context, raw alerts.RawAlert) (aler
 	}}, nil
 }
 
-func (closedEnhancer) HealthCheck(context.Context) error { return nil }
-
 // chpKML is a chp-only.kml with one incident, in the feed's 2026 markup.
 func chpKML(logNumber, location string, at geo.Point) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>

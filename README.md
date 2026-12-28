@@ -15,8 +15,8 @@ the National Weather Service, USGS, CHP, Caltrans, PG&E, county burn lines, and
 MeshCore community MQTT bridges), normalise every occurrence into one `Event`
 model, and store it in PostgreSQL with its full revision history. Road travel times
 come from the Google Routes API and current weather from OpenWeatherMap. CHP
-incidents are rewritten into plain language by OpenAI, with the original text
-kept verbatim.
+incidents are rewritten into plain language by a model on Amazon Bedrock, with the original
+text kept verbatim.
 
 The store is served as one API, `/api/v1`: gRPC with a gRPC-Gateway JSON
 mapping (camelCase fields, RFC 3339 timestamps), plus RFC 7946 GeoJSON map
@@ -59,9 +59,10 @@ curl https://data.sierragridteam.org/api/v1/places/calaveras-county/map/wildfire
 
 - Go 1.25+
 - Docker, for the local PostgreSQL that `make run` and `make test` use
-- API keys for Google Routes, OpenWeatherMap and OpenAI. The server refuses to
-  start without an OpenAI key (it enhances CHP road incidents); for a local run
-  without enhancement, any non-empty placeholder lets it start.
+- API keys for Google Routes and OpenWeatherMap.
+- Optional: AWS credentials that may invoke the Bedrock model at `ai.model` in
+  `prefab.yaml`, which rewrites CHP incidents and condenses weather alerts.
+  Without them, set `PF__AI__MODEL=""` to turn that off.
 
 ### Installation
 
@@ -75,7 +76,7 @@ curl https://data.sierragridteam.org/api/v1/places/calaveras-county/map/wildfire
    ```bash
    export PF__GOOGLE_ROUTES__API_KEY="your-google-api-key"
    export PF__OPENWEATHER__API_KEY="your-openweather-api-key"
-   export PF__OPENAI__API_KEY="your-openai-api-key"  # Required to start; used for AI-enhanced incidents
+   export PF__AI__MODEL=""  # Only without AWS credentials: turns AI enhancement off
    ```
 
 3. Build and run (the server listens on port 8181):

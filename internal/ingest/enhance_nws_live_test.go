@@ -9,12 +9,34 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/clients/nws"
-	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 )
 
+// liveNWSEnhancer is the enhancer on the real model: PF__AI__MODEL (default
+// the production model) in PF__AI__REGION, on the process's AWS credentials.
+func liveNWSEnhancer(t *testing.T) NWSEnhancer {
+	t.Helper()
+	if os.Getenv("NWS_ENHANCE_LIVE") != "1" {
+		t.Skip("set NWS_ENHANCE_LIVE=1 to run the live enhancer check")
+	}
+	model, region := os.Getenv("PF__AI__MODEL"), os.Getenv("PF__AI__REGION")
+	if model == "" {
+		model = "deepseek.v3.2"
+	}
+	if region == "" {
+		region = "us-west-2"
+	}
+	ai, err := llm.NewBedrock(context.Background(), region)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewNWSEnhancer(ai, model, 2*time.Minute)
+}
+
 // TestNWSEnhancerLive runs the real prompt against the real model on a real
-// product and prints the result. It is skipped unless NWS_ENHANCE_LIVE=1 and an
-// OpenAI key is present, so `make test` never spends money or needs the network.
+// product and prints the result. It is skipped unless NWS_ENHANCE_LIVE=1 is
+// set, and needs AWS credentials that may invoke the model, so
+// `make test` never spends money or needs the network.
 //
 //	NWS_ENHANCE_LIVE=1 go test ./internal/ingest/ -run Live -v
 //
@@ -25,17 +47,7 @@ import (
 // urn:oid:…84f77c49…001.1, fetched from api.weather.gov) — the exact alert whose
 // 865-character summary prompted the rewrite.
 func TestNWSEnhancerLive(t *testing.T) {
-	if os.Getenv("NWS_ENHANCE_LIVE") != "1" {
-		t.Skip("set NWS_ENHANCE_LIVE=1 to run the live enhancer check")
-	}
-	key := os.Getenv("PF__OPENAI__API_KEY")
-	if key == "" {
-		t.Skip("PF__OPENAI__API_KEY not set")
-	}
-	model := os.Getenv("PF__OPENAI__MODEL")
-	if model == "" {
-		model = "gpt-5-mini"
-	}
+	enh := liveNWSEnhancer(t)
 
 	alert := nws.Alert{
 		Event: "Fire Weather Watch",
@@ -66,11 +78,6 @@ any thunderstorm development.
 with strong outflow winds to cause a fire to rapidly grow in
 size and intensity.`,
 		SenderName: "NWS Sacramento CA",
-	}
-
-	enh := NewNWSEnhancer(config.OpenAIClient{APIKey: key, Model: model, Timeout: 60 * time.Second})
-	if enh == nil {
-		t.Fatal("enhancer is nil with a key set")
 	}
 
 	out, err := enh.Enhance(context.Background(), alert.ShortHeadline(), alert.Description,
@@ -113,17 +120,7 @@ size and intensity.`,
 // wrote "RH", and closed with "The alert includes instructions—consult the
 // original". Its only timing is day-relative, so policy 6 says leave it out.
 func TestNWSEnhancerLiveRelativeTiming(t *testing.T) {
-	if os.Getenv("NWS_ENHANCE_LIVE") != "1" {
-		t.Skip("set NWS_ENHANCE_LIVE=1 to run the live enhancer check")
-	}
-	key := os.Getenv("PF__OPENAI__API_KEY")
-	if key == "" {
-		t.Skip("PF__OPENAI__API_KEY not set")
-	}
-	model := os.Getenv("PF__OPENAI__MODEL")
-	if model == "" {
-		model = "gpt-5-mini"
-	}
+	enh := liveNWSEnhancer(t)
 
 	alert := nws.Alert{
 		Event:       "Red Flag Warning",
@@ -151,7 +148,6 @@ burning is not recommended.`,
 		SenderName: "NWS Sacramento CA",
 	}
 
-	enh := NewNWSEnhancer(config.OpenAIClient{APIKey: key, Model: model, Timeout: 60 * time.Second})
 	out, err := enh.Enhance(context.Background(), alert.ShortHeadline(), alert.Description,
 		[]string{"Ebbetts Pass Corridor"}, nil)
 	if err != nil {
@@ -177,18 +173,7 @@ burning is not recommended.`,
 // accept: a distinction acceptDistinction refuses becomes the alert's zone
 // names in production, so a refusal here is the prompt not doing its job.
 func TestNWSEnhancerLiveDistinction(t *testing.T) {
-	if os.Getenv("NWS_ENHANCE_LIVE") != "1" {
-		t.Skip("set NWS_ENHANCE_LIVE=1 to run the live enhancer check")
-	}
-	key := os.Getenv("PF__OPENAI__API_KEY")
-	if key == "" {
-		t.Skip("PF__OPENAI__API_KEY not set")
-	}
-	model := os.Getenv("PF__OPENAI__MODEL")
-	if model == "" {
-		model = "gpt-5-mini"
-	}
-	enh := NewNWSEnhancer(config.OpenAIClient{APIKey: key, Model: model, Timeout: 60 * time.Second})
+	enh := liveNWSEnhancer(t)
 
 	above := alertEvent("wx:above", "Winter Storm Warning")
 	above.Description = wswAboveDesc

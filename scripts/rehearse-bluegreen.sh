@@ -60,7 +60,7 @@ psql_db() { docker exec "$PG_CONTAINER" psql -U sierra -d "$DB" -Atc "$1"; }
 
 start_server() { # name port -> sets LAST_PID (a child of this shell, so `wait` works)
 	local name=$1 port=$2
-	PF__GRID__DATABASE__URL="$URL" PF__OPENAI__API_KEY=dummy \
+	PF__GRID__DATABASE__URL="$URL" PF__AI__MODEL= \
 		PF__SERVER__HOST=127.0.0.1 PF__SERVER__PORT="$port" \
 		PF__GRID__INGEST__REPORTER_TOKEN_SHA256__RELAY="$TOKEN_SHA" \
 		nohup ./bin/server >"$OUT/$name.log" 2>&1 &

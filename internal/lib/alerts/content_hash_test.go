@@ -5,7 +5,7 @@ import "testing"
 // The CHP feed re-serves the same incident with ticking timestamps ("Last
 // updated: 12:55pm", per-line dispatch times). Those must not change the
 // content hash, or the 24h enhancement cache never hits and every refresh
-// re-buys the same OpenAI call.
+// re-buys the same model call.
 func TestHashRawAlert_StableAcrossTimestampTicks(t *testing.T) {
 	h := NewContentHasher()
 

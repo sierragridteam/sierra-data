@@ -1,12 +1,8 @@
 package alerts
 
-import (
-	"encoding/json"
+import "encoding/json"
 
-	openai "github.com/sashabaranov/go-openai"
-)
-
-// OpenAI system prompt for traffic incident analysis
+// SystemPrompt is the system prompt for traffic incident analysis.
 const SystemPrompt = `You are a traffic incident analyst. Your task is to transform raw Caltrans/CHP incident data into clear, traveler-friendly reports and determine road conditions.
 
 Instructions:
@@ -137,11 +133,13 @@ Bad examples (include location):
 - Construction work on Highway 101  
 - Accident near mile marker 31`
 
-// AlertEnhancementSchema defines the JSON schema for structured alert output
-var AlertEnhancementSchema = openai.ChatCompletionResponseFormatJSONSchema{
-	Name:   "alert_enhancement",
-	Strict: true,
-	Schema: json.RawMessage(`{
+// AlertEnhancementSchemaName names AlertEnhancementSchema to the provider.
+const AlertEnhancementSchemaName = "alert_enhancement"
+
+// AlertEnhancementSchema is the JSON schema for structured alert output. It
+// must stay inside what Bedrock supports (llm.CheckBedrockSchema): the summary's
+// length limit is in its description because maxLength is refused.
+var AlertEnhancementSchema = json.RawMessage(`{
 		"type": "object",
 		"properties": {
 			"time_reported": {
@@ -154,7 +152,6 @@ var AlertEnhancementSchema = openai.ChatCompletionResponseFormatJSONSchema{
 			},
 			"condensed_summary": {
 				"type": "string",
-				"maxLength": 80,
 				"description": "Very short summary of incident, no location, max 80 chars, no trailing period"
 			},
 			"location": {
@@ -217,5 +214,4 @@ var AlertEnhancementSchema = openai.ChatCompletionResponseFormatJSONSchema{
 		},
 		"required": ["time_reported", "details", "location", "last_update", "impact", "condensed_summary", "road_status", "restriction_details", "chain_status", "additional_info"],
 		"additionalProperties": false
-	}`),
-}
+	}`)

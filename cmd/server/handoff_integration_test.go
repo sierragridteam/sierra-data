@@ -183,7 +183,6 @@ func preparedGrid(t *testing.T, dbURL string) (*gridApp, int) {
 	port := freePort(t)
 	prefab.LoadConfigDefaults(map[string]any{"server.port": port, "server.host": "127.0.0.1"})
 	cfg := &config.Config{}
-	cfg.OpenAI.APIKey = "test"
 	cfg.Grid.Database.URL = dbURL
 	cfg.Grid.Database.LockTimeout = 500 * time.Millisecond
 	cfg.Grid.Meshcore.Enabled = true

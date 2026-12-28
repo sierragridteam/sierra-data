@@ -878,14 +878,14 @@ func (s *RoadsService) EnhanceAlertWithAI(ctx context.Context, classifiedAlert r
 }
 
 // errEnhancementBudget signals that a cache-miss enhancement was skipped
-// because the caller's per-refresh OpenAI budget was exhausted.
+// because the caller's per-refresh model budget was exhausted.
 var errEnhancementBudget = errors.New("enhancement budget exhausted for this refresh")
 
-// enhanceRawAlert runs the content-hash → cache → OpenAI → cache pipeline for
+// enhanceRawAlert runs the content-hash → cache → model → cache pipeline for
 // a raw alert. Shared by per-road alerts and the region-wide incidents feed.
-// calledAPI reports whether an OpenAI call was actually made (false on cache
+// calledAPI reports whether a model call was actually made (false on cache
 // hits), letting callers budget API usage. When allowAPICall is false a cache
-// miss returns errEnhancementBudget instead of calling OpenAI.
+// miss returns errEnhancementBudget instead of calling the model.
 func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawAlert, allowAPICall bool) (enhancedAlert *alerts.EnhancedAlert, calledAPI bool, err error) {
 	// Generate content hash for cache key
 	contentHash := s.contentHasher.HashRawAlert(rawAlert)
@@ -902,16 +902,16 @@ func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawA
 		return nil, false, errEnhancementBudget
 	}
 
-	logging.Infow(ctx, "Cache miss for alert content hash - calling OpenAI", "hash", contentHash[:8])
+	logging.Infow(ctx, "Cache miss for alert content hash - calling the model", "hash", contentHash[:8])
 
-	// Cache miss - call OpenAI enhancement
+	// Cache miss - call the enhancer
 	enhanced, err := s.alertEnhancer.EnhanceAlert(ctx, rawAlert)
 	if err != nil {
-		logging.Errorw(ctx, "OpenAI enhancement failed", "hash", contentHash[:8], "error", err)
+		logging.Errorw(ctx, "AI enhancement failed", "hash", contentHash[:8], "error", err)
 		return nil, true, err
 	}
 
-	// Cache the result with 24 hour TTL to prevent duplicate OpenAI calls
+	// Cache the result with 24 hour TTL to prevent duplicate model calls
 	ttl := 24 * time.Hour
 	if err := s.cache.SetEnhancedAlert(contentHash, enhanced, ttl); err != nil {
 		logging.Errorw(ctx, "Failed to cache enhanced alert", "error", err)

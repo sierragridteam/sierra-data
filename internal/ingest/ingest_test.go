@@ -48,7 +48,7 @@ func (f *fakeDoer) Do(req *http.Request) (*http.Response, error) {
 // (37.7, -120.9)..(38.5, -119.2), plus two incident areas.
 func testConfig() *config.Config {
 	return &config.Config{
-		OpenAI: config.OpenAIClient{Model: "gpt-5-mini"},
+		AI: config.AIConfig{Model: "gpt-5-mini"},
 		Weather: config.WeatherConfig{
 			NWS: config.NWSConfig{Zones: []string{"CAZ064", "CAZ065", "CAZ258"}},
 		},

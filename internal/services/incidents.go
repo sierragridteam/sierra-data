@@ -199,7 +199,7 @@ func (s *RoadsService) IncidentFeedHealth() (chpErr, laneErr error, at time.Time
 	return s.incidentFeedChpErr, s.incidentFeedLaneErr, s.incidentFeedAt
 }
 
-// maxIncidentEnhancementsPerRefresh bounds OpenAI calls (and request latency)
+// maxIncidentEnhancementsPerRefresh bounds model calls (and request latency)
 // on a single incidents refresh. Content-hash cache hits don't count against
 // it, so a backlog larger than the cap finishes enhancing over the next few
 // refresh cycles rather than never.
@@ -284,7 +284,7 @@ func (s *RoadsService) normalizeIncidents(ctx context.Context, area config.Incid
 
 // enhanceIncident enriches an incident through the shared AI pipeline (same
 // content-hash 24h cache as road alerts, so an incident that also appears as a
-// road alert costs one OpenAI call, not two). Every incident is eligible: the
+// road alert costs one model call, not two). Every incident is eligible: the
 // model's impact assessment then drives `severity`, replacing the keyword
 // heuristic (which remains only as the placeholder for incidents not yet
 // enhanced — deferred by the per-refresh budget or failed). Enhancement
@@ -313,6 +313,12 @@ func (s *RoadsService) enhanceIncident(ctx context.Context, inc *api.Incident, i
 		*apiCalls++
 	}
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The provider is not answering. The other incidents would each
+			// wait out the same timeout and hold up the whole feed; they are
+			// tried again on the next refresh.
+			*apiCalls = maxIncidentEnhancementsPerRefresh
+		}
 		if errors.Is(err, errEnhancementBudget) {
 			logging.Infow(ctx, "Incident enhancement deferred to next refresh (per-refresh budget reached)",
 				"id", inc.Id, "budget", maxIncidentEnhancementsPerRefresh)

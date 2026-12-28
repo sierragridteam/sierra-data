@@ -9,159 +9,61 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 )
 
-// Contract tests for alert-enhancer library
-// These tests define the interface before implementation exists
-// They MUST FAIL initially to satisfy TDD RED-GREEN-Refactor cycle
-
-func TestAlertEnhancer_EnhanceAlert(t *testing.T) {
-	// Test with invalid API key (should return error)
-	enhancer := NewAlertEnhancer("invalid-test-key", "gpt-3.5-turbo")
-	ctx := context.Background()
-
-	// Test with real Caltrans description sample
-	rawAlert := RawAlert{
-		ID:          "test-001",
-		Description: "Rte 4 EB of MM 31 - VEHICLE IN DITCH, EMS ENRT",
-		Location:    "Highway 4",
-		Timestamp:   time.Now(),
-	}
-
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error with invalid API key")
-
-	// Test basic interface compliance
-	assert.NotNil(t, enhancer, "Enhancer should be created even with invalid key")
-
-	// Test with empty API key (should return error)
-	emptyEnhancer := NewAlertEnhancer("", "gpt-3.5-turbo")
-	_, err = emptyEnhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error with empty API key")
+// fakeModel answers every request with a canned text or error and records
+// what it was asked.
+type fakeModel struct {
+	answer   string
+	err      error
+	req      llm.JSONRequest
+	deadline time.Time
 }
 
-func TestAlertEnhancer_EnhanceAlert_ComplexDescription(t *testing.T) {
-	enhancer := NewAlertEnhancer("invalid-key", "gpt-3.5-turbo")
-	ctx := context.Background()
-
-	// Test with complex Caltrans description
-	rawAlert := RawAlert{
-		ID:          "test-002",
-		Description: "Rte 4 WB at Arnold Rim - OVERTURNED VEHICLE OFF ROADWAY, BLOCKING 1 LN, EMS/FIRE ENRT, TOW REQ, VIS: NOT VISIBLE FROM ROADWAY",
-		Location:    "Highway 4 at Arnold Rim",
-		Timestamp:   time.Now(),
-	}
-
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error with invalid API key")
+func (f *fakeModel) CompleteJSON(ctx context.Context, req llm.JSONRequest) (string, error) {
+	f.req = req
+	f.deadline, _ = ctx.Deadline()
+	return f.answer, f.err
 }
 
-func TestAlertEnhancer_CondensedSummaryGeneration(t *testing.T) {
-	// Test that condensed summary is generated automatically by the AI during EnhanceAlert
-	// This test validates the contract without making real API calls
-	enhancer := NewAlertEnhancer("invalid-key", "gpt-3.5-turbo")
-	ctx := context.Background()
+const incidentAnswer = `{"time_reported":"2025-09-11T09:58:00-07:00","details":"A vehicle went into a ditch. (Style: general traffic alert)","condensed_summary":"Vehicle in ditch.","location":{"description":"Highway 4 near Arnold","latitude":38.25,"longitude":-120.35},"last_update":null,"impact":"light","road_status":"open","restriction_details":null,"chain_status":"none","additional_info":{"incident_type":"collision","injuries":null,"vehicles_involved":"1","lanes_blocked":null,"emergency_services":"ambulance en route","work_type":null,"duration":null}}`
 
-	rawAlert := RawAlert{
-		ID:          "test-summary",
-		Description: "Rte 4 WB at Arnold Rim - OVERTURNED VEHICLE OFF ROADWAY, BLOCKING 1 LN",
-		Location:    "Highway 4 at Arnold Rim",
-		Timestamp:   time.Now(),
-	}
+func TestEnhanceAlert(t *testing.T) {
+	f := &fakeModel{answer: incidentAnswer}
+	raw := RawAlert{ID: "test-001", Description: "Rte 4 EB - VEHICLE IN DITCH, EMS ENRT", Location: "Highway 4"}
+	got, err := NewAlertEnhancer(f, "some-model", time.Minute).EnhanceAlert(context.Background(), raw)
+	require.NoError(t, err)
 
-	// This will fail due to invalid API key, but verifies the interface
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error with invalid API key")
+	assert.Equal(t, "some-model", f.req.Model)
+	assert.Equal(t, SystemPrompt, f.req.System)
+	assert.Equal(t, AlertEnhancementSchemaName, f.req.SchemaName)
+	assert.Contains(t, f.req.Prompt, "VEHICLE IN DITCH")
+	assert.Contains(t, f.req.Prompt, `"place_names":[]`, "an ungrounded alert says so")
+	assert.WithinDuration(t, time.Now().Add(time.Minute), f.deadline, 10*time.Second)
 
-	// Verify the interface expects EnhanceAlert to return EnhancedAlert with CondensedSummary field
-	// The actual condensed summary generation is tested via integration with the AI
-	assert.NotNil(t, enhancer, "Enhancer should be created")
+	assert.Equal(t, "test-001", got.ID)
+	assert.Equal(t, "A vehicle went into a ditch.", got.StructuredDescription.Details, "the style note is stripped")
+	assert.Equal(t, "Vehicle in ditch", got.CondensedSummary)
+	assert.Equal(t, "light", got.StructuredDescription.Impact)
+	assert.Equal(t, f.req.Prompt, got.Request)
+	assert.Equal(t, incidentAnswer, got.Response)
 }
 
-func TestAlertEnhancer_HealthCheck(t *testing.T) {
-	// Test with valid client but invalid key (should return error)
-	enhancer := NewAlertEnhancer("invalid-key", "gpt-3.5-turbo")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func TestEnhanceAlertErrors(t *testing.T) {
+	raw := RawAlert{ID: "x", Description: "d", Location: "l"}
+	// The cause stays visible: a pass stops spending on a timeout.
+	_, err := NewAlertEnhancer(&fakeModel{err: context.DeadlineExceeded}, "m", 0).EnhanceAlert(context.Background(), raw)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 
-	err := enhancer.HealthCheck(ctx)
-	assert.Error(t, err, "Should return error with invalid API key")
-
-	// Test with nil client (should return error)
-	emptyEnhancer := NewAlertEnhancer("", "gpt-3.5-turbo")
-	err = emptyEnhancer.HealthCheck(ctx)
-	assert.Error(t, err, "Should return error with nil client")
+	_, err = NewAlertEnhancer(&fakeModel{answer: "not json"}, "m", 0).EnhanceAlert(context.Background(), raw)
+	require.ErrorContains(t, err, "parsing response")
 }
 
-func TestAlertEnhancer_TimeoutHandling(t *testing.T) {
-	enhancer := NewAlertEnhancer("test-api-key", "gpt-3.5-turbo")
-
-	// Test with very short timeout to force timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
-	defer cancel()
-
-	rawAlert := RawAlert{
-		ID:          "test-timeout",
-		Description: "Test timeout handling",
-		Location:    "Test Location",
-		Timestamp:   time.Now(),
-	}
-
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error on timeout")
-}
-
-func TestAlertEnhancer_ErrorHandling(t *testing.T) {
-	// Test with invalid API key
-	enhancer := NewAlertEnhancer("invalid-api-key", "gpt-3.5-turbo")
-	ctx := context.Background()
-
-	rawAlert := RawAlert{
-		ID:          "test-error",
-		Description: "Test error handling",
-		Location:    "Test Location",
-		Timestamp:   time.Now(),
-	}
-
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error for invalid API key")
-}
-
-func TestAlertEnhancer_StructuredOutputValidation(t *testing.T) {
-	// Test interface compliance without making real API calls
-	enhancer := NewAlertEnhancer("invalid-key", "gpt-3.5-turbo")
-	ctx := context.Background()
-
-	rawAlert := RawAlert{
-		ID:          "test-validation",
-		Description: "Rte 4 - CONSTRUCTION WORK, DELAYS POSSIBLE",
-		Location:    "Highway 4",
-		Timestamp:   time.Now(),
-	}
-
-	_, err := enhancer.EnhanceAlert(ctx, rawAlert)
-	assert.Error(t, err, "Should return error with invalid API key")
-
-	// Test that the interface works as expected
-	assert.NotNil(t, enhancer, "Enhancer should be created")
-}
-
-// Benchmark test for performance validation
-func BenchmarkAlertEnhancer_EnhanceAlert(b *testing.B) {
-	enhancer := NewAlertEnhancer("test-api-key", "gpt-3.5-turbo")
-	ctx := context.Background()
-
-	rawAlert := RawAlert{
-		ID:          "benchmark-test",
-		Description: "Rte 4 EB - TRAFFIC HAZARD",
-		Location:    "Highway 4",
-		Timestamp:   time.Now(),
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _ = enhancer.EnhanceAlert(ctx, rawAlert)
-	}
+func TestAlertSchemaFitsBedrock(t *testing.T) {
+	require.NoError(t, llm.CheckBedrockSchema(AlertEnhancementSchema))
 }
 
 func TestTruncateRunes_NoInvalidUTF8(t *testing.T) {

@@ -3,39 +3,34 @@ package alerts
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	openai "github.com/sashabaranov/go-openai"
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 )
 
-// alertEnhancer implements the AlertEnhancer interface using OpenAI
+// alertEnhancer implements AlertEnhancer over a structured-output model.
 type alertEnhancer struct {
-	client *openai.Client
-	model  string
+	ai      llm.JSONCompleter
+	model   string
+	timeout time.Duration
 }
 
-// NewAlertEnhancer creates a new AlertEnhancer implementation
-func NewAlertEnhancer(apiKey, model string) AlertEnhancer {
-	if apiKey == "" {
-		return &alertEnhancer{client: nil, model: model} // Will cause errors - for testing
-	}
-
-	client := openai.NewClient(apiKey)
-	return &alertEnhancer{
-		client: client,
-		model:  model,
-	}
+// NewAlertEnhancer builds the incident enhancer on ai. model is the provider's
+// model id. timeout bounds each call; 0 leaves it to the caller's context.
+func NewAlertEnhancer(ai llm.JSONCompleter, model string, timeout time.Duration) AlertEnhancer {
+	return &alertEnhancer{ai: ai, model: model, timeout: timeout}
 }
 
-// EnhanceAlert enhances a raw alert using OpenAI GPT with structured output
+// EnhanceAlert turns a raw alert into structured, traveler-facing text.
 func (a *alertEnhancer) EnhanceAlert(ctx context.Context, raw RawAlert) (EnhancedAlert, error) {
-	if a.client == nil {
-		return EnhancedAlert{}, errors.New("OpenAI client not initialized - invalid API key")
+	if a.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, a.timeout)
+		defer cancel()
 	}
 
 	// Normalize nil to an empty slice BEFORE marshalling, so the model always
@@ -58,52 +53,24 @@ If a style_url is provided, use the StyleUrl definitions ONLY to set road_status
 For the condensed summary, follow the examples provided - do NOT include location, keep it under 120 characters.`,
 		string(rawAlertJSON))
 
-	// All models we configure (gpt-4o family, gpt-5 family) support JSON Schema
-	// structured outputs.
-	responseFormat := &openai.ChatCompletionResponseFormat{
-		Type:       openai.ChatCompletionResponseFormatTypeJSONSchema,
-		JSONSchema: &AlertEnhancementSchema,
-	}
-
-	// Make OpenAI API call with structured output request.
-	// gpt-5-family compatibility: those models reject non-default `temperature`
-	// and the legacy `max_tokens` param (replaced by `max_completion_tokens`),
-	// and their completion budget also covers hidden reasoning tokens — hence
-	// the headroom and low reasoning effort (this is jargon expansion +
-	// classification, not a reasoning-heavy task).
-	req := openai.ChatCompletionRequest{
-		Model: a.model,
-		Messages: []openai.ChatCompletionMessage{
-			{
-				Role:    openai.ChatMessageRoleSystem,
-				Content: SystemPrompt,
-			},
-			{
-				Role:    openai.ChatMessageRoleUser,
-				Content: userPrompt,
-			},
-		},
-		ResponseFormat:      responseFormat,
-		MaxCompletionTokens: 3000,
-	}
-	if isReasoningModel(a.model) {
-		req.ReasoningEffort = "low"
-	}
-	resp, err := a.client.CreateChatCompletion(ctx, req)
-
+	// Low temperature: this is jargon expansion and classification, and the
+	// text should vary little between runs of the same report.
+	jsonResponse, err := a.ai.CompleteJSON(ctx, llm.JSONRequest{
+		Model:       a.model,
+		System:      SystemPrompt,
+		Prompt:      userPrompt,
+		SchemaName:  AlertEnhancementSchemaName,
+		Schema:      AlertEnhancementSchema,
+		Temperature: 0.1,
+		MaxTokens:   3000,
+	})
 	if err != nil {
-		return EnhancedAlert{}, fmt.Errorf("OpenAI API error: %w", err)
+		return EnhancedAlert{}, fmt.Errorf("alert enhancer: %w", err)
 	}
 
-	if len(resp.Choices) == 0 {
-		return EnhancedAlert{}, errors.New("no response from OpenAI API")
-	}
-
-	// Parse the JSON response
 	var structured StructuredDescription
-	jsonResponse := resp.Choices[0].Message.Content
 	if err := json.Unmarshal([]byte(jsonResponse), &structured); err != nil {
-		return EnhancedAlert{}, fmt.Errorf("failed to parse OpenAI JSON response: %w", err)
+		return EnhancedAlert{}, fmt.Errorf("alert enhancer: parsing response: %w", err)
 	}
 
 	// Defense-in-depth: despite the prompt, the model occasionally decorates
@@ -154,34 +121,6 @@ For the condensed summary, follow the examples provided - do NOT include locatio
 	return enhanced, nil
 }
 
-// HealthCheck verifies OpenAI API connectivity and rate limits
-func (a *alertEnhancer) HealthCheck(ctx context.Context) error {
-	if a.client == nil {
-		return errors.New("OpenAI client not initialized")
-	}
-
-	// Make a minimal API call to test connectivity. MaxCompletionTokens (not
-	// the legacy MaxTokens) so this works on gpt-5-family models too; small
-	// headroom because reasoning models spend completion budget on hidden
-	// reasoning tokens.
-	_, err := a.client.CreateChatCompletion(ctx, openai.ChatCompletionRequest{
-		Model: a.model,
-		Messages: []openai.ChatCompletionMessage{
-			{
-				Role:    openai.ChatMessageRoleUser,
-				Content: "Test",
-			},
-		},
-		MaxCompletionTokens: 16,
-	})
-
-	if err != nil {
-		return fmt.Errorf("OpenAI API health check failed: %w", err)
-	}
-
-	return nil
-}
-
 // Helper functions
 
 // styleNoteRe matches a trailing "(Style: ...)" meta annotation the model
@@ -227,14 +166,6 @@ func truncateRunes(s string, maxBytes int) string {
 		cut--
 	}
 	return s[:cut] + "..."
-}
-
-// isReasoningModel reports whether the configured model is an OpenAI reasoning
-// model (gpt-5 family / o-series), which accepts the reasoning_effort param.
-// Non-reasoning models (gpt-4o family) reject it.
-func isReasoningModel(model string) bool {
-	return strings.HasPrefix(model, "gpt-5") || strings.HasPrefix(model, "o1") ||
-		strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4")
 }
 
 // isValidImpact validates impact enum values

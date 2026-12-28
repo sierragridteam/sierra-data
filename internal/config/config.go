@@ -18,7 +18,7 @@ import (
 // Config represents the complete server configuration
 type Config struct {
 	GoogleRoutes GoogleRoutesClient `koanf:"googleRoutes"`
-	OpenAI       OpenAIClient       `koanf:"openai"`
+	AI           AIConfig           `koanf:"ai"`
 	OpenWeather  OpenWeatherClient  `koanf:"openweather"`
 	Roads        RoadsConfig        `koanf:"roads"`
 	Weather      WeatherConfig      `koanf:"weather"`
@@ -1116,7 +1116,7 @@ type MeshcoreBroker struct {
 }
 
 // GridEnhancement gates the NWS weather-alert AI enhancer. BudgetPerTick caps
-// OpenAI calls per scheduler tick — cost scales with alert change rate, and
+// model calls per scheduler tick — cost scales with alert change rate, and
 // deferred alerts pick up enhancement on a later content change.
 type GridEnhancement struct {
 	Enabled       bool `koanf:"enabled"`
@@ -1171,11 +1171,17 @@ type GoogleRoutesClient struct {
 	APIKey string `koanf:"apiKey"`
 }
 
-type OpenAIClient struct {
-	APIKey     string        `koanf:"apiKey"`
-	Model      string        `koanf:"model"`
-	Timeout    time.Duration `koanf:"timeout"`
-	MaxRetries int           `koanf:"maxRetries"`
+// AIConfig is the Amazon Bedrock model behind both enhancers (CHP road
+// incidents and NWS weather alerts). There is no key: calls use the process's
+// AWS credentials, which in the hosting account are the task role's.
+type AIConfig struct {
+	// Model is the Bedrock model id. Empty turns AI enhancement off: every
+	// event is served with its source's own text.
+	Model string `koanf:"model"`
+	// Region is where the model is called; empty takes the environment's.
+	Region string `koanf:"region"`
+	// Timeout bounds one call, the SDK's own retries included.
+	Timeout time.Duration `koanf:"timeout"`
 }
 
 type OpenWeatherClient struct {
@@ -1447,7 +1453,7 @@ func LoadMeshRelayConfig() *MeshRelayConfig {
 func RegisterPrefabNamespaces() {
 	for _, ns := range []string{
 		"grid", "roads", "weather", "hazards",
-		"openai", "openweather", "googleRoutes", "google_routes", "meshRelay",
+		"ai", "openweather", "googleRoutes", "google_routes", "meshRelay",
 	} {
 		prefab.RegisterConfigKey(prefab.ConfigKeyInfo{
 			Key:         ns,
@@ -1474,8 +1480,8 @@ func LoadConfig() *Config {
 	if err := prefab.Config.Unmarshal("googleRoutes", &appConfig.GoogleRoutes); err != nil {
 		log.Fatalf("Failed to unmarshal googleRoutes section: %v", err)
 	}
-	if err := prefab.Config.Unmarshal("openai", &appConfig.OpenAI); err != nil {
-		log.Fatalf("Failed to unmarshal openai section: %v", err)
+	if err := prefab.Config.Unmarshal("ai", &appConfig.AI); err != nil {
+		log.Fatalf("Failed to unmarshal ai section: %v", err)
 	}
 	if err := prefab.Config.Unmarshal("openweather", &appConfig.OpenWeather); err != nil {
 		log.Fatalf("Failed to unmarshal openweather section: %v", err)

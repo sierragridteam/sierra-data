@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	openai "github.com/sashabaranov/go-openai"
-
-	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 )
 
 // NWSEnhancement is the model output plus the I/O captured for transparency
@@ -107,10 +105,7 @@ The input may also carry "siblings": other alerts of the same product in effect 
 // NWSSummarySchema is the structured-output contract: two required string
 // fields, so a well-formed response can never be missing the summary, and
 // always says (possibly with an empty string) what the distinction is.
-var NWSSummarySchema = openai.ChatCompletionResponseFormatJSONSchema{
-	Name:   "nws_alert_summary",
-	Strict: true,
-	Schema: json.RawMessage(`{
+var NWSSummarySchema = json.RawMessage(`{
 		"type": "object",
 		"properties": {
 			"summary": {
@@ -124,33 +119,27 @@ var NWSSummarySchema = openai.ChatCompletionResponseFormatJSONSchema{
 		},
 		"required": ["summary", "distinction"],
 		"additionalProperties": false
-	}`),
-}
+	}`)
 
-// openaiNWSEnhancer is the production NWSEnhancer over OpenAI structured
-// outputs (same client + gpt-5-family handling as internal/lib/alerts).
-type openaiNWSEnhancer struct {
-	client  *openai.Client
+// NWSSummarySchemaName names NWSSummarySchema to the provider.
+const NWSSummarySchemaName = "nws_alert_summary"
+
+// modelNWSEnhancer is the production NWSEnhancer over a structured-output
+// model.
+type modelNWSEnhancer struct {
+	ai      llm.JSONCompleter
 	model   string
 	timeout time.Duration // 0 => rely on the caller's ctx
 }
 
-// NewNWSEnhancer builds the OpenAI-backed enhancer from the shared OpenAI
-// client config. Returns nil (enhancement disabled) when no API key is set —
-// callers treat a nil NWSEnhancer as "serve raw alerts".
-func NewNWSEnhancer(cfg config.OpenAIClient) NWSEnhancer {
-	if cfg.APIKey == "" {
-		return nil
-	}
-	return &openaiNWSEnhancer{
-		client:  openai.NewClient(cfg.APIKey),
-		model:   cfg.Model,
-		timeout: cfg.Timeout,
-	}
+// NewNWSEnhancer builds the weather-alert enhancer on ai. model is the
+// provider's model id; timeout bounds each call.
+func NewNWSEnhancer(ai llm.JSONCompleter, model string, timeout time.Duration) NWSEnhancer {
+	return &modelNWSEnhancer{ai: ai, model: model, timeout: timeout}
 }
 
 // Enhance implements NWSEnhancer.
-func (e *openaiNWSEnhancer) Enhance(ctx context.Context, headline, description string, placeNames []string, siblings []NWSSibling) (NWSEnhancement, error) {
+func (e *modelNWSEnhancer) Enhance(ctx context.Context, headline, description string, placeNames []string, siblings []NWSSibling) (NWSEnhancement, error) {
 	if e.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, e.timeout)
@@ -176,35 +165,19 @@ func (e *openaiNWSEnhancer) Enhance(ctx context.Context, headline, description s
 	}
 	userPrompt := "Summarize this NWS alert:\n" + string(input)
 
-	// gpt-5-family compatibility mirrors internal/lib/alerts/enhancer.go: no
-	// temperature, MaxCompletionTokens (budget also covers hidden reasoning
-	// tokens, hence the headroom), reasoning_effort=low — condensing prose is
-	// not a reasoning-heavy task.
-	req := openai.ChatCompletionRequest{
-		Model: e.model,
-		Messages: []openai.ChatCompletionMessage{
-			{Role: openai.ChatMessageRoleSystem, Content: NWSSystemPrompt},
-			{Role: openai.ChatMessageRoleUser, Content: userPrompt},
-		},
-		ResponseFormat: &openai.ChatCompletionResponseFormat{
-			Type:       openai.ChatCompletionResponseFormatTypeJSONSchema,
-			JSONSchema: &NWSSummarySchema,
-		},
-		MaxCompletionTokens: 1500,
-	}
-	if isReasoningModel(e.model) {
-		req.ReasoningEffort = "low"
-	}
-
-	resp, err := e.client.CreateChatCompletion(ctx, req)
+	rawResponse, err := e.ai.CompleteJSON(ctx, llm.JSONRequest{
+		Model:       e.model,
+		System:      NWSSystemPrompt,
+		Prompt:      userPrompt,
+		SchemaName:  NWSSummarySchemaName,
+		Schema:      NWSSummarySchema,
+		Temperature: 0.1,
+		MaxTokens:   1500,
+	})
 	if err != nil {
 		return NWSEnhancement{}, fmt.Errorf("nws enhancer: %w", err)
 	}
-	if len(resp.Choices) == 0 {
-		return NWSEnhancement{}, errors.New("nws enhancer: no choices in response")
-	}
 
-	rawResponse := resp.Choices[0].Message.Content
 	var out struct {
 		Summary     string `json:"summary"`
 		Distinction string `json:"distinction"`
@@ -221,12 +194,4 @@ func (e *openaiNWSEnhancer) Enhance(ctx context.Context, headline, description s
 		Request:     userPrompt,
 		Response:    rawResponse,
 	}, nil
-}
-
-// isReasoningModel reports whether the model accepts reasoning_effort (gpt-5
-// family / o-series); non-reasoning models (gpt-4o family) reject the param.
-// Mirrors internal/lib/alerts/enhancer.go.
-func isReasoningModel(model string) bool {
-	return strings.HasPrefix(model, "gpt-5") || strings.HasPrefix(model, "o1") ||
-		strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4")
 }

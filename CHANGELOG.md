@@ -21,6 +21,18 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
+## 2026-12-28
+
+### Changed: AI-written text comes from another model
+
+CHP incident descriptions (`road_incident`) and weather-alert summaries
+(`weather_alert`) are now written by a model on Amazon Bedrock instead of
+OpenAI. `enhancement.model` names it (`deepseek.v3.2`; was `gpt-5-mini`). No
+field or shape changes, and `enhancement` keeps its meaning: events written
+between 2026-12-11 and this change mostly have none, because the previous
+provider had stopped answering. An event without it carries its source's own
+text, as before.
+
 ## 2026-12-18 (later)
 
 ### Changed: a pass's winter closure is `INFO`

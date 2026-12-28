@@ -30,9 +30,7 @@ func TestSchemaListsEveryMetadataKey(t *testing.T) {
 		} `json:"properties"`
 		Required []string `json:"required"`
 	}
-	raw, err := AlertEnhancementSchema.Schema.MarshalJSON()
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(raw, &schema))
+	require.NoError(t, json.Unmarshal(AlertEnhancementSchema, &schema))
 	assert.ElementsMatch(t, MetadataKeys, schema.Properties.AdditionalInfo.Required)
 	assert.Len(t, schema.Properties.AdditionalInfo.Properties, len(MetadataKeys))
 	assert.Contains(t, schema.Required, "additional_info", "strict mode needs every property required")

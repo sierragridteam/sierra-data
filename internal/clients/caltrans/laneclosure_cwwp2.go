@@ -17,7 +17,7 @@ import (
 //
 // The text is built from fields that do not change while a window stands —
 // never the fetch time or the file stamp — because title and description are
-// the AI enhancement's cache key: unstable text would mean an OpenAI call per
+// the AI enhancement's cache key: unstable text would mean a model call per
 // closure per refresh.
 //
 // Geometry is the begin point, with both endpoints as the affected polyline.

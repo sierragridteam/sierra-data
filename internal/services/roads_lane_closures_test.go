@@ -86,7 +86,7 @@ func (d *roadFeedDoer) Do(req *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("simulated outage: %s", u)
 }
 
-// statusEnhancer stands in for OpenAI: a full closure reads "closed", any
+// statusEnhancer stands in for the model: a full closure reads "closed", any
 // other closure "restricted".
 type statusEnhancer struct {
 	mu     sync.Mutex
@@ -108,8 +108,6 @@ func (e *statusEnhancer) EnhanceAlert(_ context.Context, raw alerts.RawAlert) (a
 		RestrictionDetails: raw.Title,
 	}}, nil
 }
-
-func (e *statusEnhancer) HealthCheck(context.Context) error { return nil }
 
 // sr26Road runs along SR-26 out of Mokelumne Hill, starting on the C26EA
 // full closure's begin point.

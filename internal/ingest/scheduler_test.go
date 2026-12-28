@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -362,6 +363,31 @@ func TestTickEnhancementBudget(t *testing.T) {
 	enhanced, err = st.GetEvent(ctx, "wx:a")
 	require.NoError(t, err)
 	assert.Equal(t, "Two plain sentences.", enhanced.GetSummary())
+}
+
+// A model that does not answer is waited for once a tick: the tick's other
+// alerts are stored raw without asking it.
+func TestTickEnhancementTimeoutEndsTheTicksBudget(t *testing.T) {
+	st := newSchedStore(t)
+	seedSchedSources(t, st, "nws")
+	fn := &fakeNormalizer{ids: []string{"nws"}, result: &PollResult{Events: []*gridv1.Event{
+		schedEvent("wx:a", "nws", gridv1.Layer_WEATHER_ALERT),
+		schedEvent("wx:b", "nws", gridv1.Layer_WEATHER_ALERT),
+	}}}
+	fe := &fakeNWSEnhancer{err: fmt.Errorf("nws enhancer: %w", context.DeadlineExceeded)}
+	sched := NewScheduler(st, SchedulerConfig{
+		Tuning:        map[string]config.SourceTuning{"nws": {Disappearance: store.DisappearanceExpire}},
+		Enhancer:      fe,
+		BudgetPerTick: 5,
+	})
+	sched.tick(testCtx(), PollerSpec{Normalizer: fn, Interval: time.Minute}, &pollerState{})
+
+	assert.Equal(t, 1, fe.calls)
+	for _, id := range []string{"wx:a", "wx:b"} {
+		ev, err := st.GetEvent(testCtx(), id)
+		require.NoError(t, err)
+		assert.Equal(t, gridv1.EventStatus_ACTIVE, ev.GetStatus())
+	}
 }
 
 // Enhancement failure is log-and-continue: the alert is upserted raw.
