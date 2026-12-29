@@ -115,6 +115,15 @@ func (scripted) CompleteJSON(_ context.Context, req llm.JSONRequest) (string, er
 	return `{"road_status":"open","impact":"none","chain_status":"none","condensed_summary":"Nothing blocked","details":"Nothing blocked."}`, nil
 }
 
+func TestPick(t *testing.T) {
+	items := []incidentCase{{Name: "tree"}, {Name: "slide"}}
+	name := func(c *incidentCase) *string { return &c.Name }
+	assert.Equal(t, items, pick(bedrockProbe{}, items, name))
+	got := pick(bedrockProbe{only: regexp.MustCompile("sli"), caseRuns: 2}, items, name)
+	assert.Equal(t, []incidentCase{{Name: "slide"}, {Name: "slide (run 2)"}}, got)
+	assert.Equal(t, "slide", items[1].Name)
+}
+
 func TestRunCasesReportsWrongAndFailed(t *testing.T) {
 	r := &report{}
 	bedrockProbe{ai: scripted{}}.runCases(r, "m")

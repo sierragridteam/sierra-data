@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"time"
 
@@ -22,12 +23,14 @@ import (
 // needs no key; the models need AWS credentials that may invoke them.
 
 type bedrockProbe struct {
-	ai      llm.JSONCompleter
-	timeout time.Duration
-	grid    string    // base URL whose /api/v1/history is replayed
-	from    time.Time // start of the replayed window
-	replay  int       // how many of each kind to replay
-	cases   bool      // also run and score the labelled cases
+	ai       llm.JSONCompleter
+	timeout  time.Duration
+	grid     string         // base URL whose /api/v1/history is replayed
+	from     time.Time      // start of the replayed window
+	replay   int            // how many of each kind to replay
+	cases    bool           // also run and score the labelled cases
+	only     *regexp.Regexp // the cases to run, by name; nil is all of them
+	caseRuns int            // answers to ask for per case: one says little about a fix
 }
 
 func runBedrock(region string, models []string, runs int, b bedrockProbe) (*report, error) {

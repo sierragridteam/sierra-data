@@ -1514,6 +1514,83 @@
       "require": [
         "(?i)\\b(person|pedestrian|woman)\\b"
       ]
+    },
+    {
+      "name": "all lanes blocked, opening estimated",
+      "why": "Nothing after the SIG-alert says a lane opened; ETO is only an estimate.",
+      "raw": {
+        "id": "chp:261221TK0013",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261221TK0013 1182-Trfc Collision-No Inj Dec 21 2026 5:40AM Us50 / Sierra At Tahoe Rd Dec 21 2026 8:20AM [40] LL W 1185 Dec 21 2026 8:20AM [39] CHK UPDATED ETA FM 1185 Dec 21 2026 8:06AM [37] CT ADVS 13-S1 ETO ABT 1000 HRS Dec 21 2026 7:47AM [34] [Notification] [CHP]-^ISSUE SIGALERT, IN EL DORADO COUNTY, HIGHWAY 50 EASTBOUND JUST WEST OF SIERRA AT TAHOE ROAD HAS ALL LANES BLOCKED DUE TO MULITPLE SPINOUTS AND SEMI JACKKNIFE. NO ESTIMATED TIME OF OPENING. MOTORISTS ARE ADVISED TO USE AN ALTERNATE ROUTE AND EXPECT DELAYS. Dec 21 2026 7:44AM [31] S1 RQST SIG ALERT Dec 21 2026 7:44AM [30] RDWY WILL BE CLOSED FOR ABT 45 MINS PER 13-S1 Dec 21 2026 7:43AM [29] CHAINED VEHS ALSO GETTING STUCK Dec 21 2026 7:05AM [28] ,PER WELCOMES DRVR ETA ABT 15 MINS Dec 21 2026 6:59AM [27] [Rotation Request Comment] 1039 WELCOMES 1185R5 (XXX) XXX-XXXX Dec 21 2026 6:59AM [25] CORR 1185 Dec 21 2026 6:59AM [24] S1 RQST ETA FM 11885 Dec 21 2026 6:58AM [22] ,PER S1 1185R RED GMC CANYON Dec 21 2026 6:52AM [21] ,13-S1 ATMP TO GET SEV SEMIS THRU EB STUCK 1125 Dec 21 2026 6:41AM [19] ALL OF 50 BLKD PER 13-S1 AT TC SCENE // ROUND ABT AT MEYERS ALSO BLKD COMPLETELY Dec 21 2026 6:28AM [15] WELCOME INA IF CT VEH IS A PLOW Dec 21 2026 6:25AM [14] [Rotation Request Comment] 1039 WELCOMES 1185R (XXX) XXX-XXXX Dec 21 2026 6:25AM [13] BOTH VEHS DRIVEABLE // NO VEH BEING TOWED AWAY Dec 21 2026 6:24AM [12] LL W 1185 Dec 21 2026 6:21AM [10] PER CT 1185R TO SEP VEHS Dec 21 2026 5:42AM [4] UNK WHY HOLDING TRAFFIC Dec 21 2026 5:42AM [3] CT HOLDING TRAFFIC BOTH DOT Dec 21 2026 5:41AM [1] UNK VEH TC INTO CT TRUCK Information courtesy of CHP",
+        "location": "Us50 / Sierra At Tahoe Rd (38.8194, -120.0757)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-21T17:02:23.176753278Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\bnow open\\b",
+        "\\bETO\\b"
+      ]
+    },
+    {
+      "name": "both lanes blocked, then traffic moving",
+      "why": "The last two entries say both directions move again.",
+      "raw": {
+        "id": "chp:261221ST0115",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261221ST0115 1125-Traffic Hazard Dec 21 2026 11:13AM Sr88 / Fiddletown Silver Lake Rd Dec 21 2026 12:13PM [8] A94-005 EB TRAFFIC FLOWING Dec 21 2026 11:58AM [7] A94-005 WB TRAFFIC MOVING NOW Dec 21 2026 11:25AM [5] A94-005 OUT W/GMC AND TOYT 1125 BOTH LNS Dec 21 2026 11:14AM [2] CT 1097 // THINKS THEY NEED A WRECKER AND REQ CHP Information courtesy of CHP",
+        "location": "Sr88 / Fiddletown Silver Lake Rd (38.5128, -120.4851)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-21T20:32:23.537357427Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\b(is|are) blocking"
+      ]
+    },
+    {
+      "name": "traffic held, released, chains still required",
+      "why": "The hold ended; R2 from Freds Place to Meyers stays in force.",
+      "raw": {
+        "id": "chp:261226SA0487",
+        "title": "Closure of a Road",
+        "description": "CHP Incident 261226SA0487 CLOSURE-Closure of a Road Dec 26 2026 2:24PM Us50 / Kyburz Dr Dec 27 2026 4:38AM [61] RDWY CLEAR // ^50 R2 FREDS TO MEYERS Dec 26 2026 10:20PM [59] [Notification] [CHP]-^50 R2 FREDS PLACE TO MEYERS Dec 26 2026 7:45PM [57] [Notification] [CHP]-EB OPEN - NO MORE HOLDING TRAFFIC ON HWY 50 Dec 26 2026 6:54PM [47] [Notification] [CHP]-UPDATE - WB MEYERS EXTENDED OPENING TO 1930 - EB SAND FLAT TO OPEN AT 1900 Dec 26 2026 4:23PM [31] [Notification] [CHP]-1022 LN 28/29----WILL START FRM SUMMIT SIDE Dec 26 2026 3:07PM [17] [Notification] [CHP]-INFO WAS IN THE CHAIN LOG Dec 26 2026 3:06PM [16] [Notification] [CHP]-Problem changed from 1125-Traffic Hazard to CLOSURE-Closure of a Road by CHP Dec 26 2026 3:01PM [12] [Notification] [CHP]-LL CT ADV HOLDING TRAFFIC DUE TO SPINOUTS ON 50 Dec 26 2026 2:56PM [11] / NEG LOGS ITA FOR CLOSURE Dec 26 2026 2:25PM [3] SEEN FRM WB LN Dec 26 2026 2:24PM [1] 10-15 VEHS STOPPED IN LN TO PUT ON CHAINS Information courtesy of CHP",
+        "location": "Us50 / Kyburz Dr (38.7746, -120.2976)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-27T16:42:23.829075288Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "light"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": [
+        "(?i)\\b(is|are) (being )?h(eld|olding)\\b"
+      ]
     }
   ],
   "weather": [

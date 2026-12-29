@@ -262,13 +262,14 @@ test-pge: $(TEST_PGE_BINARY)
 # ai.model.
 #
 #   make test-llm PROVIDER=bedrock MODELS=deepseek.v3.2,zai.glm-5 REPLAY=20 OUT=probe.md
+#   make test-llm PROVIDER=bedrock REPLAY=0 ONLY="held both ways" CASE_RUNS=5   # does a prompt change hold?
 #   OPENAI_API_KEY=lr_... make test-llm BASE_URL=https://gw.lunaroute.com/v1
 #   make test-llm MODELS=gpt-5-mini TRANSCRIBE=whisper-1 AUDIO=recording.mp3
 test-llm: $(TEST_LLM_BINARY)
 	./$(TEST_LLM_BINARY) $(if $(PROVIDER),-provider=$(PROVIDER)) $(if $(REPLAY),-replay=$(REPLAY)) $(if $(OUT),-out="$(OUT)") \
 		$(if $(BASE_URL),-base-url="$(BASE_URL)") \
 		$(if $(MODELS),-models="$(MODELS)") $(if $(TRANSCRIBE),-transcribe-model="$(TRANSCRIBE)") \
-		$(if $(AUDIO),-audio="$(AUDIO)") $(if $(RUNS),-runs=$(RUNS)) $(if $(CONCURRENCY),-concurrency=$(CONCURRENCY))
+		$(if $(AUDIO),-audio="$(AUDIO)") $(if $(RUNS),-runs=$(RUNS)) $(if $(ONLY),-only="$(ONLY)") $(if $(CASE_RUNS),-case-runs=$(CASE_RUNS)) $(if $(CONCURRENCY),-concurrency=$(CONCURRENCY))
 
 # Call the configured county burn lines and print the readings WITHOUT pushing.
 # This places REAL phone calls and spends Twilio + OpenAI credit, so it is

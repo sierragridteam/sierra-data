@@ -33,6 +33,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -57,6 +58,8 @@ func main() {
 		replay      = flag.Int("replay", 20, "bedrock: how many published incidents, and weather alerts, to send again and compare")
 		replayFrom  = flag.String("replay-from", "2026-12-01", "bedrock: first day (UTC) of the published alerts to replay; it must be one on which they were enhanced")
 		cases       = flag.Bool("cases", true, "bedrock: also run the labelled cases (cases.json) and score the answers")
+		only        = flag.String("only", "", "bedrock: run only the labelled cases whose name matches this regular expression")
+		caseRuns    = flag.Int("case-runs", 1, "bedrock: answers to ask for per labelled case")
 		gridURL     = flag.String("grid", "https://data.sierragridteam.org", "bedrock: the Grid whose history is replayed")
 		baseURL     = flag.String("base-url", os.Getenv("OPENAI_BASE_URL"), "API base URL (default $OPENAI_BASE_URL; empty = api.openai.com)")
 		models      = flag.String("models", "", "comma-separated chat model ids to probe (default "+openaiDefaultModels+"; bedrock: "+bedrockDefaultModels+")")
@@ -87,9 +90,13 @@ func main() {
 	case "openai":
 	case "bedrock":
 		from, err := time.Parse(time.DateOnly, *replayFrom)
+		var pattern *regexp.Regexp
+		if err == nil && *only != "" {
+			pattern, err = regexp.Compile(*only)
+		}
 		if err == nil {
 			var r *report
-			r, err = runBedrock(*region, ids, *runs, bedrockProbe{timeout: *timeout, grid: *gridURL, from: from, replay: *replay, cases: *cases})
+			r, err = runBedrock(*region, ids, *runs, bedrockProbe{timeout: *timeout, grid: *gridURL, from: from, replay: *replay, cases: *cases, only: pattern, caseRuns: *caseRuns})
 			if err == nil {
 				writeReport(r, *out)
 				return
