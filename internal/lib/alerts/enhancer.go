@@ -101,15 +101,6 @@ For the condensed summary, follow the examples provided - do NOT include locatio
 		structured.Impact = "unknown"
 	}
 	structured.ChainStatus = chainStatusFor(sent.Description, structured.ChainStatus)
-	if status := roadStatusFor(sent.Description, structured.RoadStatus, structured.ChainStatus); status != structured.RoadStatus {
-		structured.RoadStatus, structured.RestrictionDetails = status, ""
-		if status == "restricted" {
-			structured.RestrictionDetails = "Chain control in effect"
-		}
-	}
-	if v := structured.AdditionalInfo["lanes_blocked"]; structured.RoadStatus == "open" && v != nil && !stillBlocked.MatchString(*v) {
-		structured.AdditionalInfo["lanes_blocked"] = nil
-	}
 	structured.Impact = impactFor(structured.RoadStatus, structured.Impact)
 	// Use AI-generated condensed summary (trust the AI to follow instructions)
 	// Only fallback to a simple format if completely missing

@@ -151,10 +151,16 @@ func (b bedrockProbe) runCases(r *report, model string) {
 		r.li("**Cases not run**: " + err.Error())
 		return
 	}
+	incidents := pick(b, set.Incidents, func(c *incidentCase) *string { return &c.Name })
+	alertCases := pick(b, set.Weather, func(c *weatherCase) *string { return &c.Name })
+	if len(incidents)+len(alertCases) == 0 {
+		r.li("**Cases not run**: no name matches -only")
+		return
+	}
 	incident := alerts.NewAlertEnhancer(b.ai, model, b.timeout)
 	weather := ingest.NewNWSEnhancer(b.ai, model, b.timeout)
 
-	reportCases(r, "Labelled incidents", collect(pick(b, set.Incidents, func(c *incidentCase) *string { return &c.Name }), func(c incidentCase) caseResult {
+	reportCases(r, "Labelled incidents", collect(incidents, func(c incidentCase) caseResult {
 		res := caseResult{name: c.Name, why: c.Why, source: c.Raw.Title + "\n" + c.Raw.Description}
 		out, err := incident.EnhanceAlert(context.Background(), c.Raw)
 		if err != nil {
@@ -164,7 +170,7 @@ func (b bedrockProbe) runCases(r *report, model string) {
 		res.answer, res.problems = out.Response, checkIncident(c, out.StructuredDescription)
 		return res
 	}))
-	reportCases(r, "Labelled weather alerts", collect(pick(b, set.Weather, func(c *weatherCase) *string { return &c.Name }), func(c weatherCase) caseResult {
+	reportCases(r, "Labelled weather alerts", collect(alertCases, func(c weatherCase) caseResult {
 		res := caseResult{name: c.Name, source: c.Headline + "\n" + c.Description}
 		out, err := weather.Enhance(context.Background(), c.Headline, c.Description, c.PlaceNames, c.Siblings)
 		if err != nil {

@@ -99,43 +99,40 @@ func TestChainControlMustBeInTheLog(t *testing.T) {
 	}
 }
 
-func TestReopened(t *testing.T) {
+func TestOnlyAPlainReopeningGetsTheNote(t *testing.T) {
+	noted := func(entries string) bool {
+		return strings.Contains(readableCHPLog("CHP Incident 1 CLOSURE Dec 26 2026 2:24PM Us50 "+entries+" Information courtesy of CHP"), reopenedNote)
+	}
 	for _, yes := range []string{
-		"RDWY CLR", "(CHP officer) RDWY OPEN", "RDWY CLEAR // ^50 R2 FREDS TO MEYERS", "EB AND WB OPEN NOW",
-		"1185 HAS VEH / ALL LNS OPEN", "ADV BOTH LANES ARE OPEN", "RDWY CLR/NEG 180", "VEH OFF RD RDWY CLR", "RADWY OPEN",
+		"RDWY CLR", "B44-120 RDWY OPEN", "RDWY CLEAR // ^50 R2 FREDS TO MEYERS", "EB AND WB OPEN NOW [Shared]",
+		"B94-004 1185 HAS VEH / ALL LNS OPEN", "B13-201 ADV BOTH LANES ARE OPEN", "94-S20 RDWY CLR/NEG 180", "44-S1 RDWY CLR -98", "44-110-RDWY IS OPEN",
 	} {
-		if !reopened(yes) {
+		if !noted("Dec 26 2026 4:38PM [61] " + yes) {
 			t.Errorf("missed %q", yes)
 		}
 	}
 	for _, no := range []string{
-		"RDWY OPEN 5-10 MIN ETA / CT IS SCRAPING RD NOW/", "RDWY OPEN ON EAST SHOULDER", "START CORDS ONE LN OPEN",
-		"CHP IS WAITING FOR RDWY TO BE CLR", "PLOW WILL TRY TO GET THE RDWY CLR", "SB TRFC STILL BLKD /NB MOVING", "EB LNS OPEN",
-		"NEG RDWY CLR", "UNK IF RDWY CLR", "RDWY CLR TO ELLIS", "GATE IS WIDE OPEN", "OPEN LINE", "NEED TRLR MOVED TO OPEN IT",
-		"RDWY CLR EB / WB STILL BLKD", "RDWY OPEN?",
+		"EB RDWY CLR", "RDWY OPEN EB ONLY", "ALL LNS OPEN EB, WB STILL SHUT DOWN", "RDWY OPEN ONE LN", "88 RDWY OPEN / 89 SHUT DOWN",
+		"EST RDWY OPEN 1900", "RDWY OPEN IN 30 MINS", "EB AND WB OPEN AT 1900", "RDWY OPEN 5-10 MIN ETA", "RDWY OPEN ON EAST SHOULDER",
+		"UNABLE TO GET RDWY CLR", "CANT GET RDWY CLR", "NEGATIVE RDWY CLR", "NEG RDWY CLR", "UNK IF RDWY CLR", "RDWY OPEN?", "RDWY CLR TO ELLIS",
+		"RDWY CLR // CT STOPPING TRFC AGAIN", "RDWY OPEN FOR EMERGENCY VEHS ONLY", "OPEN LINE", "EB LNS OPEN",
 	} {
-		if reopened(no) {
+		if noted("Dec 26 2026 4:38PM [61] " + no) {
 			t.Errorf("wrongly took %q for a reopening", no)
 		}
 	}
+	if noted("Dec 26 2026 4:38PM [8] RDWY CLR Dec 26 2026 4:38PM [43] CT HOLDING TRAFFIC BOTH WAYS") {
+		t.Error("noted a reopening whose minute has another entry")
+	}
 }
 
-func TestRoadIsNotClosedOnceItsLogSaysOpen(t *testing.T) {
-	log := func(entries string) string {
-		return readableCHPLog("CHP Incident 1 CLOSURE Dec 26 2026 2:24PM Us50 " + entries + "Information courtesy of CHP Last updated: x")
-	}
-	held, clear := "Dec 26 2026 3:01PM [12] CT HOLDING TRAFFIC ", "Dec 26 2026 4:38PM [61] RDWY CLR "
-	heldAgain := "Dec 26 2026 5:38PM [70] CT HOLDING TRAFFIC BOTH WAYS "
-	for _, c := range []struct{ name, log, status, chain, want string }{
-		{"reopened", log(clear + held), "closed", "none", "open"},
-		{"reopened, chains", log(clear + held), "closed", "r2", "restricted"},
-		{"held", log(held), "closed", "none", "closed"},
-		{"held again", log(heldAgain + clear + held), "closed", "none", "closed"},
-		{"already restricted", log(clear + held), "restricted", "none", "restricted"},
-		{"not CHP", "Road closed", "closed", "none", "closed"},
+func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
+	for entry, want := range map[string]string{
+		"CHAINED VEHS ALSO GETTING STUCK": "none", "CHAINED VEHS ONLY": "r2",
+		"ONLY CHAINED VEHICLES ALLOWED PAST MEYERS": "r2", "CT ONLY LETTING CHAINED VEHS THRU": "r2",
 	} {
-		if got := roadStatusFor(c.log, c.status, c.chain); got != c.want {
-			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		if got := chainStatusFor("CHP Incident 1 "+entry, "r2"); got != want {
+			t.Errorf("%q: %s, want %s", entry, got, want)
 		}
 	}
 }

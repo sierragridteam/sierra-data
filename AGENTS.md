@@ -1529,7 +1529,7 @@ the middle leaves the request `running` for the next writer to start over (a
 **Alert Processing Pipeline**:
 1. **Content Hashing**: Generate hash of raw alert content for caching
 2. **Cache Check**: Check 24-hour cache to avoid duplicate model calls
-3. **AI Analysis**: If cache miss, send to the model for enhancement and status determination. A CHP log is first put in time order, newest last, and patrol call signs are replaced (`readableCHPLog`): models misread newest-first logs and took unit `44-R1` for chain level R1. After the call, a chain control is dropped when the log gives no level and its only chains are an object (`chainStatusFor`: they took a truck's own chains for one) and impact is made to agree with road status (`impactFor`)
+3. **AI Analysis**: If cache miss, send to the model for enhancement and status determination. A CHP log is first put in time order, newest last, and patrol call signs are replaced (`readableCHPLog`): models misread newest-first logs and took unit `44-R1` for chain level R1. An entry that is nothing but a reopening ("RDWY CLR") gets a note that older blockages are over (`reopenedNote`); it is only a hint, and code never turns a closed road open. After the call, a chain control is dropped when the log gives no level and its only chains are an object (`chainStatusFor`: they took a truck's own chains for one) and impact is made to agree with road status (`impactFor`)
 4. **Response Processing**: Parse the structured response into API-ready format
 5. **Cache Storage**: Store enhanced result with 24-hour TTL
 
