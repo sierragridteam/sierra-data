@@ -33,6 +33,14 @@ between 2026-12-11 and this change mostly have none, because the previous
 provider had stopped answering. An event without it carries its source's own
 text, as before.
 
+### Changed: AI text can arrive after an event has ended
+
+CHP incidents and weather alerts stored without AI text since 2026-12-11 are
+being filled in. `headline`, `summary`, `areaLabel`, `severity`, `enhancement` and
+`roadIncident.impact` can change on such an event while its `revision`,
+`observedAt` and `ingestedAt` stay the same, and its history keeps what was
+published at the time. The `ETag` changes.
+
 ## 2026-12-18 (later)
 
 ### Changed: a pass's winter closure is `INFO`

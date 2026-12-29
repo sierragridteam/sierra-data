@@ -102,6 +102,15 @@ can never pair the new version with the old blob (and every process serving
 reads sees the same counter). A hash-equal poll that rewrites nothing moves
 neither. History is untouched: a revision snapshot never changes.
 
+`FillEnhancement` (the `enhance-missing` job) is the other in-place write. It adds
+AI text to an event that has none, long after it was stored, so it may also set
+the hashed fields the model derives for a road incident (headline, severity,
+impact), and the stored hash and `severity` column follow. It moves the same
+validators, writes no revision, and does nothing if the event has changed or
+been enhanced since the caller read it. The revision snapshots keep what was
+published at the time, so an incident's history can show the raw headline where
+the event shows the written one.
+
 `NeedsUpdate` is the read-only pre-check the scheduler uses for the budget
 decision; `UpsertEvent` re-computes the hash itself from the event **as passed**
 (before any store-side mutation like geometry backfill) so the stored hash always
