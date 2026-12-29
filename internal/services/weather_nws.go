@@ -139,7 +139,7 @@ func (s *WeatherService) nwsAlertsForZone(ctx context.Context, zone string) []*a
 // NWS source. NWS provides its own authoritative headline + description, so we
 // surface those two distinct fields as-is and leave the AI-enhancement slots
 // (summary/details) empty rather than copying the same text four times. This
-// keeps the official wording and avoids per-alert OpenAI cost.
+// keeps the official wording and avoids per-alert model cost.
 func nwsAlertsToProto(alerts []nws.Alert) []*api.WeatherAlert {
 	var out []*api.WeatherAlert
 	for _, a := range alerts {

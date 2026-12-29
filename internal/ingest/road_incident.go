@@ -221,7 +221,7 @@ func (n *RoadIncidentNormalizer) buildEvent(in *api.Incident) *gridv1.Event {
 	// AI pipeline.
 	if incidentEnhanced(in) {
 		ev.Enhancement = &gridv1.Enhancement{
-			Model:      n.cfg.OpenAI.Model,
+			Model:      n.cfg.AI.Model,
 			EnhancedAt: in.GetAiEnhancedAt(), // when the model ran (provenance)
 			Fields:     enhancedFields,
 			Request:    in.GetAiRequest(),  // the model input, for transparency

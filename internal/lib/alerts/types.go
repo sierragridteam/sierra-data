@@ -79,9 +79,6 @@ type EnhancedAlert struct {
 type AlertEnhancer interface {
 	// Enhance single alert with AI processing
 	EnhanceAlert(ctx context.Context, raw RawAlert) (EnhancedAlert, error)
-
-	// Health check for AI service
-	HealthCheck(ctx context.Context) error
 }
 
 // NewAlertEnhancer is implemented in enhancer.go

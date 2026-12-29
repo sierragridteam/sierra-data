@@ -256,10 +256,17 @@ test-pge: $(TEST_PGE_BINARY)
 # calls, so it is manual; .github/workflows/llm-probe.yml runs it from CI where
 # the keys live. See docs/design/lunaroute-compatibility.md §6.
 #
+# PROVIDER=bedrock runs the server's own enhancers on Amazon Bedrock instead,
+# with AWS credentials that may invoke the MODELS, and replays REPLAY alerts the
+# Grid has published beside the answers it published. Run it before changing
+# ai.model.
+#
+#   make test-llm PROVIDER=bedrock MODELS=deepseek.v3.2,zai.glm-5 REPLAY=20 OUT=probe.md
 #   OPENAI_API_KEY=lr_... make test-llm BASE_URL=https://gw.lunaroute.com/v1
 #   make test-llm MODELS=gpt-5-mini TRANSCRIBE=whisper-1 AUDIO=recording.mp3
 test-llm: $(TEST_LLM_BINARY)
-	./$(TEST_LLM_BINARY) $(if $(BASE_URL),-base-url="$(BASE_URL)") \
+	./$(TEST_LLM_BINARY) $(if $(PROVIDER),-provider=$(PROVIDER)) $(if $(REPLAY),-replay=$(REPLAY)) $(if $(OUT),-out="$(OUT)") \
+		$(if $(BASE_URL),-base-url="$(BASE_URL)") \
 		$(if $(MODELS),-models="$(MODELS)") $(if $(TRANSCRIBE),-transcribe-model="$(TRANSCRIBE)") \
 		$(if $(AUDIO),-audio="$(AUDIO)") $(if $(RUNS),-runs=$(RUNS)) $(if $(CONCURRENCY),-concurrency=$(CONCURRENCY))
 
@@ -521,7 +528,7 @@ docker-run: docker-build
 	docker run -it --rm -p 8080:8080 \
 		-e PF__GOOGLE_ROUTES__API_KEY=$(PF__GOOGLE_ROUTES__API_KEY) \
 		-e PF__OPENWEATHER__API_KEY=$(PF__OPENWEATHER__API_KEY) \
-		-e PF__OPENAI__API_KEY=$(PF__OPENAI__API_KEY) \
+		-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
 		--name sierra-server \
 		$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)
 
@@ -531,7 +538,7 @@ docker-run-dev: docker-build
 	docker run -it --rm -p 8080:8080 \
 		-e PF__GOOGLE_ROUTES__API_KEY=$(PF__GOOGLE_ROUTES__API_KEY) \
 		-e PF__OPENWEATHER__API_KEY=$(PF__OPENWEATHER__API_KEY) \
-		-e PF__OPENAI__API_KEY=$(PF__OPENAI__API_KEY) \
+		-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
 		-v $(PWD)/prefab.yaml:/app/prefab.yaml:ro \
 		--name sierra-server-dev \
 		$(DOCKER_IMAGE_NAME):$(DOCKER_TAG)

@@ -20,7 +20,6 @@ func TestPrepareGridDoesNotTouchTheDatabase(t *testing.T) {
 	url := storetest.EmptyURL(t)
 	cfg := &config.Config{}
 	cfg.Grid.Database.URL = url
-	cfg.OpenAI.APIKey = "test"
 
 	app, err := prepareGrid(testCtx(), cfg)
 	require.NoError(t, err)
@@ -41,7 +40,6 @@ func TestPrepareGridDoesNotTouchTheDatabase(t *testing.T) {
 
 func TestPrepareGridRejectsBadConfigBeforeAnyHandoff(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.OpenAI.APIKey = "test"
 	_, err := prepareGrid(testCtx(), cfg)
 	assert.ErrorContains(t, err, "grid.database.url")
 

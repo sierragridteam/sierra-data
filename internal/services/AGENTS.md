@@ -33,7 +33,7 @@ Staleness tiers: fresh (< TTL) → servable-stale (< 2×TTL) → very stale
 
 The cache is in-memory JSON (TTL-based), so any value must be JSON-serializable
 (this is why `nws.Alert` uses exported fields). TTLs: API data ~5–15m,
-AI-enhanced alerts 24h (keyed by content hash to dedupe OpenAI calls).
+AI-enhanced alerts 24h (keyed by content hash to dedupe model calls).
 
 Roads AND current weather conditions are kept warm by `periodic_refresh.go`;
 incidents still refresh lazily on request.
@@ -123,7 +123,7 @@ logged and skipped. `caltrans.IncidentFromCWWP2LaneClosure` reshapes each window
 into the `CaltransIncident` lcs2way.kml produced, so route matching, the
 Closure-ID alert id and the AI `road_status` call are unchanged. Its text is
 built only from fields fixed for the window's life: it is the enhancement cache
-key, so a time-varying field would cost an OpenAI call per closure per refresh.
+key, so a time-varying field would cost a model call per closure per refresh.
 
 **Fail-loud, unlike the KML path.** Any district failing fails the set (a missing
 district reads as "no closures", so OPEN, across its footprint). The last good
@@ -242,16 +242,18 @@ no cause. Rules of use:
 
 **Every incident is AI-enhanced** (`enhanceIncident`), via the same
 content-hash 24h cache as road alerts (`enhanceRawAlert` in `roads.go` —
-shared, so an incident that is also a road alert costs one OpenAI call).
+shared, so an incident that is also a road alert costs one model call).
 `severity` is driven by the model's impact assessment (`severityFromImpact`,
 mirroring the roads mapping); the keyword heuristic (`incidentSeverity`) is
 only the placeholder until enhancement lands. Cache-miss calls are capped at
 `maxIncidentEnhancementsPerRefresh` per refresh to bound latency/cost;
 deferred incidents pick up enhancement on a later refresh. Enhancement is
 strictly additive: failures keep the structural fields and heuristic severity.
-The model is `openai.model` in prefab.yaml (gpt-5-mini); the enhancer handles
-gpt-5-family param differences (no temperature, `max_completion_tokens`,
-`reasoning_effort=low`) — see `internal/lib/alerts/enhancer.go`.
+After a call that times out, `enhanceRawAlert` does not ask the model again for
+`modelPause` (incidents and road alerts share it), so a model that hangs costs a
+refresh one `ai.timeout` and not one per alert. An ON_ROUTE road alert is always
+asked for: it sets the road status, and without it a closed road reads open. The model is `ai.model` in prefab.yaml, on
+Amazon Bedrock (root `AGENTS.md`).
 
 Each incident normalizes to the same primitives the other APIs use (shared
 `AlertType`/`AlertSeverity` enums, `Coordinates`, `google.protobuf.Timestamp`,

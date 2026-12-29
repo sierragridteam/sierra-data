@@ -15,6 +15,7 @@ import (
 	"github.com/sierragridteam/sierra-data/internal/clients/caltrans"
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/lib/alerts"
+	"github.com/sierragridteam/sierra-data/internal/lib/routing"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -565,12 +566,16 @@ func TestListIncidents_StaleFallbackGatedByVeryStale(t *testing.T) {
 // mockEnhancer counts EnhanceAlert calls and returns a canned enhancement.
 type mockEnhancer struct {
 	calls int
+	err   error
 }
 
 var reported = "reported"
 
 func (m *mockEnhancer) EnhanceAlert(ctx context.Context, raw alerts.RawAlert) (alerts.EnhancedAlert, error) {
 	m.calls++
+	if m.err != nil {
+		return alerts.EnhancedAlert{}, m.err
+	}
 	return alerts.EnhancedAlert{
 		ID:               raw.ID,
 		CondensedSummary: "Injury collision, expect delays.",
@@ -583,8 +588,6 @@ func (m *mockEnhancer) EnhanceAlert(ctx context.Context, raw alerts.RawAlert) (a
 		},
 	}, nil
 }
-
-func (m *mockEnhancer) HealthCheck(ctx context.Context) error { return nil }
 
 func enhancementTestService(enhancer alerts.AlertEnhancer) *RoadsService {
 	return &RoadsService{
@@ -608,7 +611,7 @@ func TestEnhanceIncident_AllSeveritiesAndCached(t *testing.T) {
 	apiCalls := 0
 	s.enhanceIncident(testCtx(), crit, raw, &apiCalls)
 	if enhancer.calls != 1 || apiCalls != 1 {
-		t.Fatalf("expected one OpenAI call, got calls=%d budgetUsed=%d", enhancer.calls, apiCalls)
+		t.Fatalf("expected one model call, got calls=%d budgetUsed=%d", enhancer.calls, apiCalls)
 	}
 	if crit.Description != "A collision with injuries occurred; emergency services are on scene." {
 		t.Errorf("description not enhanced: %q", crit.Description)
@@ -719,7 +722,7 @@ func TestSeverityFromImpact(t *testing.T) {
 }
 
 // Once the per-refresh budget is exhausted, cache-miss enhancements are
-// deferred (structural fields kept) rather than calling OpenAI.
+// deferred (structural fields kept) rather than calling the model.
 func TestEnhanceIncident_BudgetCap(t *testing.T) {
 	enhancer := &mockEnhancer{}
 	s := enhancementTestService(enhancer)
@@ -730,10 +733,75 @@ func TestEnhanceIncident_BudgetCap(t *testing.T) {
 	s.enhanceIncident(testCtx(), inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire", StyleUrl: "#chp"}, &apiCalls)
 
 	if enhancer.calls != 0 {
-		t.Fatalf("budget-capped enhancement must not call OpenAI, got %d calls", enhancer.calls)
+		t.Fatalf("budget-capped enhancement must not call the model, got %d calls", enhancer.calls)
 	}
 	if inc.Description != "Car Fire" || inc.CondensedSummary != "" {
 		t.Errorf("capped incident should keep structural fields: %+v", inc)
+	}
+}
+
+// A model that hangs is asked once per pass, not once per alert, and incidents
+// and road alerts share the pause. Any other failure does not hold calls back,
+// and neither does a caller whose own context ran out.
+func TestEnhancement_TimeoutPausesTheModel(t *testing.T) {
+	timeout := fmt.Errorf("alert enhancer: %w", context.DeadlineExceeded)
+	expired, cancel := context.WithDeadline(testCtx(), time.Unix(0, 0))
+	defer cancel()
+	for name, c := range map[string]struct {
+		ctx       context.Context
+		err       error
+		wantCalls int
+	}{
+		"timeout":        {testCtx(), timeout, 1},
+		"other failure":  {testCtx(), errors.New("throttled"), 3},
+		"caller gave up": {expired, timeout, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			enhancer := &mockEnhancer{err: c.err}
+			s := enhancementTestService(enhancer)
+			now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+			s.now = func() time.Time { return now }
+
+			apiCalls := 0
+			inc := &api.Incident{Id: "c1", Description: "Car Fire", Location: &api.Coordinates{Latitude: 38.1, Longitude: -120.5}}
+			s.enhanceIncident(c.ctx, inc, caltrans.CaltransIncident{DescriptionText: "CFIRE-Car Fire"}, &apiCalls)
+			for _, text := range []string{"one", "two"} {
+				if _, err := s.EnhanceAlertWithAI(c.ctx, routing.ClassifiedAlert{UnclassifiedAlert: routing.UnclassifiedAlert{Title: text, Description: text}}); err == nil {
+					t.Fatal("want an error")
+				}
+			}
+			if enhancer.calls != c.wantCalls {
+				t.Errorf("model calls = %d, want %d", enhancer.calls, c.wantCalls)
+			}
+			if inc.Description != "Car Fire" {
+				t.Errorf("structural fields changed: %+v", inc)
+			}
+
+			now = now.Add(modelPause)
+			_, _ = s.EnhanceAlertWithAI(c.ctx, routing.ClassifiedAlert{UnclassifiedAlert: routing.UnclassifiedAlert{Title: "three", Description: "three"}})
+			if enhancer.calls != c.wantCalls+1 {
+				t.Errorf("after the pause: model calls = %d, want %d", enhancer.calls, c.wantCalls+1)
+			}
+		})
+	}
+}
+
+// An alert on the route sets the road's status, so a pause must not skip it.
+func TestEnhancement_PauseSparesOnRouteAlerts(t *testing.T) {
+	enhancer := &mockEnhancer{err: context.DeadlineExceeded}
+	s := enhancementTestService(enhancer)
+	for i, c := range []struct {
+		class     routing.AlertClassification
+		wantCalls int
+	}{{routing.OnRoute, 1}, {routing.OnRoute, 2}, {routing.Nearby, 2}} {
+		text := fmt.Sprintf("alert %d", i)
+		_, _ = s.EnhanceAlertWithAI(testCtx(), routing.ClassifiedAlert{
+			UnclassifiedAlert: routing.UnclassifiedAlert{Title: text, Description: text},
+			Classification:    c.class,
+		})
+		if enhancer.calls != c.wantCalls {
+			t.Errorf("%s: model calls = %d, want %d", text, enhancer.calls, c.wantCalls)
+		}
 	}
 }
 

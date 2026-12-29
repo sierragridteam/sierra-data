@@ -66,14 +66,19 @@ server:
 google_routes:
   apiKey: "" 
 
-openai:
-  apiKey: ""
-  # Model for alert/incident enhancement. Must support JSON-schema structured
-  # outputs. gpt-5-family models run with reasoning_effort=low (see
-  # internal/lib/alerts/enhancer.go for the gpt-5 param compatibility notes).
-  model: "gpt-5-mini"
-  timeout: "30s"             # Timeout for API calls
-  maxRetries: 3              # Maximum retry attempts
+# The Amazon Bedrock model that rewrites CHP incidents and condenses NWS
+# alerts. No key: calls use the process's AWS credentials (the task role when
+# hosted, whose policy names the model: change both together). An empty model
+# turns AI enhancement off; without credentials every call fails and events are
+# served with their source's own text.
+ai:
+  model: "deepseek.v3.2"     # must support structured output on Converse
+  region: "us-west-2"
+  # Bounds one weather call; CHP and road alerts get twice as long. Bedrock compiles a schema it has not seen for 24h before
+  # answering (usually seconds, up to ~90s by its documentation), and a weather
+  # alert waits for its call before it is stored, so this is a compromise. A
+  # call that times out ends enhancement for that pass.
+  timeout: "60s"
 
 openweather:
   apiKey: ""
@@ -541,11 +546,10 @@ grid:
     outageStaleAfter: "1h"
 
   # NWS weather-alert AI enhancement (condense + localize; spec §3.1 — the
-  # enhancer translates, never asserts). budgetPerTick caps OpenAI calls per
+  # enhancer translates, never asserts). budgetPerTick caps model calls per
   # scheduler tick: enhancement only triggers on content change, so cost
   # scales with alert churn, not poll rate; alerts deferred by the budget are
-  # picked up on their next content change. Disabled automatically when no
-  # OpenAI key is configured.
+  # picked up on their next content change. Off as well when ai.model is empty.
   enhancement:
     enabled: true
     budgetPerTick: 5

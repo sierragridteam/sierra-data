@@ -1,7 +1,7 @@
 // Package llm is the one seam between our prompts and whichever provider
-// answers them: a single user prompt in, one JSON document matching a schema
-// out. The burn line reader is its first user; the alert enhancer is expected
-// to follow when the Grid's own model calls move to Bedrock.
+// answers them: a prompt in, one JSON document matching a schema out. Its
+// users are the burn line reader (cmd/burn-line) and the server's two
+// enhancers (internal/lib/alerts, internal/ingest).
 //
 // It is deliberately this small. Prompts, schemas and what to do with a wrong
 // answer stay with the caller; a provider here only carries the request and
@@ -13,9 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -24,14 +28,20 @@ import (
 type JSONRequest struct {
 	// Model is the provider's model id ("gpt-4o", "deepseek.v3.2").
 	Model string
+	// System is the system prompt. Empty means none is sent.
+	System string
 	// Prompt is the whole user message.
 	Prompt string
 	// SchemaName names the schema to the provider (letters, digits, _ and -).
 	SchemaName string
 	// Schema is the JSON Schema the answer must match. Every object in it needs
 	// "additionalProperties": false; both providers enforce the schema strictly.
+	// Bedrock answers 400 to the keywords it does not support, among them
+	// minLength, maxLength, minimum and maximum (CheckBedrockSchema): say a
+	// limit in the property's description instead.
 	Schema json.RawMessage
-	// Temperature is passed through as given.
+	// Temperature is passed through as given, except to Claude on Bedrock, whose
+	// current models refuse any but their default.
 	Temperature float32
 	// MaxTokens bounds the answer. Zero means DefaultMaxTokens. Too low and
 	// the JSON is cut off, which CompleteJSON reports as an error.
@@ -55,12 +65,16 @@ type OpenAI struct {
 
 // CompleteJSON implements JSONCompleter.
 func (o OpenAI) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
+	var messages []openai.ChatCompletionMessage
+	if req.System != "" {
+		messages = append(messages, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleSystem, Content: req.System})
+	}
+	messages = append(messages, openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: req.Prompt})
 	resp, err := o.Client.CreateChatCompletion(ctx, openai.ChatCompletionRequest{
-		Model:       req.Model,
-		Temperature: req.Temperature,
-		Messages: []openai.ChatCompletionMessage{
-			{Role: openai.ChatMessageRoleUser, Content: req.Prompt},
-		},
+		Model:               req.Model,
+		Temperature:         req.Temperature,
+		MaxCompletionTokens: req.MaxTokens,
+		Messages:            messages,
 		ResponseFormat: &openai.ChatCompletionResponseFormat{
 			Type: openai.ChatCompletionResponseFormatTypeJSONSchema,
 			JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{
@@ -92,14 +106,38 @@ type Bedrock struct {
 	Client ConverseAPI
 }
 
+// NewBedrock builds a Bedrock client on the process's own AWS credentials.
+// region may be empty when the environment names one (AWS_REGION, a profile).
+// It makes no call: missing credentials or permissions show on the first
+// CompleteJSON, not here.
+func NewBedrock(ctx context.Context, region string) (Bedrock, error) {
+	var opts []func(*awsconfig.LoadOptions) error
+	if region != "" {
+		opts = append(opts, awsconfig.WithRegion(region))
+	}
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return Bedrock{}, fmt.Errorf("loading AWS configuration: %w", err)
+	}
+	if cfg.Region == "" {
+		return Bedrock{}, errors.New("no AWS Region (set AWS_REGION)")
+	}
+	return Bedrock{Client: bedrockruntime.NewFromConfig(cfg)}, nil
+}
+
 // CompleteJSON implements JSONCompleter.
 func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, error) {
 	maxTokens := req.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = DefaultMaxTokens
 	}
-	out, err := b.Client.Converse(ctx, &bedrockruntime.ConverseInput{
+	var system []types.SystemContentBlock
+	if req.System != "" {
+		system = []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: req.System}}
+	}
+	in := &bedrockruntime.ConverseInput{
 		ModelId: aws.String(req.Model),
+		System:  system,
 		Messages: []types.Message{{
 			Role:    types.ConversationRoleUser,
 			Content: []types.ContentBlock{&types.ContentBlockMemberText{Value: req.Prompt}},
@@ -119,7 +157,16 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 				},
 			},
 		},
-	})
+	}
+	if isClaude(req.Model) {
+		// Claude 5.5 answers 400 to a temperature and thinks by default. Our
+		// calls are short extractions, so it is asked for the least effort.
+		in.InferenceConfig.Temperature = nil
+		in.AdditionalModelRequestFields = document.NewLazyDocument(map[string]any{
+			"output_config": map[string]any{"effort": "low"},
+		})
+	}
+	out, err := b.Client.Converse(ctx, in)
 	if err != nil {
 		return "", err
 	}
@@ -142,4 +189,66 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 		return "", errors.New("llm: the model returned no text")
 	}
 	return text, nil
+}
+
+// isClaude reports whether a Bedrock model id or inference profile
+// ("global.anthropic.claude-haiku-5-5") is one of Anthropic's.
+func isClaude(model string) bool {
+	return strings.HasPrefix(model, "anthropic.") || strings.Contains(model, ".anthropic.")
+}
+
+// bedrockUnsupported are the JSON Schema keywords Bedrock's structured output
+// refuses with a 400 (AWS's user guide, "Structured output", 2026-12).
+var bedrockUnsupported = []string{"minLength", "maxLength", "minimum", "maximum", "multipleOf"}
+
+// bedrockMaxUnions is how many properties may have a type array (or anyOf).
+const bedrockMaxUnions = 16
+
+// CheckBedrockSchema reports why Bedrock would refuse schema, for the limits
+// ours could run into. It is for tests: a schema that fails is a 400 on every
+// call, and nothing else here would say so before production does.
+func CheckBedrockSchema(schema json.RawMessage) error {
+	var root any
+	if err := json.Unmarshal(schema, &root); err != nil {
+		return err
+	}
+	unions := 0
+	var walk func(path string, v any) error
+	walk = func(path string, v any) error {
+		node, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for _, k := range bedrockUnsupported {
+			if _, ok := node[k]; ok {
+				return fmt.Errorf("%s: %q is not supported", path, k)
+			}
+		}
+		_, anyOf := node["anyOf"]
+		if _, typeArray := node["type"].([]any); typeArray || anyOf {
+			unions++
+		}
+		if props, ok := node["properties"].(map[string]any); ok || node["type"] == "object" {
+			if node["additionalProperties"] != false {
+				return fmt.Errorf("%s: additionalProperties must be false", path)
+			}
+			required, _ := node["required"].([]any)
+			for name, prop := range props {
+				if !slices.Contains(required, any(name)) {
+					return fmt.Errorf("%s.%s: not required (make it nullable instead)", path, name)
+				}
+				if err := walk(path+"."+name, prop); err != nil {
+					return err
+				}
+			}
+		}
+		return walk(path+"[]", node["items"])
+	}
+	if err := walk("$", root); err != nil {
+		return err
+	}
+	if unions > bedrockMaxUnions {
+		return fmt.Errorf("%d nullable properties; the limit is %d", unions, bedrockMaxUnions)
+	}
+	return nil
 }

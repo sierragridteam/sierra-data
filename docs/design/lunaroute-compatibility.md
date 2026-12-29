@@ -1,5 +1,12 @@
 # Scoping: LunaRoute as a compatibility option for every AI feature
 
+> **Superseded on 2026-12-28.** The server's two enhancers call a model on
+> Amazon Bedrock through `internal/lib/llm`, configured at `ai` in
+> `prefab.yaml`; the server has no OpenAI client or key, and none of §5 was
+> built. The rest describes the code as it was in 2026-10. The probe results
+> (§6a, §6b) and what the workload needs of a model (§7) still hold. See
+> "Amazon Bedrock" in the root `AGENTS.md`.
+
 Status: proposed (2026-10-09); **phase 0 probe run on 2026-10-09, results in
 §6a**. Nothing beyond the probe is implemented. This document
 inventories every model call the service makes, assesses whether each can be

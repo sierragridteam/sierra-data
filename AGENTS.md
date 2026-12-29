@@ -298,7 +298,9 @@ For new features, follow this structured approach:
 # API Keys (required for production)
 export PF__GOOGLE_ROUTES__API_KEY="your-google-routes-api-key"
 export PF__OPENWEATHER__API_KEY="your-openweather-api-key"
-export PF__OPENAI__API_KEY="your-openai-api-key"  # For AI-enhanced alerts
+# AI enhancement has no key: it uses AWS credentials (AWS_PROFILE, or the task
+# role when hosted). Without any, set the model empty to turn it off:
+# export PF__AI__MODEL=""
 
 # Optional Configuration (local dev defaults to 8181 via prefab.yaml)
 export PORT=8181
@@ -594,13 +596,35 @@ survives as a legacy alias):
   workflow enumerates no numbers, it just runs the tool, so adding or enabling a
   line is one edit in one file.
 
-**OpenAI API** (Optional):
-- **AI-Enhanced Road Status Determination**: Intelligently analyzes traffic incidents to determine accurate road status (open/restricted/closed)
-- **Status Explanations**: Provides clear explanations when roads are restricted or closed (populates `status_explanation` field)
-- **Smart Classification**: Distinguishes between mainline road closures vs ramp/exit closures for accurate status determination
-- **Alert Enhancement**: Processes raw Caltrans data into user-friendly alert descriptions
-- **Structured Outputs**: Uses OpenAI structured outputs for consistent response format
-- **Content-Based Caching**: 24-hour cache prevents duplicate AI calls for identical content
+**Amazon Bedrock** (AI enhancement; optional):
+- The server's two enhancers, CHP road incidents (`internal/lib/alerts`) and NWS
+  weather alerts (`internal/ingest/enhance_nws.go`), call one model through
+  `internal/lib/llm`, configured at `ai` in `prefab.yaml` (`model`, `region`,
+  `timeout`). OpenAI did this until 2026-12-28; the server reads no OpenAI key.
+- **No key**: calls use the process's AWS credentials, in production the Grid
+  task role. Its policy names the one model it may invoke and the task
+  definition sets `PF__AI__MODEL` to the same id, both in the infrastructure
+  code: a model change is made there first. Without permission every call fails
+  and events are served with their source's own text.
+- An empty `ai.model` turns both enhancers off (use it to run locally without
+  AWS credentials).
+- **Schemas must fit Bedrock** (`llm.CheckBedrockSchema`, held by a test beside
+  each schema): no `maxLength`/`minimum` and the like, every property required
+  (nullable instead of optional), `additionalProperties: false`, at most 16
+  nullable properties. Anything else is a 400 on every call.
+- **The first call with a schema in 24 hours is slow** (Bedrock compiles it:
+  usually seconds, up to ~90 s by its documentation), hence `ai.timeout: 60s` (doubled for CHP and road alerts).
+  A call that times out ends enhancement for that tick or refresh, so a model
+  that hangs delays the feed once and not once per alert.
+- **Before changing the model, compare it on real alerts**: `make test-llm
+  PROVIDER=bedrock MODELS=a,b OUT=probe.md` runs the server's own enhancers and
+  replays published alerts beside the answers the Grid published. It also
+  scores labelled real reports (`cmd/test-llm/cases.json`: closures, chain
+  controls, reopened roads, paired weather alerts): no **WRONG** road or chain
+  status is the bar. Run it after a prompt change too. Read the
+  prose for facts the source does not state; that is how DeepSeek's smaller
+  model failed in 2026-10 (`docs/design/lunaroute-compatibility.md` §6b).
+- Incident answers are cached 24 hours by content hash (`internal/services`).
 
 ## API Endpoints
 
@@ -1479,9 +1503,9 @@ control API, the remap and the rehearsal (`make rehearse-bluegreen`):
 
 **Alert Processing Pipeline**:
 1. **Content Hashing**: Generate hash of raw alert content for caching
-2. **Cache Check**: Check 24-hour cache to avoid duplicate OpenAI calls
-3. **AI Analysis**: If cache miss, send to OpenAI for enhancement and status determination
-4. **Response Processing**: Parse structured OpenAI response into API-ready format
+2. **Cache Check**: Check 24-hour cache to avoid duplicate model calls
+3. **AI Analysis**: If cache miss, send to the model for enhancement and status determination. A CHP log is first put in time order, newest last, and patrol call signs are replaced (`readableCHPLog`): models misread newest-first logs and took unit `44-R1` for chain level R1. After the call, a chain control is dropped when the log gives no level and its only chains are an object (`chainStatusFor`: they took a truck's own chains for one) and impact is made to agree with road status (`impactFor`)
+4. **Response Processing**: Parse the structured response into API-ready format
 5. **Cache Storage**: Store enhanced result with 24-hour TTL
 
 **AI Enhancement Features**:
@@ -1492,8 +1516,7 @@ control API, the remap and the rehearsal (`make rehearse-bluegreen`):
 - **Structured Metadata**: Extracts additional context (lanes affected, emergency services, etc.)
 
 **Development Best Practices**:
-- Monitor OpenAI API usage and costs through logging
-- Test AI enhancements with `./bin/test-caltrans` tool
+- Test AI enhancements with `make test-llm PROVIDER=bedrock`
 - Verify status determination logic with different incident types
 - Check cache hit rates to ensure efficient AI usage
 - Validate structured output parsing for robustness

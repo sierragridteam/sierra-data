@@ -268,7 +268,7 @@ type CacheStats struct {
 // Simplified Content-Based Caching Methods
 // These replace the complex incident processing infrastructure
 
-// SetEnhancedAlert caches an OpenAI-enhanced alert with content-based key
+// SetEnhancedAlert caches an AI-enhanced alert with content-based key
 func (c *Cache) SetEnhancedAlert(contentHash string, enhanced interface{}, ttl time.Duration) error {
 	key := fmt.Sprintf("enhanced_alert:%s", contentHash)
 	return c.Set(key, enhanced, ttl, "enhanced_alert")

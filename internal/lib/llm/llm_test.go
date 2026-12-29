@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	openai "github.com/sashabaranov/go-openai"
@@ -61,6 +63,80 @@ func TestBedrockSendsTheSchemaAndReturnsTheLastTextBlock(t *testing.T) {
 	text, ok := f.in.Messages[0].Content[0].(*types.ContentBlockMemberText)
 	require.True(t, ok)
 	assert.Equal(t, testReq.Prompt, text.Value)
+	assert.Empty(t, f.in.System, "no system prompt was given")
+}
+
+func TestBedrockSendsTheSystemPrompt(t *testing.T) {
+	f := &fakeConverse{out: message(types.StopReasonEndTurn, &types.ContentBlockMemberText{Value: `{}`})}
+	req := testReq
+	req.System = "Be brief."
+	_, err := Bedrock{Client: f}.CompleteJSON(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: "Be brief."}}, f.in.System)
+}
+
+// Current Claude models answer 400 to a temperature, and think at length unless
+// told not to.
+func TestBedrockAsksClaudeForLowEffortAndNoTemperature(t *testing.T) {
+	f := &fakeConverse{out: message(types.StopReasonEndTurn, &types.ContentBlockMemberText{Value: `{}`})}
+	for model, claude := range map[string]bool{
+		"global.anthropic.claude-haiku-5-5": true,
+		"anthropic.claude-haiku-5-5":        true,
+		"deepseek.v3.2":                     false,
+	} {
+		req := testReq
+		req.Model = model
+		_, err := Bedrock{Client: f}.CompleteJSON(context.Background(), req)
+		require.NoError(t, err)
+		if !claude {
+			assert.InDelta(t, 0.1, aws.ToFloat32(f.in.InferenceConfig.Temperature), 1e-6, model)
+			assert.Nil(t, f.in.AdditionalModelRequestFields, model)
+			continue
+		}
+		assert.Nil(t, f.in.InferenceConfig.Temperature, model)
+		sent, err := f.in.AdditionalModelRequestFields.MarshalSmithyDocument()
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"output_config":{"effort":"low"}}`, string(sent), model)
+	}
+}
+
+// The callers stop a pass on a timeout, so a model that hangs has to come back
+// through the real SDK client as context.DeadlineExceeded.
+func TestBedrockTimeoutIsADeadlineExceeded(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	client := bedrockruntime.New(bedrockruntime.Options{
+		Region:       "us-west-2",
+		BaseEndpoint: aws.String(srv.URL),
+		Credentials:  credentials.NewStaticCredentialsProvider("id", "secret", ""),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err := Bedrock{Client: client}.CompleteJSON(ctx, testReq)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestNewBedrockTakesItsRegionFromTheCaller(t *testing.T) {
+	b, err := NewBedrock(context.Background(), "us-west-2")
+	require.NoError(t, err)
+	assert.Equal(t, "us-west-2", b.Client.(*bedrockruntime.Client).Options().Region)
+}
+
+func TestCheckBedrockSchema(t *testing.T) {
+	ok := `{"type":"object","properties":{"a":{"type":["string","null"]}},"required":["a"],"additionalProperties":false}`
+	require.NoError(t, CheckBedrockSchema(json.RawMessage(ok)))
+	for name, c := range map[string]struct{ schema, want string }{
+		"length":   {`{"type":"object","properties":{"a":{"type":"string","maxLength":80}},"required":["a"],"additionalProperties":false}`, `$.a: "maxLength"`},
+		"open":     {`{"type":"object","properties":{},"required":[]}`, "additionalProperties"},
+		"optional": {`{"type":"object","properties":{"a":{"type":"string"}},"required":[],"additionalProperties":false}`, "$.a: not required"},
+		"in items": {`{"type":"array","items":{"type":"number","minimum":0}}`, `$[]: "minimum"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, CheckBedrockSchema(json.RawMessage(c.schema)), c.want)
+		})
+	}
 }
 
 // A cut-off answer is half a JSON document. It must be an error, not
@@ -98,4 +174,5 @@ func TestOpenAISendsAStrictSchema(t *testing.T) {
 	js := format["json_schema"].(map[string]any)
 	assert.Equal(t, "answer", js["name"])
 	assert.Equal(t, true, js["strict"])
+	assert.Len(t, body["messages"], 1, "no system prompt was given")
 }

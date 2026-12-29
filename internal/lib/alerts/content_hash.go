@@ -20,8 +20,10 @@ func NewContentHasher() *ContentHasher {
 // promptVersion is bumped whenever SystemPrompt changes in a way that should
 // invalidate cached enhancements. v2 added the Place Names grounding rule and
 // the Impact Rating rubric. v3 fixed the additional_info keys and tightened
-// the condensed summary (80 chars, no trailing period, no filler).
-const promptVersion = "3"
+// the condensed summary (80 chars, no trailing period, no filler). v4 added how
+// to read a CHP log (newest entry first, codes, agencies), and what counts as
+// "light", "closed" and a chain control.
+const promptVersion = "4"
 
 func (h *ContentHasher) HashRawAlert(raw RawAlert) string {
 	// Normalize the description text for consistent hashing

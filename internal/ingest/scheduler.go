@@ -1289,6 +1289,11 @@ func (s *Scheduler) maybeEnhance(ctx context.Context, ev *gridv1.Event, polled [
 	}
 	enh, err := s.enhancer.Enhance(ctx, ev.GetHeadline(), ev.GetDescription(), s.placeNames(ctx, ev), others)
 	if err != nil {
+		if stderrors.Is(err, context.DeadlineExceeded) {
+			// The provider is not answering: the tick's other alerts must not
+			// each wait out the same timeout before they are stored.
+			*budget = 0
+		}
 		logging.Warnw(ctx, "Ingest tick: enhancement failed; serving raw alert",
 			"event", ev.GetId(), "error", err)
 		return

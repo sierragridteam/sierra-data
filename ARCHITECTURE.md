@@ -108,7 +108,7 @@
 │  │                    │ │       │         │  │                                    │ │
 │  │                    │ │       ▼         │  │                                    │ │
 │  │                    │ │ ┌─────────────┐ │  │                                    │ │
-│  │                    │ │ │ OpenAI API  │ │  │                                    │ │
+│  │                    │ │ │ Bedrock     │ │  │                                    │ │
 │  │                    │ │ │• Status Det │ │  │                                    │ │
 │  │                    │ │ │• Enhancement│ │  │                                    │ │
 │  │                    │ │ └─────────────┘ │  │                                    │ │
@@ -144,11 +144,11 @@
 - **Google Routes**: Traffic conditions + polylines (API key via `PF__GOOGLE_ROUTES__API_KEY`)
 - **Caltrans KML**: Real-time incidents parsed from XML feeds  
 - **OpenWeather**: Current conditions and weather alerts (API key via `PF__OPENWEATHER__API_KEY`)
-- **OpenAI**: AI enhancement for alerts (API key via `PF__OPENAI__API_KEY`)
+- **Amazon Bedrock**: AI enhancement for alerts (AWS credentials, no key; model at `ai.model`)
 
 ### 3. Data Processing Layers
 - **Route-Aware Classification**: Uses actual Google polylines to classify alerts as OnRoute/Nearby/Distant
-- **AI Enhancement**: Content-based caching prevents duplicate OpenAI calls
+- **AI Enhancement**: Content-based caching prevents duplicate model calls
 - **Geographic Processing**: Polyline decoding and coordinate-based filtering
 
 ### 4. Caching Architecture
@@ -183,7 +183,7 @@ Raw KML → Parse → Extract Coords → Route Classification → AI Enhancement
 ### 🧠 AI Enhancement & Status Determination Chain
 **Current Flow:**
 ```
-Content Hash → Cache Check → OpenAI API → Status Analysis → Enhancement → Store Enhanced
+Content Hash → Cache Check → Bedrock → Status Analysis → Enhancement → Store Enhanced
 ```
 **Features:**
 - **Smart Status Determination**: AI analyzes incidents to determine road status (open/restricted/closed)
@@ -201,7 +201,7 @@ Content Hash → Cache Check → OpenAI API → Status Analysis → Enhancement 
 ### 📊 Configuration Management ✅ **SIMPLIFIED**
 **Unified Configuration Structure:**
 - **Single Config Source**: Prefab YAML with environment variable mapping
-- **Top-Level Client Configs**: GoogleRoutes, OpenAI, OpenWeather moved to root level  
+- **Top-Level Client Configs**: GoogleRoutes, AI, OpenWeather moved to root level  
 - **CamelCase Consistency**: All fields use camelCase for Prefab env var transformation
 - **Explicit Fields**: Replaced embedded RefreshConfig with explicit fields (koanf compatibility)
 - **Environment Variables**: `PF__CLIENT__FIELD` → `client.field` mapping works correctly

@@ -22,8 +22,8 @@ eval "$(direnv export bash)"    # loads the parent workspace environment
 nohup ./bin/server > server.log 2>&1 & echo $! > server.pid
 sleep 3   # startup triggers roads warmup (Google Routes calls) immediately
 ```
-Server listens on **http://localhost:8181**. OpenAI key is required or the
-server exits at startup.
+Server listens on **http://localhost:8181**. Without AWS credentials set
+`PF__AI__MODEL=""`, which turns AI enhancement off.
 
 ## Drive
 (The old `/api/v1/weather|hazards|situation|roads` routes were removed in the

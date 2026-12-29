@@ -1244,7 +1244,7 @@ AI-enhanced from the `RoadsService` pipeline — do not re-enhance them; CWWP2 l
 closures are deliberately never enhanced, see above).
 `maybeEnhance`:
 
-- No-op when the enhancer is nil (no OpenAI key / `grid.enhancement.enabled:
+- No-op when the enhancer is nil (`ai.model` empty / `grid.enhancement.enabled:
   false`) or the per-tick budget is exhausted — enhancement never gates ingest; a
   raw alert is always served.
 - **`NeedsUpdate` gates the spend**: unchanged content keeps its stored `summary`
@@ -1255,7 +1255,9 @@ closures are deliberately never enhanced, see above).
   change, never a request of its own.
 - **Budget counts attempts, not successes** (`*budget--` before the call), so a
   failing enhancer can't loop the API within a tick. Alerts deferred by an
-  exhausted budget are picked up on their next content change.
+  exhausted budget are picked up on their next content change. A call that times
+  out spends the whole tick's budget: an alert waits for its call before it is
+  stored, and the others must not each wait out a model that is not answering.
 - Enhancement failure is log-and-continue (serve raw); the enhancer may localize
   only against the event's attached place **names** (grounding, not a requirement).
 - **The summary is a regional summary, capped at 2 sentences / 320 characters.**

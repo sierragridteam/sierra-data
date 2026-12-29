@@ -29,6 +29,7 @@ import (
 	"github.com/sierragridteam/sierra-data/internal/hazards"
 	"github.com/sierragridteam/sierra-data/internal/ingest"
 	"github.com/sierragridteam/sierra-data/internal/lib/alerts"
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 	"github.com/sierragridteam/sierra-data/internal/mcp"
 	"github.com/sierragridteam/sierra-data/internal/pushingest"
 	"github.com/sierragridteam/sierra-data/internal/services"
@@ -100,16 +101,13 @@ func prepareGrid(ctx context.Context, appConfig *config.Config) (*gridApp, error
 	if appConfig.Grid.Database.URL == "" {
 		return nil, errors.New("grid.database.url is required (PF__GRID__DATABASE__URL; locally `make db-url`)")
 	}
-	if appConfig.OpenAI.APIKey == "" {
-		return nil, errors.New("OpenAI API key is required in configuration for incident enhancement")
-	}
 	// The push-ingest block is validated now rather than at activation: a bad
 	// reporter hash must stop the process before it serves anything.
 	if _, err := pushingest.NewRegistry(appConfig.Grid.Ingest); err != nil {
 		return nil, fmt.Errorf("invalid grid.ingest configuration: %w", err)
 	}
 
-	a := &gridApp{ctx: ctx, cfg: appConfig, model: appConfig.OpenAI.Model}
+	a := &gridApp{ctx: ctx, cfg: appConfig, model: appConfig.AI.Model}
 
 	// Periodic cleanup evicts very-stale entries so keys that are never
 	// overwritten (content-hash AI-enhancement entries) don't accumulate
@@ -131,11 +129,28 @@ func prepareGrid(ctx context.Context, appConfig *config.Config) (*gridApp, error
 		a.caltransClient.UseCWWP2ChainControls(a.cwClient, cwCfg.ChainControlDistricts)
 	}
 
-	// Create OpenAI enhancer (caching is integrated directly in services).
-	// Weather alerts are NWS-sourced with authoritative wording and are not
-	// AI-enhanced; only road alerts use the enhancer.
-	alertEnhancer := alerts.NewAlertEnhancer(appConfig.OpenAI.APIKey, a.model)
-	logging.Infow(ctx, "OpenAI enhancement enabled", "model", a.model, "caching", "content-based")
+	// The two AI enhancers, on one Bedrock client. Enhancement never gates
+	// anything: with no model configured both are nil, and with a model that
+	// cannot be called (no credentials, no permission) every event is served
+	// with its source's own text.
+	var alertEnhancer alerts.AlertEnhancer
+	if a.model != "" {
+		ai, err := llm.NewBedrock(ctx, appConfig.AI.Region)
+		if err != nil {
+			return nil, fmt.Errorf("invalid ai configuration: %w", err)
+		}
+		// Twice the weather limit: a road alert that times out can leave a closed
+		// road reading open, and Bedrock may take ~90s to compile a new schema.
+		// The refresh around these calls has 5 minutes.
+		alertEnhancer = alerts.NewAlertEnhancer(ai, a.model, 2*appConfig.AI.Timeout)
+		if appConfig.Grid.Enhancement.Enabled {
+			a.nwsEnhancer = ingest.NewNWSEnhancer(ai, a.model, appConfig.AI.Timeout)
+		}
+		logging.Infow(ctx, "AI enhancement configured", "model", a.model,
+			"region", appConfig.AI.Region, "nws_alerts", a.nwsEnhancer != nil)
+	} else {
+		logging.Warnw(ctx, "AI enhancement is off: ai.model is empty")
+	}
 
 	a.roadsService = services.NewRoadsService(googleClient, a.caltransClient, a.cacheInstance, appConfig, alertEnhancer)
 	// Segment status reads CWWP2 lane closures (set-up windows only) when
@@ -150,12 +165,6 @@ func prepareGrid(ctx context.Context, appConfig *config.Config) (*gridApp, error
 	// gridapi itself.
 	a.hazards = hazards.NewServiceWithAPIs(appConfig, a.roadsService, a.weatherService, a.caltransClient, a.cacheInstance)
 	a.hazards.UseMessageSigns(a.cwClient, cwCfg.MessageSignDistricts)
-
-	// NWS weather-alert enhancement is optional: nil when disabled or keyless
-	// (the scheduler then serves raw alerts — enhancement never gates ingest).
-	if appConfig.Grid.Enhancement.Enabled {
-		a.nwsEnhancer = ingest.NewNWSEnhancer(appConfig.OpenAI)
-	}
 
 	logging.Infow(ctx, "Grid prepared (no database opened)",
 		"roads_monitored", len(appConfig.Roads.MonitoredRoads),

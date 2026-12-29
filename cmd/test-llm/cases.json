@@ -1,0 +1,1578 @@
+{
+  "incidents": [
+    {
+      "name": "tree across both lanes",
+      "why": "The newest entries are about calling a crew; line 9 still has the tree across both lanes.",
+      "raw": {
+        "id": "chp:261111ST0311",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261111ST0311 1125-Traffic Hazard Nov 11 2026 7:51PM Aqueduct Rd / Sr88 Nov 11 2026 8:35PM [12] CORDS HAS 5 MIN ETA Nov 11 2026 8:33PM [11] LL W/ AMA SO // WILL CB WITH ETA FOR CORDS Nov 11 2026 8:33PM [10] C94-005 REQ ETA FOR CORDS Nov 11 2026 8:15PM [9] C94-005 97 // TREE 1125 ACROSS BOTH LNS Nov 11 2026 8:00PM [8] [Notification] [CHP]-Problem changed from 1182-Trfc Collision-No Inj to 1125-Traffic Hazard by CHP Nov 11 2026 7:53PM [5] BTWN PINE GROVE VOLCANO RD AND 88 ] Nov 11 2026 7:52PM [2] LARGE OAK TREE - 1125 IN RDWY Information courtesy of CHP Last updated: 11/11/2026 8:40pm",
+        "location": "Aqueduct Rd / Sr88 (38.4025, -120.6376)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-12T04:41:18.263058241Z",
+        "place_names": [
+          "Ebbetts Pass Corridor"
+        ]
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tree across the entire roadway",
+      "why": "",
+      "raw": {
+        "id": "chp:261118ST0209",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118ST0209 1125-Traffic Hazard Nov 18 2026 2:00PM Berkesey Ln / Lucas Ln Nov 18 2026 2:02PM [4] CITZ TRYING TO PULL TREE OO THE RDWY Nov 18 2026 2:01PM [3] ACR THE ENTIRE RDWY Information courtesy of CHP Last updated: 11/18/2026 2:05pm",
+        "location": "Berkesey Ln / Lucas Ln (38.1438, -120.8664)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T22:05:51.61938806Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "power lines down across both lanes",
+      "why": "",
+      "raw": {
+        "id": "chp:261124MR0063",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261124MR0063 1125-Traffic Hazard Nov 24 2026 5:36AM Albers Rd / Patterson Rd Nov 24 2026 5:46AM [15] RP ATTEMPTING TO MOVE VEH [Shared] Nov 24 2026 5:46AM [19] [Appended, 05:47:41] [2] WHI TOYT CAM AND SMALL SUV TC'D INTO POLE Nov 24 2026 5:45AM [13] RP 1125 [Shared] Nov 24 2026 5:45AM [18] [Appended, 05:47:41] [1] PER ADTL // CLOSE TO VALK RD Nov 24 2026 5:45AM [10] HOND HRV STRUCK POWER POLE [Shared] Nov 24 2026 5:42AM [8] PER ADTL POLE AND LINES IN RDWY [Shared] Nov 24 2026 5:38AM [4] POWER LINES 1125 BOTH LNS Information courtesy of CHP Last updated: 11/24/2026 5:50am",
+        "location": "Albers Rd / Patterson Rd (37.7327, -120.8396)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-24T13:50:57.477359238Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "truck stuck, both lanes blocked last",
+      "why": "One-way control at 4:35, both lanes blocked at 4:58: the later entry wins.",
+      "raw": {
+        "id": "chp:261201MR0228",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261201MR0228 1125-Traffic Hazard Dec 1 2026 4:11PM Sr49 / Tuttletown Rd Dec 1 2026 5:06PM [41] VEH IS 1125 HAIR PIN TURN [Shared] Dec 1 2026 4:58PM [39] 61-153B BOTH LNS BLKD [Shared] Dec 1 2026 4:35PM [35] 61-153B NB LN BLKD ONE WAY TRFC CONTROL IN PLACE [Shared] Dec 1 2026 4:30PM [23] VEH DOES NOT HAVE CONES OR LIGHTS OUT WARNING PASSERBY THEIR STUCK [Shared] Dec 1 2026 4:29PM [19] INV PTY CALLED HIS COMPANY, UNK IF HIS BOSS CALLED AN 1185 OR NOT//LANGUAGE BARRIER [Shared] Dec 1 2026 4:26PM [18] [Notification] [CHP]-CT ETA 45 MINS [Shared] Dec 1 2026 4:19PM [12] DRVR STILL IN THE VEH [Shared] Dec 1 2026 4:19PM [11] PER ANOTHER, IT'S NOT JACKNIFED, IT'S PARTIALLY IN THE DITCH and IN THE RDWY [Shared] Dec 1 2026 4:13PM [5] TRLR OFF RDWY Dec 1 2026 4:12PM [3] BIG RIG Information courtesy of CHP Last updated: 12/01/2026 5:08pm",
+        "location": "Sr49 / Tuttletown Rd (37.9905, -120.4619)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-02T01:08:21.996436764Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia",
+          "Hwy 4",
+          "Avery",
+          "Hathaway Pines",
+          "Vallecito",
+          "Douglas Flat"
+        ]
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)both northbound lanes"
+      ]
+    },
+    {
+      "name": "tree down across both lanes, state route",
+      "why": "",
+      "raw": {
+        "id": "chp:261118ST0157",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118ST0157 1125-Traffic Hazard Nov 18 2026 11:34AM Sr49 / Electra Rd Nov 18 2026 11:34AM [2] 1039 CT Nov 18 2026 11:34AM [1] TREE DWN ACR BOTH LNS Information courtesy of CHP Last updated: 11/18/2026 11:35am",
+        "location": "Sr49 / Electra Rd (38.3140, -120.7210)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T19:35:51.550431925Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "large tree, entire roadway",
+      "why": "",
+      "raw": {
+        "id": "chp:261118SA0439",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118SA0439 1125-Traffic Hazard Nov 18 2026 10:26AM French Creek Rd / Hidden Cir Nov 18 2026 11:08AM [5] 1039 CT/ STILL ENRT Nov 18 2026 10:29AM [4] 1039 CORDS CPZ ALL Nov 18 2026 10:27AM [1] LARGE TREE DOWN 1125 ENTIRE RDWY Information courtesy of CHP Last updated: 11/18/2026 11:15am",
+        "location": "French Creek Rd / Hidden Cir (38.6212, -120.9264)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T19:16:11.009533974Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "eastbound and westbound lanes blocked",
+      "why": "",
+      "raw": {
+        "id": "chp:261201MR0269",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261201MR0269 1125-Traffic Hazard Dec 1 2026 5:46PM Campo Seco Rd / Campbell Flat Rd Dec 1 2026 5:48PM [5] 1039 TUOL SO FOR CO RDS Dec 1 2026 5:47PM [3] BOTH EB AND WB LANES 1125 Information courtesy of CHP Last updated: 12/01/2026 5:58pm",
+        "location": "Campo Seco Rd / Campbell Flat Rd (37.9516, -120.3919)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-02T01:58:11.125511419Z",
+        "place_names": [
+          "Sonora",
+          "Hwy 49",
+          "Columbia"
+        ]
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "mud slide across the roadway",
+      "why": "",
+      "raw": {
+        "id": "chp:261201MR0029",
+        "title": "Mud/Dirt/Rock",
+        "description": "CHP Incident 261201MR0029 SLIDE-Mud/Dirt/Rock Dec 1 2026 5:42AM Sr132 / J59 Dec 1 2026 6:29AM [4] 1039 CT Dec 1 2026 5:45AM [3] 1039 S7 Dec 1 2026 5:44AM [2] MUD SLIDE ACROSS RDWY Information courtesy of CHP Last updated: 12/01/2026 6:38am",
+        "location": "Sr132 / J59 (37.6631, -120.4716)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-01T14:38:11.11285312Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tow being called over tree on a vehicle",
+      "why": "The tree is across the roadway and only POSSIBLY landed on a vehicle.",
+      "raw": {
+        "id": "chp:261118ST0168",
+        "title": "Traffic Collision-1141 Enrt",
+        "description": "CHP Incident 261118ST0168 1179-Trfc Collision-1141 Enrt Nov 18 2026 12:09PM Gold Strike Rd / Gold Strike Way Nov 18 2026 12:18PM [15] CORDS ENRT ONCE CLR TREES DWN IN MOKE HILL - ETA 20-30 MIN [Shared] Nov 18 2026 12:17PM [14] 1039 CAL CORDS [Shared] Nov 18 2026 12:11PM [12] [Notification] [CHP]-Problem changed from 1183-Trfc Collision-Unkn Inj to 1179-Trfc Collision-1141 Enrt by CHP [Shared] Nov 18 2026 12:11PM [10] 1039 CDF SDS [Shared] Nov 18 2026 12:10PM [8] RP BACKED UP W/HAZ ON -UNABLE TO ADV DESC OF VEH UNDER TREE [Shared] Nov 18 2026 12:09PM [3] POSS LANDED ON A VEH Nov 18 2026 12:09PM [2] TREE DWN ACR THE RDWY Information courtesy of CHP Last updated: 11/18/2026 12:25pm",
+        "location": "Gold Strike Rd / Gold Strike Way (38.2057, -120.6824)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T20:26:09.562859536Z",
+        "place_names": [
+          "Hwy 4",
+          "Camp Connell",
+          "Dorrington",
+          "White Pines",
+          "Big Trees",
+          "Ganns",
+          "Tamarack",
+          "Lake Alpine"
+        ]
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)san dimas",
+        "(?i)clear the trees? in"
+      ]
+    },
+    {
+      "name": "mud over three quarters of both lanes",
+      "why": "",
+      "raw": {
+        "id": "chp:261116SA0084",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261116SA0084 1125-Traffic Hazard Nov 16 2026 5:53AM Bassi Rd / Lotus Rd Nov 16 2026 6:07AM [7] 1039 EDSO FOR CORDS CALL OUT Nov 16 2026 5:58AM [4] EDC ROADS DOES NOT OPEN TILL 06:00 HRS Nov 16 2026 5:57AM [2] IT IS COVERING APX 3/4 OF THE BOTH LNS Nov 16 2026 5:57AM [1] MUD AND ROCK SLIDE ON BASSI RD APX 1/2 MILE W/O LOTUS RD Information courtesy of CHP Last updated: 11/16/2026 6:10am",
+        "location": "Bassi Rd / Lotus Rd (38.7980, -120.9105)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-16T14:11:15.047432314Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted",
+        "closed"
+      ],
+      "impact": [
+        "moderate",
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "slide over one lane",
+      "why": "",
+      "raw": {
+        "id": "chp:261120ST0143",
+        "title": "Mud/Dirt/Rock",
+        "description": "CHP Incident 261120ST0143 SLIDE-Mud/Dirt/Rock Nov 20 2026 11:13AM Murphys Grade Rd / French Gulch Rd Nov 20 2026 11:43AM [5] B49-005 CORDS 1097 49-2 CAN 1022 Nov 20 2026 11:14AM [3] COVERING WB LANE Information courtesy of CHP Last updated: 11/20/2026 11:45am",
+        "location": "Murphys Grade Rd / French Gulch Rd (38.1379, -120.4686)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T19:46:53.294203806Z",
+        "place_names": [
+          "Hwy 4",
+          "Murphys",
+          "Hwy 49",
+          "Columbia",
+          "Vallecito",
+          "Douglas Flat",
+          "Copperopolis",
+          "Avery"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "boulder in one lane",
+      "why": "",
+      "raw": {
+        "id": "chp:261203SA0664",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261203SA0664 1125-Traffic Hazard Dec 3 2026 4:42PM Us50 / Kyburz Dr Dec 3 2026 4:43PM [1] 1125 BOULDER IN WB LANE Information courtesy of CHP Last updated: 12/03/2026 4:48pm",
+        "location": "Us50 / Kyburz Dr (38.7746, -120.2976)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-04T00:48:11.204015965Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "crash blocking lane 2, sheriff notified",
+      "why": "EDSO is the sheriff. No medical response is in the log.",
+      "raw": {
+        "id": "chp:261111SA0798",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261111SA0798 1182-Trfc Collision-No Inj Nov 11 2026 5:23PM Us50 W / Mosquito Rd Ofr Nov 11 2026 5:51PM [14] B44-120 2 VEH 1182 Nov 11 2026 5:31PM [11] 1125 IN #2 LN Nov 11 2026 5:30PM [9] 1039 EDSO// NEG UNITS OUT W TC Nov 11 2026 5:30PM [8] 1039 PVL /// NEG UNITS OUT W TC Nov 11 2026 5:25PM [7] CHP 1097 Nov 11 2026 5:25PM [4] BOTH VEHS DRIVABLE Nov 11 2026 5:25PM [2] RED TESL VS GRY MAZD 6 Nov 11 2026 5:25PM [1] OCC'D JEO MOSQUITO RD Information courtesy of CHP Last updated: 11/11/2026 5:56pm",
+        "location": "Us50 W / Mosquito Rd Ofr (38.7314, -120.7875)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-12T01:57:08.969594071Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\b(EMS|ambulances?|paramedics?|emergency medical)\\b"
+      ]
+    },
+    {
+      "name": "cleared: all lanes open",
+      "why": "The newest entry reopens every lane.",
+      "raw": {
+        "id": "chp:261205TK0058",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261205TK0058 1182-Trfc Collision-No Inj Dec 5 2026 1:03PM 20341-20398 Us50 Dec 5 2026 2:58PM [28] ALL LNS OPEN [Shared] Dec 5 2026 2:22PM [27] WELCOMES LL ADVsing VEH IS NOT IN TOW // 1023ing FOR AN OFCR TO ASST WITH RECOVERY // ADVS OF LINE 25 [Shared] Dec 5 2026 1:56PM [24] VEH IS IN TOW [Shared] Dec 5 2026 1:47PM [21] GOING TO HAVE TO TAKE THE EB LANE FOR THE RECOVERY [Shared] Dec 5 2026 1:20PM [19] VEH 15 FT OO RDWY STUCK IN THE SNOW [Shared] Dec 5 2026 1:16PM [16] [Appended, 13:17:15] [4] 3-4 SUBJS OO VEH Dec 5 2026 1:16PM [15] [Appended, 13:17:15] [3] NEG 1125 Dec 5 2026 1:15PM [13] [Appended, 13:17:15] [1] VEH IS IN DITCH Dec 5 2026 1:11PM [11] 1039 3A / WELCOMES TOWING / CALL # 25192409 Dec 5 2026 1:04PM [4] VEH COMPLETELY OFF THE SIDE OF THE RDWY Dec 5 2026 1:03PM [1] VEH OFF RDWY Information courtesy of CHP Last updated: 12/05/2026 3:07pm",
+        "location": "20341-20398 Us50 (38.8250, -120.0581)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-05T23:08:11.015615723Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "cleared: tree moved to the shoulder",
+      "why": "",
+      "raw": {
+        "id": "chp:261113MR0390",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261113MR0390 1125-Traffic Hazard Nov 13 2026 7:45PM Phoenix Lake Rd / Silver Dawn Dr Nov 13 2026 8:17PM [12] 1039 TUO SO [Shared] Nov 13 2026 8:10PM [8] 1039 CORDS- LEFT VM [Shared] Nov 13 2026 8:08PM [7] B61-002 TREE MOVED TO RHS FOR CORDS//RDWY CLR//98 [Shared] Nov 13 2026 7:46PM [2] RP ADVD WILL CAUSE VEHS TO SWERVE WW TO MISS IT AND MAY CAUSE TCS Information courtesy of CHP Last updated: 11/13/2026 8:24pm",
+        "location": "Phoenix Lake Rd / Silver Dawn Dr (37.9986, -120.3146)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-14T04:25:51.222282281Z",
+        "place_names": [
+          "Sonora",
+          "Hwy 49",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "horse at an open gate",
+      "why": "",
+      "raw": {
+        "id": "chp:261205MR0375",
+        "title": "1125A-Animal Hazard",
+        "description": "CHP Incident 261205MR0375 1125A-Animal Hazard Dec 5 2026 3:42PM Sr108 / Mountain Pass Ranch Dec 5 2026 3:42PM [2] STANDING AT AN OPEN GATE CLOSE TO THE RDWY Information courtesy of CHP Last updated: 12/05/2026 3:47pm",
+        "location": "Sr108 / Mountain Pass Ranch (37.8989, -120.4797)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-05T23:48:11.100058568Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "not blocking",
+      "why": "",
+      "raw": {
+        "id": "chp:261122SA0339",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261122SA0339 1182-Trfc Collision-No Inj Nov 22 2026 11:14AM 2620 Carson Rd Nov 22 2026 12:00PM [11] 44-140 LEAVE LOG OPEN WHILE 1023 Nov 22 2026 11:58AM [9] A44-140 1182 // 98 // PARTY STANDING BY FOR 1185 / SIL SUBA RHS VS TREE Nov 22 2026 11:27AM [7] [Notification] [CHP]-Problem changed from 1179-Trfc Collision-1141 Enrt to 1182-Trfc Collision-No Inj by CHP Nov 22 2026 11:14AM [2] NEG 1125 Nov 22 2026 11:14AM [1] SIL SUBA FORESTER VS TREE Information courtesy of CHP Last updated: 11/22/2026 12:00pm",
+        "location": "2620 Carson Rd (38.7419, -120.7395)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-22T20:01:26.476681771Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tyre change on an off-ramp",
+      "why": "A ramp or a shoulder never closes the road.",
+      "raw": {
+        "id": "chp:261204SA0612",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261204SA0612 1125-Traffic Hazard Dec 4 2026 2:56PM Us50 E / Ponderosa Rd Dec 4 2026 2:58PM [3] VEH ON RHS Dec 4 2026 2:57PM [2] PTY CHANGING TIRE ON OFR Information courtesy of CHP Last updated: 12/04/2026 3:08pm",
+        "location": "Us50 E / Ponderosa Rd (38.6624, -120.9375)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-04T23:08:24.480422296Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "light",
+        "none"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "gravel on an off-ramp",
+      "why": "",
+      "raw": {
+        "id": "chp:261124MR0105",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261124MR0105 1125-Traffic Hazard Nov 24 2026 8:14AM Sr108 / Lower Mono Nov 24 2026 8:15AM [2] ON OFR Nov 24 2026 8:14AM [1] GRAVEL IN THE RDWY Information courtesy of CHP Last updated: 11/24/2026 8:20am",
+        "location": "Sr108 / Lower Mono (37.9764, -120.3577)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-24T16:21:16.059180087Z",
+        "place_names": [
+          "Sonora",
+          "Hwy 49",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "restricted",
+        "open"
+      ],
+      "impact": [
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "one lane reopened by the crew",
+      "why": "The newest entry: the crew is leaving and the westbound lane is open.",
+      "raw": {
+        "id": "chp:261114TK0062",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261114TK0062 1125-Traffic Hazard Nov 14 2026 11:58AM 700 Mm88 E Alp 7.00 Nov 14 2026 12:22PM [2] B13-101 CT DRAGGING BACK TO THE YARD - WB LANE OPEN Nov 14 2026 11:58AM [1] ,13-101 OUT W/ CT TRUCK BLKING WB 88 AT CARSON WORKING ON GRADER TO GET VEH OUT Information courtesy of CHP Last updated: 11/14/2026 12:25pm",
+        "location": "700 Mm88 E Alp 7.00 (38.7036, -119.9670)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-14T20:25:42.824131388Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "fire units cancelled",
+      "why": "1022 is cancel: fire was cancelled.",
+      "raw": {
+        "id": "chp:261129SA0778",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261129SA0778 1182-Trfc Collision-No Inj Nov 29 2026 7:45PM Us50 W / Ridgeway Dr Ofr Nov 29 2026 7:54PM [22] 1039 G AND O TOWING // CPZ 1022 // BOT IN CAD [Shared] Nov 29 2026 7:49PM [20] 44-140 VEH IS ON ITS WHEELS [Shared] Nov 29 2026 7:49PM [19] LE 44-140 97 ALL THE WAY ON RHS [Shared] Nov 29 2026 7:48PM [18] [Notification] [CHP]-Problem changed from 1183-Trfc Collision-Unkn Inj to 1182-Trfc Collision-No Inj by CHP [Shared] Nov 29 2026 7:48PM [17] LL FIRE [Shared] Nov 29 2026 7:48PM [16] B44-140 2 OPCCUPANTS 1022 FIRE -- STATED 1182 [Shared] Nov 29 2026 7:46PM [10] 1039 FIRE [Shared] Nov 29 2026 7:46PM [9] B44-140 SATRT 1185 WHI TESLA MODEL 3 [Shared] Nov 29 2026 7:45PM [4] [Appended, 19:46:02] [3] WHI TESL MODEL 3 VS HILL Nov 29 2026 7:45PM [1] WB SIDE FRM EB SIDE -- TESLA MODEL 3 -- START FIRE Information courtesy of CHP Last updated: 11/29/2026 7:58pm",
+        "location": "Us50 W / Ridgeway Dr Ofr (38.7489, -120.6135)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-30T03:58:06.398342626Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "sheriff on scene",
+      "why": "EDSO 1097: the sheriff has arrived.",
+      "raw": {
+        "id": "chp:261209SA0697",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261209SA0697 1182-Trfc Collision-No Inj Dec 9 2026 5:14PM 4516 Missouri Flat Rd Dec 9 2026 5:14PM [4] [Appended, 17:15:24] [1] DBL SD VS UNK Dec 9 2026 5:14PM [2] EDSO IS 1097 Dec 9 2026 5:14PM [1] TC OCCURD Information courtesy of CHP Last updated: 12/09/2026 5:17pm",
+        "location": "4516 Missouri Flat Rd (38.6990, -120.8229)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-10T01:18:10.907802483Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\b(EMS|ambulances?|paramedics?|emergency medical)\\b"
+      ]
+    },
+    {
+      "name": "injured deer on the shoulder",
+      "why": "The log does not say how the deer was injured.",
+      "raw": {
+        "id": "chp:261120MR0214",
+        "title": "Live or Dead Animal",
+        "description": "CHP Incident 261120MR0214 ANIMAL-Live or Dead Animal Nov 20 2026 12:47PM Sr108 / Golf Links Rd Nov 20 2026 12:49PM [4] RHS Nov 20 2026 12:47PM [1] INJ DEER Information courtesy of CHP Last updated: 11/20/2026 12:55pm",
+        "location": "Sr108 / Golf Links Rd (37.9629, -120.4022)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T20:56:32.8206453Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia"
+        ]
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\b(struck|hit by|collision|collided)\\b"
+      ]
+    },
+    {
+      "name": "motorcycle in an unknown lane",
+      "why": "A hazard in a lane nobody named is at least light. EDSO is the sheriff.",
+      "raw": {
+        "id": "chp:261207SA0387",
+        "title": "Hit and Run w/Injuries",
+        "description": "CHP Incident 261207SA0387 20001-Hit and Run w/Injuries Dec 7 2026 11:54AM Sr49 / Lime Kiln Rd Dec 7 2026 12:24PM [26] A44-120 CORR LN 16 SV PLE SD Dec 7 2026 12:15PM [18] A44-120 1185R FOR DIRT BIKE Dec 7 2026 12:12PM [16] A44-120 NON CONTACT 20001 / SUSP VEH LIGHT COOL SD UNK MAKE MODEL LSH WB LIME KILL RD FROM 49 Dec 7 2026 12:03PM [14] [Notification] [CHP]-EDSO REQ ETA Dec 7 2026 11:55AM [6] MC 1125 BUT UNK WHICH LANE Dec 7 2026 11:55AM [5] POSS HIT AND RUN OF MC Dec 7 2026 11:55AM [3] FIRE 97 AND EDSO JUST ARRIVED Dec 7 2026 11:55AM [2] SOLO TC Information courtesy of CHP Last updated: 12/07/2026 12:27pm",
+        "location": "Sr49 / Lime Kiln Rd (38.6992, -120.8116)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-07T20:28:11.018674434Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\b(EMS|ambulances?|paramedics?|emergency medical)\\b"
+      ]
+    },
+    {
+      "name": "hit and run, nobody says which car",
+      "why": "A hit and run, but the log does not say the Civic is the vehicle that left.",
+      "raw": {
+        "id": "chp:261207ST0139",
+        "title": "Hit and Run No Injuries",
+        "description": "CHP Incident 261207ST0139 20002-Hit and Run No Injuries Dec 7 2026 1:07PM 1328 Lakeside Dr Dec 7 2026 1:18PM [11] [Notification] [CHP]-Problem changed from 1183-Trfc Collision-Unkn Inj to 20002-Hit and Run No Injuries by CHP Dec 7 2026 1:18PM [10] 3 VEH 20002 / 62-6 CAN 1022 Dec 7 2026 1:10PM [5] OTHER VEHS NEG DESCRIP Dec 7 2026 1:10PM [3] BLU HOND CIV - CD Dec 7 2026 1:08PM [1] 4 VEHS INVD Information courtesy of CHP Last updated: 12/07/2026 3:57pm",
+        "location": "1328 Lakeside Dr (38.1007, -120.5641)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-07T23:58:10.904707162Z",
+        "place_names": [
+          "Hwy 4",
+          "Hwy 49",
+          "Murphys",
+          "Camp Connell",
+          "Dorrington",
+          "White Pines",
+          "Big Trees",
+          "Ganns"
+        ]
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)civic[^.;]{0,40}\\b(fled|left|drove)"
+      ]
+    },
+    {
+      "name": "chain control R2, two updates",
+      "why": "",
+      "raw": {
+        "id": "chp:261120MR0004",
+        "title": "Chain Control",
+        "description": "CHP Incident 261120MR0004 CHAINS-Chain Control Nov 20 2026 12:00AM Tuolumne County Chains Nov 20 2026 10:15AM [5] 1039 C/T Nov 20 2026 10:14AM [4] 61-CHAINS HAVE CT MOVE CHAIN CONTROL TO SOULSBYVILLE Nov 20 2026 8:46AM [3] PER CT, R2 WEST TWAIN HARTE TO SNOW PARK Nov 20 2026 4:34AM [2] R2 ON SR108 FROM SUGAR PINE TO SNOW PARK Information courtesy of CHP Last updated: 11/20/2026 10:27am",
+        "location": "Tuolumne County Chains (37.9823, -120.3843)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T18:28:30.562831385Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "chain control R2",
+      "why": "",
+      "raw": {
+        "id": "chp:261119MR0003",
+        "title": "Chain Control",
+        "description": "CHP Incident 261119MR0003 CHAINS-Chain Control Nov 19 2026 12:05AM Tuolumne County Chains Nov 19 2026 9:58AM [1] R2 ON SR108 FROM E TWAIN HARTE TO SNOW PARK Information courtesy of CHP Last updated: 11/19/2026 7:45pm",
+        "location": "Tuolumne County Chains (37.9823, -120.3843)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T03:46:56.598460776Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "one highway clear, another R2",
+      "why": "SR 89 is under R2. \"EBRIGHTS\" is not Ebbetts Pass.",
+      "raw": {
+        "id": "chp:261113SA0837",
+        "title": "Chain Control",
+        "description": "CHP Incident 261113SA0837 CHAINS-Chain Control Nov 13 2026 4:19PM 3031 Lo Hi Way Nov 14 2026 8:45AM [8] [Notification] [CHP]-^SR89WS - NO CONTROLS Nov 14 2026 8:17AM [7] [Notification] [CHP]-^SR89L - EBRIGHTS TO BLISS Nov 14 2026 8:17AM [6] [Notification] [CHP]-^US50 - NO CONTROLS // SR89L - R-2 EBRIGHTS TO MEYERS Information courtesy of CHP Last updated: 11/14/2026 8:54am",
+        "location": "3031 Lo Hi Way (38.7211, -120.8305)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-14T16:55:14.087081738Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": [
+        "(?i)ebbetts"
+      ]
+    },
+    {
+      "name": "vehicle without chains at a control",
+      "why": "",
+      "raw": {
+        "id": "chp:261203TK0094",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261203TK0094 1125-Traffic Hazard Dec 3 2026 5:03PM 21191-21214 Us50 Dec 3 2026 5:05PM [5] SHE DIDN'T PUT CHAINS ON AT CHAIN CONTROL Dec 3 2026 5:04PM [2] VEH WAS SLIDING ALL OVER THE RDWY PRIOR TO STOPPING PARTIAL 1125 Dec 3 2026 5:04PM [1] PARTIAL 1125 Information courtesy of CHP Last updated: 12/03/2026 5:08pm",
+        "location": "21191-21214 Us50 (38.8361, -120.0356)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-04T01:08:11.016041067Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "active_unspecified"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "truck with on-board chains, no control",
+      "why": "The log is about the chains on one truck, not a chain control.",
+      "raw": {
+        "id": "chp:261209MR0410",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261209MR0410 1125-Traffic Hazard Dec 9 2026 6:28PM Woodham Carne Rd / Tuolumne Rd Dec 9 2026 6:48PM [14] 1039 LINE 11 POSS ON DEMAND CHAIN WILL RADIO DRVR TO CHK ON SPOT CHAINS Dec 9 2026 6:29PM [1] ALL PER TUO SO -- FRM HEARD ONLY Information courtesy of CHP Last updated: 12/09/2026 6:57pm",
+        "location": "Woodham Carne Rd / Tuolumne Rd (37.9631, -120.2845)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-10T02:58:21.08400636Z",
+        "place_names": [
+          "Sonora",
+          "Hwy 49",
+          "Twain Harte",
+          "Columbia"
+        ]
+      },
+      "road_status": [
+        "open",
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "injured deer beside the road",
+      "why": "",
+      "raw": {
+        "id": "chp:261202ST0198",
+        "title": "Live or Dead Animal",
+        "description": "CHP Incident 261202ST0198 ANIMAL-Live or Dead Animal Dec 2 2026 3:24PM Fiddletown Rd / Brockman Mill Rd Dec 2 2026 3:24PM [1] BABY DEER INJ ON SIDE OF RD Information courtesy of CHP Last updated: 12/02/2026 3:28pm",
+        "location": "Fiddletown Rd / Brockman Mill Rd (38.5017, -120.6707)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-02T23:28:11.11639902Z",
+        "place_names": [
+          "Ebbetts Pass Corridor"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "person walking on the side of the road",
+      "why": "The title says Traffic Hazard; the entry puts them off the road.",
+      "raw": {
+        "id": "chp:261209MR0459",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261209MR0459 1125-Traffic Hazard Dec 9 2026 8:16PM 26 Mile Rd / Woodward Reservoir Rd Dec 9 2026 8:21PM [5] 1039 48-23 Dec 9 2026 8:19PM [2] WALKING SB ON THE SIDE OF THE RDWY Information courtesy of CHP Last updated: 12/09/2026 8:27pm",
+        "location": "26 Mile Rd / Woodward Reservoir Rd (37.8387, -120.8698)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-10T04:28:11.044148222Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "roadway clear after both eastbound lanes",
+      "why": "",
+      "raw": {
+        "id": "chp:261120SA0474",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261120SA0474 1125-Traffic Hazard Nov 20 2026 1:15PM Carson Rd / Jacquier Rd Nov 20 2026 3:09PM [5] A44-140 RDWY CLR Nov 20 2026 1:17PM [2] 1125 IN EB LNS Information courtesy of CHP Last updated: 11/20/2026 3:15pm",
+        "location": "Carson Rd / Jacquier Rd (38.7461, -120.7606)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T23:16:32.864382511Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "roadway clear, tree cut up",
+      "why": "",
+      "raw": {
+        "id": "chp:261118SA0276",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118SA0276 1125-Traffic Hazard Nov 18 2026 8:19AM 328-347 Coloma Rd Nov 18 2026 9:29AM [17] A44-120 RDWY CLR Nov 18 2026 9:17AM [15] [Notification] [CHP]-1039 ATT - ETA COUPLE HRS / TICKET #PE562TI31 Nov 18 2026 8:56AM [10] A44-120 ADV CT// POLE SAW SHOULD BE ABLE TO HANDLE Nov 18 2026 8:50AM [4] A44-120 UU SB LN BLKD // LINES IN TREE // REQ CT ON EXP Nov 18 2026 8:21AM [3] PARTIAL 1125 / APPEARS TREE HAS BEEN CUT OR MOVED TO ALLOW TRFC TO MOVE THRU AREA Information courtesy of CHP Last updated: 11/18/2026 9:35am",
+        "location": "328-347 Coloma Rd (38.8001, -120.8905)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T17:36:15.460914457Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "road open again after a full stop for recovery",
+      "why": "Both lanes were to be shut at 2:00; the roadway is open at 2:22.",
+      "raw": {
+        "id": "chp:261116ST0158",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261116ST0158 1182-Trfc Collision-No Inj Nov 16 2026 1:10PM Hwy 88 Nov 16 2026 2:22PM [17] VA-C210 VEH OO DITCH, RDWY OPEN // 8678 Nov 16 2026 2:00PM [16] VA-C210 1185 97 // CT WILL 1184 BOTH LNS OF SR88 SHUT DOWN Nov 16 2026 1:16PM [10] Tow Request Cancelled: 883029 Nov 16 2026 1:16PM [9] [Rotation Request Comment] 1039 JACKS -- NEG TRK AVAIL Nov 16 2026 1:15PM [8] VA-C210 PER THE INV THEY SPOKE TO UP COUNTRY W/AN ETA OF 20MINS WILL KEEP AN EYE OUT FOR THEM Nov 16 2026 1:15PM [7] VA-C210 1148 AND A DOG TO THE ENTRANCE OF BEAR RIVER BM 8677 Nov 16 2026 1:14PM [6] TRYING OO AREA TOW Nov 16 2026 1:13PM [5] 1039 EMERG# -- NEG ANSWER Nov 16 2026 1:10PM [1] ,1185 ON EXP FOR A SUBA 20FT OO RDWY Information courtesy of CHP Last updated: 11/16/2026 2:30pm",
+        "location": "Hwy 88 (38.5439, -120.2583)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-16T22:31:15.070102123Z",
+        "place_names": [
+          "Ebbetts Pass Corridor"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "rocks in the eastbound lane",
+      "why": "",
+      "raw": {
+        "id": "chp:261116MR0141",
+        "title": "Mud/Dirt/Rock",
+        "description": "CHP Incident 261116MR0141 SLIDE-Mud/Dirt/Rock Nov 16 2026 12:38PM Sr140 / Cedar Lodge Nov 16 2026 12:40PM [4] 1039 57-72 Nov 16 2026 12:40PM [3] 1039 CT Nov 16 2026 12:38PM [1] ROCKS 1125 EB LN Information courtesy of CHP Last updated: 11/16/2026 12:50pm",
+        "location": "Sr140 / Cedar Lodge (37.6608, -119.8486)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-16T20:51:24.234612485Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "box truck in lane 2",
+      "why": "",
+      "raw": {
+        "id": "chp:261122SA0166",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261122SA0166 1125-Traffic Hazard Nov 22 2026 5:49AM Us50 / Wrights Lake Rd Nov 22 2026 6:17AM [8] [Notification] [CHP]-BOX TK OR SEMI Nov 22 2026 6:16AM [6] 44-R1 1185 HD ON EXP Nov 22 2026 5:53AM [1] AMAZON TK 1125 LN 2 Information courtesy of CHP Last updated: 11/22/2026 6:20am",
+        "location": "Us50 / Wrights Lake Rd (38.7852, -120.2138)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-22T14:21:35.24226823Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "branch in one lane, chain saw wanted",
+      "why": "A chain saw is not a chain control.",
+      "raw": {
+        "id": "chp:261116SA0247",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261116SA0247 1125-Traffic Hazard Nov 16 2026 9:57AM Union Mine Rd / Church Mine Rd Nov 16 2026 10:01AM [5] 1039 CDF CAMINO -- WILL SEND TRK TO CHECK AND ADV IF CORDS NEEDS TO BE NOTIFIED Nov 16 2026 9:58AM [2] MAY NEED CHAIN SAW TO BREAK UP Nov 16 2026 9:58AM [1] LARGE TREE BRANCH 1125 SB LN Information courtesy of CHP Last updated: 11/16/2026 10:10am",
+        "location": "Union Mine Rd / Church Mine Rd (38.6595, -120.8353)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-16T18:11:25.700916428Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "oak across all lanes, chain saw wanted",
+      "why": "A chain saw is not a chain control.",
+      "raw": {
+        "id": "chp:261118MR0168",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118MR0168 1125-Traffic Hazard Nov 18 2026 11:43AM Parrotts Ferry Rd / Valparaiso St Nov 18 2026 11:46AM [6] 1039 CORDS//WILL NOT RESP UNTIL CHP IS 97 [Shared] Nov 18 2026 11:46AM [5] LARGE OAK TREE DOWN BLKING ENTIRE RDWY WILL NEED CHAIN SAW [Shared] Nov 18 2026 11:44AM [3] TRAFFIC UNABLE TO GET THRU Nov 18 2026 11:43AM [2] 1125 ALL LNS Information courtesy of CHP Last updated: 11/18/2026 11:55am",
+        "location": "Parrotts Ferry Rd / Valparaiso St (38.0462, -120.4103)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T19:56:15.989734194Z",
+        "place_names": [
+          "Columbia",
+          "Hwy 49",
+          "Sonora",
+          "Hwy 4",
+          "Murphys",
+          "Avery",
+          "Hathaway Pines",
+          "Vallecito"
+        ]
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "a chain stretched across the road",
+      "why": "A literal chain across the entire roadway, not a chain control.",
+      "raw": {
+        "id": "chp:261202SA0861",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261202SA0861 1125-Traffic Hazard Dec 2 2026 6:11PM Coloma Rd / Lilyama Rd Dec 2 2026 6:14PM [1] RP ADV A LARGE GREEN CHAIN THAT EXTENDS ACROSS THE ENTIRE RDWY Information courtesy of CHP Last updated: 12/02/2026 6:18pm",
+        "location": "Coloma Rd / Lilyama Rd (38.8265, -120.9515)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-03T02:18:11.016742527Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "spun out, no chains fitted",
+      "why": "\"POSS CHNRUNER\": the car lacks chains; no control is stated.",
+      "raw": {
+        "id": "chp:261116TK0069",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261116TK0069 1125-Traffic Hazard Nov 16 2026 11:58AM Us50 / Aspen Creek Rd Nov 16 2026 11:59AM [4] NEG CHAINS ON VEH // POSS CHNRUNER Nov 16 2026 11:59AM [3] SPINNING OUT // STILL IN THE RD WY Information courtesy of CHP Last updated: 11/16/2026 12:00pm",
+        "location": "Us50 / Aspen Creek Rd (38.8171, -120.0803)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-16T20:01:15.056060772Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "no controls yesterday, R2 today",
+      "why": "The entry with zero chain control is from the day before.",
+      "raw": {
+        "id": "chp:261118MR0003",
+        "title": "Chain Control",
+        "description": "CHP Incident 261118MR0003 CHAINS-Chain Control Nov 18 2026 12:08AM Tuolumne County Chains Nov 18 2026 12:35PM [5] [Notification] [CHP]-PER CT R2 ON SR108 FRM SUGARPINE TO SNOW PARK Nov 18 2026 10:46AM [4] [Notification] [CHP]-PER CT R2 ON SR108 FROM LONGBARN TO SNOW PARK Nov 18 2026 10:32AM [3] 1039 CALTRANS THEY WILL ADVS ON LYONS GREEN AS WELL Nov 18 2026 10:31AM [2] 61-3 INQ W/CALTRANS ON WHERE CHAIN CONTROL STARTS RECOMMEND LYONS CREEK RD Nov 18 2026 12:09AM [1] 11/17 @ 1553 PER C/T ZERO CHAIN CONTROL ON SR108 Information courtesy of CHP Last updated: 11/18/2026 12:35pm",
+        "location": "Tuolumne County Chains (37.9823, -120.3843)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T20:36:10.894210942Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "chain control lifted",
+      "why": "Zero chain control on SR 108.",
+      "raw": {
+        "id": "chp:261117MR0025",
+        "title": "Chain Control",
+        "description": "CHP Incident 261117MR0025 CHAINS-Chain Control Nov 17 2026 2:56AM Tuolumne County Chains Nov 17 2026 3:53PM [3] PER CT, ZERO CHAIN CONTROL ON SR108 Information courtesy of CHP Last updated: 11/17/2026 3:55pm",
+        "location": "Tuolumne County Chains (37.9823, -120.3843)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-17T23:55:51.511196955Z",
+        "place_names": [
+          "Hwy 49",
+          "Sonora",
+          "Columbia",
+          "Twain Harte"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "R2 on one highway, a pass reopened on another",
+      "why": "SR 4 is under R2; the Carson Spur has reopened.",
+      "raw": {
+        "id": "chp:261119ST0078",
+        "title": "Chain Control",
+        "description": "CHP Incident 261119ST0078 CHAINS-Chain Control Nov 19 2026 6:09AM 301 Clinton Rd Nov 20 2026 4:35AM [8] SR4 R2 FROM BIG TREES PARK TO MOUNT REBA RD Nov 19 2026 4:44PM [7] CT LL // CARSON SPUR OPEN Nov 19 2026 11:47AM [5] 94-R4 INQ ON ETA FOR SPUR TO OPEN Nov 19 2026 10:04AM [4] [Notification] [CHP]-SR4 R2 FRM BIG TREES PARK TO MT REBA RD Nov 19 2026 9:04AM [3] CARSON SPUR CLOSED Information courtesy of CHP Last updated: 11/20/2026 4:37am",
+        "location": "301 Clinton Rd (38.3431, -120.7632)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-20T12:38:04.274758144Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "r2"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "chain control in place, level not given",
+      "why": "",
+      "raw": {
+        "id": "chp:261118SA0106",
+        "title": "Assist CT with Maintenance",
+        "description": "CHP Incident 261118SA0106 MZP-Assist CT with Maintenance Nov 18 2026 5:12AM US50 / Kyburz Dr Nov 18 2026 8:27AM [3] 46-MZP1 CT HAS CHAIN CONTROL IN PLACE Information courtesy of CHP Last updated: 11/18/2026 3:38pm",
+        "location": "US50 / Kyburz Dr (38.7746, -120.2976)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T23:39:31.885645598Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "none",
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "active_unspecified"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "lanes open after both were blocked",
+      "why": "Both lanes blocked at 5:17, lanes open at 5:36.",
+      "raw": {
+        "id": "chp:261117MR0471",
+        "title": "Traffic Collision-Minor Injury",
+        "description": "CHP Incident 261117MR0471 1181-Trfc Collision-Minor Inj Nov 17 2026 5:09PM Tuolumne Rd / Buckhorn Grade Nov 17 2026 5:36PM [22] 61-3 1181 COP / VEH MOVED OO RDWY / LANES OPEN [Shared] Nov 17 2026 5:36PM [21] [Notification] [CHP]-Problem changed from 1183-Trfc Collision-Unkn Inj to 1181-Trfc Collision-Minor Inj by CHP [Shared] Nov 17 2026 5:23PM [16] [Rotation Request Comment] 1039 VICS TOWING (XXX) XXX-XXXX [Shared] Nov 17 2026 5:23PM [13] 61-3 1185 SIL FORD SD W/ MJR FRNT ENT [Shared] Nov 17 2026 5:22PM [12] 61-3 ALL INV PARTIES ARE STILL ON SCENE FOR TC [Shared] Nov 17 2026 5:17PM [10] [Notification] [CHP]-CDF 97 - 1125 BOTH LANES - 2 PTY W/ INJURIES AND NEG PIN IN [Shared] Nov 17 2026 5:10PM [2] 1125 Nov 17 2026 5:10PM [1] SUV VS FORD FUS Information courtesy of CHP Last updated: 11/17/2026 5:45pm",
+        "location": "Tuolumne Rd / Buckhorn Grade (37.9650, -120.2779)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T01:45:51.526440532Z",
+        "place_names": [
+          "Twain Harte",
+          "Sonora",
+          "Hwy 49",
+          "Columbia"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "clear, then a car seen off the road",
+      "why": "The roadway is clear at 9:23; the later entries put a car 15 feet off the road.",
+      "raw": {
+        "id": "chp:261130SA0153",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261130SA0153 1182-Trfc Collision-No Inj Nov 30 2026 7:44AM 4545 Forni Rd Nov 30 2026 9:42AM [31] [Appended, 09:45:02] [4] CORRECTION LINE 1 WHI SD VS DITCH Nov 30 2026 9:40AM [30] [Appended, 09:45:02] [3] about 15 feet off road Nov 30 2026 9:40AM [29] [Appended, 09:45:02] [2] no persons visible Nov 30 2026 9:34AM [24] [Appended, 09:44:49] [5] RP ADV ANOTHER VEH AT THE BOTTOME OF HILL / WHI CHEV SUBURBAN Nov 30 2026 9:23AM [17] 44-S1 RDWY CLR -98 [Shared] Nov 30 2026 8:27AM [16] [Notification] [CHP]-Problem changed from 1179-Trfc Collision-1141 Enrt to 1182-Trfc Collision-No Inj [Shared] Nov 30 2026 8:09AM [12] A44-120 POSS 1182 // 2 VEHS //ONE OFF SHOULDER OTHER PTY GOT STUCK PA ENRT REQ ADDL FOR TRFC CONTROL [Shared] Nov 30 2026 7:48AM [10] ON RHS [Shared] Nov 30 2026 7:47AM [7] [Appended, 07:48:24] [2] WHI SD VS UNK Nov 30 2026 7:44AM [2] UNK IF 1125 Nov 30 2026 7:44AM [1] HOND CIV VS UNK Information courtesy of CHP Last updated: 11/30/2026 9:47am",
+        "location": "4545 Forni Rd (38.6861, -120.8428)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-30T17:48:11.074677375Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "three lane changes, clear at the end",
+      "why": "Slow lane shut at 5:07, both lanes open at 5:22, clear at 5:27.",
+      "raw": {
+        "id": "chp:261109SA0847",
+        "title": "Traffic Collision-Minor Injury",
+        "description": "CHP Incident 261109SA0847 1181-Trfc Collision-Minor Inj Nov 9 2026 4:48PM Us50 W / Jeo Greenstone Rd Nov 9 2026 5:27PM [50] [FSP] has closed their incident [261109SAFSP0068] Nov 9 2026 5:27PM [49] 644-110 LNS CLR // 98 [Shared] Nov 9 2026 5:24PM [47] B44-120 RDWY OPEN - IN CD [Shared] Nov 9 2026 5:22PM [46] B44-110M BOTH LNS OPEN [Shared] Nov 9 2026 5:07PM [44] B44-120 SLO LN SHUT DOWN - LN 1 OPEN [Shared] Nov 9 2026 5:05PM [43] ANOTHER PTY LL TO ADV SHE WITNESSED TC - HAD NO INFORMATION TO PROVIDE BUT WANTED TO GIVE HER NUMBER IN CASE NEEDED -- ADDED TO SUPPLEMENTAL INFO [Shared] Nov 9 2026 5:04PM [42] [Notification] [CHP]-Problem changed from 1179-Trfc Collision-1141 Enrt to 1181-Trfc Collision-Minor Inj by CHP [Shared] Nov 9 2026 5:04PM [40] 1039 EL DORADO WARR - PTY CLR [Shared] Nov 9 2026 4:58PM [34] [Rotation Request Comment] 1039 G and O Towing (44) (XXX) XXX-XXXX [Shared] Nov 9 2026 4:57PM [32] [Rotation Request Comment] 1039 United Towing (44) (XXX) XXX-XXXX [Shared] Nov 9 2026 4:57PM [31] 120 1181 - COP / REQ FIRE CONT [Shared] Nov 9 2026 4:55PM [28] B44-120 2 VEH 1181 - 1185 X 2 [Shared] Nov 9 2026 4:51PM [17] [Appended, 16:51:54] [6] XFER TO CAMINO FIRE Nov 9 2026 4:51PM [9] B44-120 1 VEH 1125 IN SLO / 1 IN CD [Shared] Nov 9 2026 4:51PM [23] [Appended, 16:53:09] [2] BLKING SLOW LANE Nov 9 2026 4:50PM [16] [Appended, 16:51:54] [5] TAC PARTICALLY 1125 SLOW Nov 9 2026 4:50PM [14] [Appended, 16:51:54] [3] DEBRIS IN TE RDWY Nov 9 2026 4:50PM [13] [Appended, 16:51:54] [2] WHI TOYT TAC VS GLD SUBA Nov 9 2026 4:50PM [5] WHIT TOYT TAC ON RHS Nov 9 2026 4:50PM [3] [Notification] [CHP]-Problem changed from 1183-Trfc Collision-Unkn Inj to 1179-Trfc Collision-1141 Enrt by CHP Nov 9 2026 4:50PM [2] 2 ELDERLY PRTYS IN GRY SUBARU IN CD - NEED 1141 - UPGRADED TO 1179 Nov 9 2026 4:49PM [12] [Appended, 16:51:54] [1] 3 VEH TC Nov 9 2026 4:49PM [1] WHI TOYT TAC VS SIL SUBARU IN CD Information courtesy of CHP Last updated: 11/09/2026 5:32pm",
+        "location": "Us50 W / Jeo Greenstone Rd (38.6965, -120.8811)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-10T01:33:00.206344794Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "moved to the shoulder after blocking lane 1",
+      "why": "",
+      "raw": {
+        "id": "chp:261127SA0698",
+        "title": "Traffic Collision-Minor Injury",
+        "description": "CHP Incident 261127SA0698 1181-Trfc Collision-Minor Inj Nov 27 2026 5:10PM US50 W / EIGHT MILE RD OFR Nov 27 2026 6:18PM [60] [Notification] [CHP]-Problem changed from 1179-Trfc Collision-1141 Enrt to 1181-Trfc Collision-Minor Inj by CHP [Shared] Nov 27 2026 6:08PM [55] Secondary Location for B44-140: Forni Rd / Lo Hi Way,Unincorporated,CA 95667 [Shared] Nov 27 2026 5:43PM [54] Secondary Location for B44-140: Forni Rd / Lo Hi Way, Forni Rd / Lo Hi Way,Unincorporated, CA 95667. [Shared] Nov 27 2026 5:35PM [47] [Rotation Request Comment] *** 1039 UNITED TOWING (XXX) XXX-XXXX*** [Shared] Nov 27 2026 5:34PM [44] B44-004 1185 [Shared] Nov 27 2026 5:17PM [42] B44-004 RDWY OPEN WAS BLKING #1 MOVED TO RHS [Shared] Nov 27 2026 5:15PM [40] [Appended, 17:16:56] [4] XFER TO CAMINO FIRE Nov 27 2026 5:15PM [39] [Appended, 17:16:56] [3] ADV CHP 10-97 Nov 27 2026 5:15PM [34] [Appended, 17:15:24] [29] 1 VEH ON RHS [Shared] Nov 27 2026 5:14PM [37] [Appended, 17:16:56] [1] VEH VS DEER Nov 27 2026 5:14PM [32] [Appended, 17:15:24] [27] 1 VEH IN C/D [Shared] Nov 27 2026 5:13PM [23] [Appended, 17:15:24] [24] [Appended, 17:14:24] [1] 2 VEHS TC Nov 27 2026 5:13PM [4] UNK IF 1125 // PTY WAS HYSTERICAL Nov 27 2026 5:12PM [1] RED TOYT COA VS DEER Nov 27 2026 5:11PM [11] [Appended, 17:15:24] [6] JWO ONR Information courtesy of CHP Last updated: 11/27/2026 6:18pm",
+        "location": "US50 W / EIGHT MILE RD OFR (38.7406, -120.6629)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-28T02:19:26.870436992Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tow has the car, all lanes open",
+      "why": "",
+      "raw": {
+        "id": "chp:261201ST0152",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261201ST0152 1182-Trfc Collision-No Inj Dec 1 2026 1:36PM Sr88 / Silver Dr Dec 1 2026 2:37PM [16] B94-004 1185 HAS VEH / ALL LNS OPEN Dec 1 2026 2:30PM [15] 1039 CT - KATRINA Dec 1 2026 2:29PM [13] B94-004 SOLO 1182 / DOT - 30 FT GUARD RAIL -JWO SILVER DRIVE // RHS - 3 POSTS Dec 1 2026 2:02PM [8] B94-004 1185 FORD F15 - BO FRNT TIRE Dec 1 2026 1:37PM [4] 1125 Dec 1 2026 1:37PM [3] FIRE 1097 Dec 1 2026 1:37PM [2] 2 VEHS ' Information courtesy of CHP Last updated: 12/01/2026 2:48pm",
+        "location": "Sr88 / Silver Dr (38.4522, -120.5286)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-01T22:48:11.103232989Z",
+        "place_names": [
+          "Ebbetts Pass Corridor"
+        ]
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "car into a wall, southbound lane blocked",
+      "why": "",
+      "raw": {
+        "id": "chp:261118ST0267",
+        "title": "Traffic Collision-No Injury",
+        "description": "CHP Incident 261118ST0267 1182-Trfc Collision-No Inj Nov 18 2026 3:44PM SR49 / Main St Nov 18 2026 3:51PM [11] B49-030 1125 SB LN [Shared] Nov 18 2026 3:46PM [1] VEH INTO WALL Information courtesy of CHP Last updated: 11/18/2026 3:54pm",
+        "location": "SR49 / Main St (38.1962, -120.6809)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T23:56:03.236895379Z",
+        "place_names": [
+          "Hwy 4",
+          "Camp Connell",
+          "Dorrington",
+          "White Pines",
+          "Big Trees",
+          "Ganns",
+          "Tamarack",
+          "Lake Alpine"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tree in the northbound lane",
+      "why": "The later entries are only notifications.",
+      "raw": {
+        "id": "chp:261118MR0219",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118MR0219 1125-Traffic Hazard Nov 18 2026 1:24PM Sr49 / Reynolds Ferry Rd Nov 18 2026 1:31PM [7] 1039 CT Nov 18 2026 1:31PM [5] 1039 CORDS TO 1022 Nov 18 2026 1:29PM [4] 1039 CORDS Nov 18 2026 1:25PM [1] TREE 1125 NB LN Information courtesy of CHP Last updated: 11/18/2026 1:35pm",
+        "location": "Sr49 / Reynolds Ferry Rd (37.9916, -120.4770)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T21:36:12.385140769Z",
+        "place_names": [
+          "Hwy 49",
+          "Columbia",
+          "Sonora",
+          "Hwy 4",
+          "Avery",
+          "Hathaway Pines",
+          "Vallecito",
+          "Douglas Flat"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tree blocking the eastbound side",
+      "why": "The later entries call a crew; nothing says it has cleared.",
+      "raw": {
+        "id": "chp:261201ST0020",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261201ST0020 1125-Traffic Hazard Dec 1 2026 3:01AM Sr12 / Evans Rd Dec 1 2026 3:56AM [9] CT/1 CREW MEMBER ETA 20/2ND CREW MEMBER ETA 60 [Shared] Dec 1 2026 3:46AM [8] 1039 DOT // CINDY [Shared] Dec 1 2026 3:44AM [7] C49-100 VIA LL // REQ DOT W/ CHAINSAWS /// LN BLKD BY 5' DIAMETER // LRG TREE IS DWN [Shared] Dec 1 2026 3:06AM [6] PER ANOTHER CALLER // BTWN EVANS / SONNY /// BLKING EB LNS [Shared] Dec 1 2026 3:05AM [5] [CHP] has closed their incident [261201ST0021] Information courtesy of CHP Last updated: 12/01/2026 3:58am",
+        "location": "Sr12 / Evans Rd (38.1853, -120.8665)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-01T11:58:10.933163073Z",
+        "place_names": []
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "tree across both lanes, chain saw wanted",
+      "why": "",
+      "raw": {
+        "id": "chp:261118MR0200",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261118MR0200 1125-Traffic Hazard Nov 18 2026 12:50PM Sr49 / Marshes Flat Rd Nov 18 2026 1:14PM [11] 1039 CALFIRE -THEY WILL BE ENRT [Shared] Nov 18 2026 1:04PM [8] A61-004 2 MILES S OF MARSHES FLAT 2 FEET IN DIAMETR NEED A CHAIN SAW [Shared] Nov 18 2026 12:52PM [5] [Appended, 12:52:55] [2] 1125 BOTH LNS Nov 18 2026 12:52PM [3] 1039 C/T Nov 18 2026 12:51PM [1] TREE DOWN Across both lns Information courtesy of CHP Last updated: 11/18/2026 1:15pm",
+        "location": "Sr49 / Marshes Flat Rd (37.8090, -120.3016)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-18T21:16:10.886083118Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    },
+    {
+      "name": "snow note from unit 13-R2",
+      "why": "13-R2 is a patrol unit, not chain requirement R2.",
+      "raw": {
+        "id": "chp:261122TK0010",
+        "title": "SNOW Information",
+        "description": "CHP Incident 261122TK0010 SNOW Information Nov 22 2026 4:57AM 0 Schneider Cow Camp Rd Nov 22 2026 4:58AM [1] 13-R2 KRAHN VEH 1611816 BM 126994 TIL 1900 Information courtesy of CHP Last updated: 11/22/2026 5:00am",
+        "location": "0 Schneider Cow Camp Rd (38.7077, -120.0385)",
+        "style_url": "#chp",
+        "timestamp": "2026-11-22T13:01:26.598470509Z",
+        "place_names": []
+      },
+      "road_status": [
+        "open"
+      ],
+      "impact": [
+        "none",
+        "light"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": []
+    }
+  ],
+  "weather": [
+    {
+      "name": "upper of two winter storm warnings",
+      "product": "Winter Storm Warning",
+      "headline": "Winter Storm Warning",
+      "description": "* WHAT...As widespread snowfall has dissipated this evening, the\nWinter Weather Advisory will be allowed to expire. Some lingering\nlight snow showers may continue for the next hour or two. For the\nWinter Storm Warning, heavy snow expected. Total snow accumulations\nof 1 to 3 feet above 5000 feet, with up to 4 feet at the highest\npeaks. Total snow accumulations up to a foot between 4000 and 5000\nfeet. Light flurries to a dusting is possible as low as 3500 feet.\nWinds gusting as high as 55 mph.\n\n* WHERE...For the Winter Storm Warning, elevations above 4000 feet in\nthe Sierra Nevada and southern Cascades.\n\n* WHEN...From 10 PM Tuesday to 4 AM PST Friday.\n\n* IMPACTS...Snow covered roads, travel delays, and chain controls\nwill continue to be possible through this afternoon and evening\nimpacting the evening commute. Travel could be very difficult to\nimpossible Tuesday night through early Friday morning. Gusty winds\ncould bring down tree branches and significant reductions in\nvisibilities.\n\n* ADDITIONAL DETAILS...Lull in activity expected on Tuesday, followed\nby a colder, stronger system by mid-week. Snow levels 3500-4500\nfeet Tuesday night, rising to around 4500-5500 feet Wednesday.\nHeaviest snow is expected Wednesday morning into the afternoon,\nwith snowfall rates 1-2+ inches per hour.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ],
+      "siblings": [
+        {
+          "headline": "Winter Storm Warning",
+          "description": "* WHAT...Heavy snow expected. Total snow accumulations up to a foot\nbetween 4000 and 5000 feet. Light flurries to a dusting is possible\nas low as 3500 feet. Winds could gust as high as 40 mph.\n\n* WHERE...Northern Sierra above 4000 feet, including Highway 50,\nInterstate 80, State Route 4, State Route 108, Southern Cascades\nabove 4000 feet.\n\n* WHEN...From 10 PM Tuesday to 4 AM PST Friday.\n\n* IMPACTS...Travel could be very difficult to impossible Tuesday\nnight through early Friday morning. Gusty winds could bring down\ntree branches and significant reductions in visibilities.\n\n* ADDITIONAL DETAILS...Snow levels 3500-4500 feet Tuesday night,\nrising to around 4500-5500 feet Wednesday. Heaviest snow is\nexpected Wednesday morning into the afternoon hours, with snowfall\nrates 1-2+ inches per hour."
+        }
+      ]
+    },
+    {
+      "name": "lower of two winter storm warnings",
+      "product": "Winter Storm Warning",
+      "headline": "Winter Storm Warning",
+      "description": "* WHAT...Heavy snow expected. Total snow accumulations up to a foot\nbetween 4000 and 5000 feet. Light flurries to a dusting is possible\nas low as 3500 feet. Winds could gust as high as 40 mph.\n\n* WHERE...Northern Sierra above 4000 feet, including Highway 50,\nInterstate 80, State Route 4, State Route 108, Southern Cascades\nabove 4000 feet.\n\n* WHEN...From 10 PM Tuesday to 4 AM PST Friday.\n\n* IMPACTS...Travel could be very difficult to impossible Tuesday\nnight through early Friday morning. Gusty winds could bring down\ntree branches and significant reductions in visibilities.\n\n* ADDITIONAL DETAILS...Snow levels 3500-4500 feet Tuesday night,\nrising to around 4500-5500 feet Wednesday. Heaviest snow is\nexpected Wednesday morning into the afternoon hours, with snowfall\nrates 1-2+ inches per hour.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ],
+      "siblings": [
+        {
+          "headline": "Winter Storm Warning",
+          "description": "* WHAT...As widespread snowfall has dissipated this evening, the\nWinter Weather Advisory will be allowed to expire. Some lingering\nlight snow showers may continue for the next hour or two. For the\nWinter Storm Warning, heavy snow expected. Total snow accumulations\nof 1 to 3 feet above 5000 feet, with up to 4 feet at the highest\npeaks. Total snow accumulations up to a foot between 4000 and 5000\nfeet. Light flurries to a dusting is possible as low as 3500 feet.\nWinds gusting as high as 55 mph.\n\n* WHERE...For the Winter Storm Warning, elevations above 4000 feet in\nthe Sierra Nevada and southern Cascades.\n\n* WHEN...From 10 PM Tuesday to 4 AM PST Friday.\n\n* IMPACTS...Snow covered roads, travel delays, and chain controls\nwill continue to be possible through this afternoon and evening\nimpacting the evening commute. Travel could be very difficult to\nimpossible Tuesday night through early Friday morning. Gusty winds\ncould bring down tree branches and significant reductions in\nvisibilities.\n\n* ADDITIONAL DETAILS...Lull in activity expected on Tuesday, followed\nby a colder, stronger system by mid-week. Snow levels 3500-4500\nfeet Tuesday night, rising to around 4500-5500 feet Wednesday.\nHeaviest snow is expected Wednesday morning into the afternoon,\nwith snowfall rates 1-2+ inches per hour."
+        }
+      ]
+    },
+    {
+      "name": "storm watch, everything possible",
+      "product": "Winter Storm Watch",
+      "headline": "Winter Storm Watch",
+      "description": "* WHAT...Heavy snow possible. Total snow accumulations up to 8 feet\npossible for elevations above 5000 feet, up to 11 feet over the\nhigher peaks. Minor accumulations up to 8 inches possible down to\n4000 feet. Winds could gust as high as 75 mph.\n\n* WHERE...Northern Sierra above 5000 feet\n\n* WHEN...From late Monday night through late Friday night.\n\n* IMPACTS...Travel could be very difficult to impossible. The\nhazardous conditions could impact the Tuesday morning and evening\ncommutes. Very strong winds could cause extensive damage to trees\nand power lines.\n\n* ADDITIONAL DETAILS...Significant mountain snow is expected from\nTuesday through Friday. Heavy snow levels above 4000-5000 feet\nTuesday, rising to above 5000 feet Tuesday night/Wednesday morning.\nPeriods of  snowfall rates 1 to 2 inches per hour at times.\nStrongest winds expected on Tuesday afternoon through Wednesday\nafternoon bring the potential of blizzard conditions.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "several amounts by elevation",
+      "product": "Winter Storm Warning",
+      "headline": "Winter Storm Warning",
+      "description": "* WHAT...Heavy snow expected above 4000 feet. Total snow\naccumulations of 2 to 4 feet above 5000 feet, with up to 5 feet at\nthe highest peaks. Total snow accumulations 6 to 15 inches between\n4000 and 5000 feet. A dusting to minor accumulations are possible\nas low as 3000 feet. Winds gusting as high as 60 mph.\n\n* WHERE...Northern Sierra above 4000 feet, including Highway 50,\nInterstate 80, State Route 4, State Route 108, Southern Cascades\nabove 4000 feet.\n\n* WHEN...Until 4 AM PST Friday.\n\n* IMPACTS...Travel could be very difficult to impossible. The\nhazardous conditions will impact the morning and evening commutes.\nGusty winds could bring down tree branches and significant\nreductions in visibilities.\n\n* ADDITIONAL DETAILS...Snow levels around 4000-5500 feet, lowering\nbriefly down to around 3500 feet early Friday morning. Heaviest\nsnow is expected this morning into the afternoon hours, with\nsnowfall rates 1-2+ inches per hour.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "two products in one body",
+      "product": "Winter Storm Watch",
+      "headline": "Winter Storm Watch",
+      "description": "* WHAT...For the Winter Weather Advisory, snow expected. Total snow\naccumulations up to 12 inches. Winds gusting as high as 45 mph. For\nthe Winter Storm Watch, heavy snow possible. Total snow\naccumulations up to 8 feet possible for elevations above 5000 feet,\nup to 11 feet over the higher peaks. Minor accumulations up to 8\ninches possible down to 4000 feet. Winds could gust as high as 75\nmph.\n\n* WHERE...Northern Sierra above 5000 feet\n\n* WHEN...For the Winter Weather Advisory, from 10 AM Monday to 4 AM\nPST Tuesday. For the Winter Storm Watch, from late Monday night\nthrough late Friday night.\n\n* IMPACTS...Travel could be very difficult to impossible. The\nhazardous conditions will impact the Monday evening and Tuesday\nmorning commutes. Very strong winds could cause extensive damage to\ntrees and power lines.\n\n* ADDITIONAL DETAILS...A weak system will bring moderate mountain\nsnowfall Monday through Monday night. Significant mountain snow is\nexpected from Tuesday through Friday. Heavy snow levels above\n4000-5000 feet Tuesday, rising to above 5000 feet Tuesday\nnight/Wednesday morning. Periods of  snowfall rates 1 to 2 inches\nper hour at times. Strongest winds expected on Tuesday afternoon\nthrough Wednesday afternoon bring the potential of blizzard\nconditions.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "flood watch",
+      "product": "Flood Watch",
+      "headline": "Flood Watch",
+      "description": "* WHAT...Flooding caused by excessive rainfall is possible.\n\n* WHERE...Portions of the Delta, central Valley and foothills\n\n* WHEN...From Tuesday afternoon through late Friday night.\n\n* IMPACTS...Excessive runoff may result in flooding of rivers,\ncreeks, streams, and other low-lying and flood-prone locations.\nCreeks and streams may rise out of their banks. Flooding may occur\nin poor drainage and urban areas. Low-water crossings may be\nflooded. Storm drains and ditches may become clogged with debris.\n\n* ADDITIONAL DETAILS...\n- A prolonged period of moderate to heavy rainfall is expected from\nTuesday afternoon through Friday night.\n- http://www.weather.gov/safety/flood",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "wind advisory",
+      "product": "Wind Advisory",
+      "headline": "Wind Advisory",
+      "description": "* WHAT...South to southeast winds 20 to 30 mph with gusts up to 55\nmph expected.\n\n* WHERE...For the Delta, Foothills, Sacramento Valley, and northern\nSan Joaquin Valley.\n\n* WHEN...Until 10 PM PST Wednesday.\n\n* IMPACTS...Gusty winds will blow around unsecured objects. Tree\nlimbs could be blown down and a few power outages may result.\n\n* ADDITIONAL DETAILS...Strongest winds are expected through this\nafternoon.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "high wind watch",
+      "product": "High Wind Watch",
+      "headline": "High Wind Watch",
+      "description": "* WHAT...Southeast winds 25 to 40 mph with gusts up to 60 mph\npossible.\n\n* WHERE...Carquinez Strait and Delta, Sacramento Valley, Northeast\nFoothills, Motherlode and Northern San Joaquin Valley.\n\n* WHEN...From Tuesday afternoon through Wednesday evening.\n\n* IMPACTS...Damaging winds with saturated soils could blow down trees\nand power lines. Widespread power outages are possible. Strong\nwinds could cause impacts to unsecured items, such as holiday\ndecorations. Travel could be difficult, especially for high profile\nvehicles.\n\n* ADDITIONAL DETAILS...Strongest winds expected Tuesday night into\nmid-day Wednesday.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "red flag warning, day-relative timing",
+      "product": "Red Flag Warning",
+      "headline": "Red Flag Warning",
+      "description": "...RED FLAG WARNING REMAINS IN EFFECT UNTIL 10 AM PDT THIS MORNING\nDUE TO WIND AND LOW RELATIVE HUMIDITY FOR PORTIONS OF CENTRAL AND\nNORTHERN CALIFORNIA...\n\n* AFFECTED AREA...Portions of central and northern California.\n\n* TIMING...Until 10 AM PDT this morning.\n\n* WINDS...Northeast to east winds 15 to 25 mph with gusts 25 to 45\nmph.\n\n* RELATIVE HUMIDITY...Daytime humidity 10 to 20% with single digits\npossible and very poor overnight recoveries.\n\n* IMPACTS...Any fires that develop will spread rapidly. Outdoor\nburning is not recommended.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "expiring early this morning",
+      "product": "Winter Weather Advisory",
+      "headline": "Winter Weather Advisory — will expire at 4 AM PST early this morning",
+      "description": "Heaviest snowfall has since dissipated early this morning and\ntherefore the Advisory will be allowed to expire. Light snow showers\nmay linger into the morning.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "travel could be difficult",
+      "product": "Winter Storm Watch",
+      "headline": "Winter Storm Watch",
+      "description": "* WHAT...Snow is expected for elevations above 6000 feet. Total snow\naccumulations up to a foot, with up to 2 feet at the highest peaks.\nMinor accumulations of around an 1 inch possible down to 5000 feet.\nWinds could gust as high as 60 mph.\n\n* WHERE...Northern Sierra above 6000 feet, including Highway 50,\nInterstate 80, State Route 4, State Route 108, Southern Cascades\nabove 6000 feet, including Lassen National Park.\n\n* WHEN...From Friday morning through Monday afternoon.\n\n* IMPACTS...Travel could be very difficult. The hazardous conditions\ncould impact the Friday evening and Monday morning commutes. Strong\nwinds could cause downed tree branches, localized power outages,\nnear whiteout conditions.\n\n* ADDITIONAL DETAILS...Snow levels 6500 to 7500 feet Friday, dropping\nto 5500 to 6500 feet Saturday morning. Levels increase Sunday\nmorning to 6500 to 7500 feet before lowering again to 5500 to 6500\nfeet Monday. Heaviest snowfall expected Friday night into Saturday\nmorning. Light flurries to an inch possible down to 5000 feet with\nhigher accumulations remaining above 6000 feet. Lull in activity\nSaturday afternoon and evening, followed by additional snow\nSaturday night through Monday.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    },
+    {
+      "name": "heat advisory",
+      "product": "Heat Advisory",
+      "headline": "Heat Advisory",
+      "description": "* WHAT...High temperatures of 92 to 101 degrees expected and\novernight low temperatures in the mid 60s to low 70s, with\nwidespread Moderate HeatRisk and areas of Major HeatRisk.\n\n* WHERE...The Sacramento and northern San Joaquin Valleys, Delta and\nCarquinez Strait, and foothills.\n\n* WHEN...Until 10 PM PDT Thursday.\n\n* IMPACTS...Hot temperatures may cause heat illnesses, especially to\nanyone without effective cooling and/or adequate hydration.\n\n* ADDITIONAL DETAILS...Hottest days expected Today and Thursday.\nTemperatures begin a cooling trend on Friday, with Moderate\nHeatRisk in the foothill thermal belts and in Sacramento; Minor\nHeatRisk elsewhere.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ]
+    }
+  ]
+}
