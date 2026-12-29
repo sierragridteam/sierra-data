@@ -19,6 +19,10 @@ import (
 // jobPoll is how often the writer looks for a requested job.
 const jobPoll = 10 * time.Second
 
+// jobPickup is how long the command waits for a writer to take its request:
+// longer than a deploy leaves the previous release as the writer.
+const jobPickup = 20 * time.Minute
+
 // jobDeps is what the jobs work with. `sierra-server job` builds the list with
 // none of it, for the names only.
 type jobDeps struct {
@@ -37,9 +41,10 @@ func gridJobs(d jobDeps) []jobs.Job {
 }
 
 // runJobCommand is `sierra-server job [flags] NAME`: it asks the writer to run
-// the job, prints its progress until it ends, and returns the exit code: 0 when
-// every item was done (or no name was given, which lists the jobs), 1 when the job or an item failed, 2 for a bad command.
-// Stopping it does not stop the job.
+// the job and prints its progress until it ends; with no name it lists the
+// jobs. The exit code is 0 when nothing failed, 1 when the job or an item did
+// or no writer took the request, 2 for a bad command. Stopping it does not stop
+// the job.
 func runJobCommand(args []string, out io.Writer) int {
 	list := gridJobs(jobDeps{})
 	fs := flag.NewFlagSet("job", flag.ContinueOnError)
@@ -110,7 +115,7 @@ func requestJob(ctx context.Context, st *store.Store, name string, params jobs.P
 	if !wait {
 		return 0
 	}
-	last := ""
+	last, asked := "", time.Now()
 	for {
 		line := fmt.Sprintf("%s: %s, %d done, %d skipped, %d failed", name, j.Status, j.Done, j.Skipped, j.Failed)
 		if line != last {
@@ -125,6 +130,10 @@ func requestJob(ctx context.Context, st *store.Store, name string, params jobs.P
 				return 1
 			}
 			return 0
+		}
+		if j.Status == store.JobQueued && time.Since(asked) > jobPickup {
+			fmt.Fprintf(out, "%s: no writer has taken the request; it stays queued for one that runs jobs\n", name)
+			return 1
 		}
 		select {
 		case <-ctx.Done():

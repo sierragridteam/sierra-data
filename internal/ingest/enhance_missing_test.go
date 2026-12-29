@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -121,6 +122,11 @@ func TestEnhanceMissing(t *testing.T) {
 		assert.Nil(t, ev.GetEnhancement(), id)
 	}
 
+	// An incident whose text became its headline still has text.
+	in := storedIncident(inc.buildEvent(&api.Incident{Id: "chp:x", Location: &api.Coordinates{Latitude: 38, Longitude: -120},
+		Description: "TREE DOWN", OriginalText: "TREE DOWN"}))
+	assert.Equal(t, "TREE DOWN", in.OriginalText)
+
 	// Again: nothing left. Asked to look further back: the old one.
 	counts, err = run(jobs.Params{})
 	require.NoError(t, err)
@@ -138,7 +144,12 @@ func TestEnhanceMissingGivesUp(t *testing.T) {
 		_, err := st.UpsertEvent(ctx, schedEvent("nws:"+id, "nws", gridv1.Layer_WEATHER_ALERT))
 		require.NoError(t, err)
 	}
-	weather := &fakeNWSEnhancer{err: errors.New("refused")}
+	// Bad answers do not end the job, however many come first.
+	bad := &fakeNWSEnhancer{err: errors.New("cut off")}
+	require.NoError(t, (&EnhanceMissing{Store: st, Weather: bad}).Job().Run(ctx, jobs.Params{Since: time.Unix(1, 0)},
+		func(jobs.Outcome) error { return nil }))
+	assert.Equal(t, 7, bad.calls)
+	weather := &fakeNWSEnhancer{err: fmt.Errorf("refused: %w", context.DeadlineExceeded)}
 	job := (&EnhanceMissing{Store: st, Weather: weather}).Job()
 	err := job.Run(ctx, jobs.Params{Since: time.Unix(1, 0)}, func(jobs.Outcome) error { return nil })
 	require.ErrorContains(t, err, "refused")

@@ -1474,8 +1474,8 @@ the middle leaves the request `running` for the next writer to start over (a
   incidents and weather alerts stored without any, as after a model outage; the
   last 30 days unless `-since` says otherwise. Weather alerts in effect go first;
   an incident still in the feed is left to its poller. It writes in place
-  (`store.FillEnhancement`): no revision, no new timestamps. It gives up after
-  five failures in a row.
+  (`store.FillEnhancement`): no revision, no new timestamps. It gives up when the model
+  leaves five calls in a row unanswered; a bad answer only fails its own event.
 
 ## Performance & Monitoring
 

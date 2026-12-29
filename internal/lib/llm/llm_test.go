@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/aws/smithy-go"
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,4 +178,25 @@ func TestOpenAISendsAStrictSchema(t *testing.T) {
 	assert.Equal(t, "answer", js["name"])
 	assert.Equal(t, true, js["strict"])
 	assert.Len(t, body["messages"], 1, "no system prompt was given")
+}
+
+func TestUnavailable(t *testing.T) {
+	api := func(code string) error {
+		return fmt.Errorf("enhancer: %w", &smithy.OperationError{Err: &smithy.GenericAPIError{Code: code}})
+	}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"timeout":     {fmt.Errorf("x: %w", context.DeadlineExceeded), true},
+		"denied":      {api("AccessDeniedException"), true},
+		"throttled":   {api("ThrottlingException"), true},
+		"no network":  {&smithy.OperationError{Err: errors.New("dial")}, true},
+		"bad request": {api("ValidationException"), false},
+		"bad answer":  {errors.New("cut off"), false},
+	} {
+		if got := Unavailable(c.err); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
 }

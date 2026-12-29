@@ -14,14 +14,17 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/jobs"
+	"github.com/sierragridteam/sierra-data/internal/lib/llm"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
 
 const (
 	// enhanceMissingWindow is how far back the job looks when not told.
 	enhanceMissingWindow = 30 * 24 * time.Hour
-	// enhanceMissingGiveUp is how many failures in a row end the job: the
-	// model is refusing or down, and the rest would fail too.
+	// enhanceMissingGiveUp is how many calls in a row the model may leave
+	// unanswered (llm.Unavailable) before the job ends: the rest would fail
+	// too. A bad answer about one event does not count, or a few such events
+	// would end every run before it reached the older ones.
 	enhanceMissingGiveUp = 5
 )
 
@@ -81,7 +84,9 @@ func (e *EnhanceMissing) run(ctx context.Context, p jobs.Params, report func(job
 		case err != nil:
 			logging.Warnw(ctx, "enhance-missing: event failed", "event", ev.GetId(), "error", err)
 			outcome = jobs.Failed
-			failures++
+			if llm.Unavailable(err) {
+				failures++
+			}
 		case filled:
 			outcome, failures = jobs.Done, 0
 		}
@@ -89,7 +94,7 @@ func (e *EnhanceMissing) run(ctx context.Context, p jobs.Params, report func(job
 			return rerr
 		}
 		if failures >= enhanceMissingGiveUp {
-			return fmt.Errorf("gave up after %d failures in a row, the last: %w", failures, err)
+			return fmt.Errorf("gave up: the model did not answer %d times in a row, the last: %w", failures, err)
 		}
 	}
 	return nil
@@ -118,9 +123,6 @@ func (e *EnhanceMissing) find(ctx context.Context, since time.Time) (todo, curre
 		}
 		for _, ev := range page {
 			weather := ev.GetLayer() == gridv1.Layer_WEATHER_ALERT
-			if weather && inEffect(ev) {
-				current = append(current, ev)
-			}
 			if ev.GetEnhancement() != nil || (!weather && (ev.GetProvenance().GetSourceId() != "chp" || inEffect(ev))) {
 				continue
 			}
@@ -130,6 +132,12 @@ func (e *EnhanceMissing) find(ctx context.Context, since time.Time) (todo, curre
 			break
 		}
 		q.PageToken = next
+	}
+	if e.Weather != nil { // however old: they are only compared with
+		current, err = e.Store.EventsBySourceAndStatus(ctx, "nws", gridv1.EventStatus_ACTIVE, gridv1.EventStatus_SCHEDULED)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	slices.SortStableFunc(todo, func(a, b *gridv1.Event) int {
 		if x, y := inEffect(a), inEffect(b); x != y {
@@ -170,7 +178,11 @@ func (e *EnhanceMissing) enhance(ctx context.Context, id string, current []*grid
 			return false, err
 		}
 		return e.Store.FillEnhancement(ctx, id, revision, func(stored *gridv1.Event) {
-			stored.Summary, stored.Subhead, stored.Enhancement = ev.GetSummary(), ev.GetSubhead(), ev.GetEnhancement()
+			stored.Summary, stored.Enhancement = ev.GetSummary(), ev.GetEnhancement()
+			// Otherwise it is the poller's, which may have changed it since.
+			if store.EnhancementWrote(ev, "subhead") {
+				stored.Subhead = ev.GetSubhead()
+			}
 		})
 	}
 
@@ -179,7 +191,7 @@ func (e *EnhanceMissing) enhance(ctx context.Context, id string, current []*grid
 	}
 	in := storedIncident(ev)
 	if in == nil {
-		return false, nil // no location, or no text to work from
+		return false, nil // no location
 	}
 	if err := e.Roads.EnhanceStoredIncident(ctx, in); err != nil {
 		return false, err
@@ -201,8 +213,12 @@ func (e *EnhanceMissing) enhance(ctx context.Context, id string, current []*grid
 // text, the incident it came from (the inverse of buildEvent).
 func storedIncident(ev *gridv1.Event) *api.Incident {
 	at := ev.GetGeometry().GetCentroid()
-	if at == nil || ev.GetDescription() == "" {
+	if at == nil {
 		return nil
+	}
+	text := ev.GetDescription()
+	if text == "" { // buildEvent drops a text equal to the headline
+		text = ev.GetHeadline()
 	}
 	return &api.Incident{
 		Id:                  ev.GetId(),
@@ -210,7 +226,7 @@ func storedIncident(ev *gridv1.Event) *api.Incident {
 		Location:            &api.Coordinates{Latitude: at.GetLat(), Longitude: at.GetLng()},
 		LocationDescription: ev.GetAreaLabel(),
 		Description:         ev.GetHeadline(),
-		OriginalText:        ev.GetDescription(),
+		OriginalText:        text,
 		LastUpdated:         timestamppb.New(ev.GetObservedAt().AsTime()),
 	}
 }
