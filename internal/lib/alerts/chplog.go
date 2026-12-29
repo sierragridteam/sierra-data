@@ -131,8 +131,12 @@ func chainStatusFor(sent, status string) string {
 	if status == "none" || !strings.HasPrefix(sent, "CHP Incident ") || chainControlRE.MatchString(sent) {
 		return status
 	}
-	if chainWordRE.MatchString(sent) && chainOrderRE.MatchString(sent) {
-		return status
+	// An order names the chains and the drivers in one entry: "NO VEH BEING TOWED"
+	// elsewhere in the log is not about chains.
+	for line := range strings.Lines(sent) {
+		if chainWordRE.MatchString(line) && chainOrderRE.MatchString(line) {
+			return status
+		}
 	}
 	if chainWordRE.MatchString(chainDeviceRE.ReplaceAllString(sent, " ")) {
 		return status

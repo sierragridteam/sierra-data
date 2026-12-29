@@ -137,4 +137,8 @@ func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
 			t.Errorf("%q: %s, want %s", entry, got, want)
 		}
 	}
+	log := "CHP Incident 1\nDec 21 2026 6:25AM: NO VEH BEING TOWED AWAY\nDec 21 2026 7:43AM: CHAINED VEHS ALSO GETTING STUCK"
+	if got := chainStatusFor(log, "active_unspecified"); got != "none" {
+		t.Errorf("an order was put together from two entries: %s", got)
+	}
 }
