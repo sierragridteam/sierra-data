@@ -618,7 +618,10 @@ survives as a legacy alias):
   that hangs delays the feed once and not once per alert.
 - **Before changing the model, compare it on real alerts**: `make test-llm
   PROVIDER=bedrock MODELS=a,b OUT=probe.md` runs the server's own enhancers and
-  replays published alerts beside the answers the Grid published. Read the
+  replays published alerts beside the answers the Grid published. It also
+  scores labelled real reports (`cmd/test-llm/cases.json`: closures, chain
+  controls, reopened roads, paired weather alerts): no **WRONG** road or chain
+  status is the bar. Run it after a prompt change too. Read the
   prose for facts the source does not state; that is how DeepSeek's smaller
   model failed in 2026-10 (`docs/design/lunaroute-compatibility.md` §6b).
 - Incident answers are cached 24 hours by content hash (`internal/services`).
@@ -1501,7 +1504,7 @@ control API, the remap and the rehearsal (`make rehearse-bluegreen`):
 **Alert Processing Pipeline**:
 1. **Content Hashing**: Generate hash of raw alert content for caching
 2. **Cache Check**: Check 24-hour cache to avoid duplicate model calls
-3. **AI Analysis**: If cache miss, send to the model for enhancement and status determination
+3. **AI Analysis**: If cache miss, send to the model for enhancement and status determination. A CHP log is first put in time order, newest last, and patrol call signs are replaced (`readableCHPLog`): models misread newest-first logs and took unit `44-R1` for chain level R1. After the call, a chain control the log never mentions is dropped (`chainStatusFor`: they took a truck's own chains for one) and impact is made to agree with road status (`impactFor`)
 4. **Response Processing**: Parse the structured response into API-ready format
 5. **Cache Storage**: Store enhanced result with 24-hour TTL
 

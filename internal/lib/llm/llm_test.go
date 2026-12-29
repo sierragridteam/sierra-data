@@ -75,6 +75,31 @@ func TestBedrockSendsTheSystemPrompt(t *testing.T) {
 	assert.Equal(t, []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: "Be brief."}}, f.in.System)
 }
 
+// Current Claude models answer 400 to a temperature, and think at length unless
+// told not to.
+func TestBedrockAsksClaudeForLowEffortAndNoTemperature(t *testing.T) {
+	f := &fakeConverse{out: message(types.StopReasonEndTurn, &types.ContentBlockMemberText{Value: `{}`})}
+	for model, claude := range map[string]bool{
+		"global.anthropic.claude-haiku-5-5": true,
+		"anthropic.claude-haiku-5-5":        true,
+		"deepseek.v3.2":                     false,
+	} {
+		req := testReq
+		req.Model = model
+		_, err := Bedrock{Client: f}.CompleteJSON(context.Background(), req)
+		require.NoError(t, err)
+		if !claude {
+			assert.InDelta(t, 0.1, aws.ToFloat32(f.in.InferenceConfig.Temperature), 1e-6, model)
+			assert.Nil(t, f.in.AdditionalModelRequestFields, model)
+			continue
+		}
+		assert.Nil(t, f.in.InferenceConfig.Temperature, model)
+		sent, err := f.in.AdditionalModelRequestFields.MarshalSmithyDocument()
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"output_config":{"effort":"low"}}`, string(sent), model)
+	}
+}
+
 // The callers stop a pass on a timeout, so a model that hangs has to come back
 // through the real SDK client as context.DeadlineExceeded.
 func TestBedrockTimeoutIsADeadlineExceeded(t *testing.T) {

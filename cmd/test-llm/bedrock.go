@@ -27,6 +27,7 @@ type bedrockProbe struct {
 	grid    string    // base URL whose /api/v1/history is replayed
 	from    time.Time // start of the replayed window
 	replay  int       // how many of each kind to replay
+	cases   bool      // also run and score the labelled cases
 }
 
 func runBedrock(region string, models []string, runs int, b bedrockProbe) (*report, error) {
@@ -99,6 +100,9 @@ func (b bedrockProbe) model(r *report, model string, runs int, incidents, weathe
 		}
 	}
 
+	if b.cases {
+		b.runCases(r, model)
+	}
 	b.replayAll(r, model, "Replayed incidents", incidents, llm.JSONRequest{
 		System: alerts.SystemPrompt, SchemaName: alerts.AlertEnhancementSchemaName, Schema: alerts.AlertEnhancementSchema, MaxTokens: 3000,
 	}, []string{"impact", "road_status", "chain_status"})

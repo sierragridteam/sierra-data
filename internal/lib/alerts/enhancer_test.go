@@ -201,6 +201,17 @@ func TestSystemPromptCarriesGroundingAndImpactRules(t *testing.T) {
 		"1039 MERCED", // the dispatch-centre trap that produced the bug
 		"Impact Rating",
 		"every through lane is open",
+		"the LAST entry is the newest",
+		"STAYS blocked until a later entry",
+		"NOT Ebbetts Pass",
+		"NEG 1125 = NOT blocking",
+		"1022 = CANCELLED",
+		"A sheriff is law enforcement",
+		"across BOTH lanes",
+		"blocks that lane, even if it is small",
+		"is not in it → \"open\"",
+		"Never expand it by guessing",
+		"never \"open\"; restriction_details",
 	} {
 		if !strings.Contains(SystemPrompt, want) {
 			t.Errorf("SystemPrompt is missing %q", want)

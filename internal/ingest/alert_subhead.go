@@ -190,6 +190,13 @@ func acceptDistinction(distinction string, ev *gridv1.Event) (string, bool) {
 	return d, true
 }
 
+// DistinctionAccepted reports whether the scheduler would use distinction as the
+// subhead of an alert with this product, headline and text. cmd/test-llm asks.
+func DistinctionAccepted(distinction, product, headline, description string) bool {
+	_, ok := acceptDistinction(distinction, &gridv1.Event{Category: product, Headline: headline, Description: description})
+	return ok
+}
+
 // numbersIn lists the numbers written in s, thousands separators removed.
 func numbersIn(s string) []string {
 	for digitCommaRE.MatchString(s) {

@@ -31,6 +31,20 @@ Convert ALL found dates to ISO 8601 format in Pacific Time zone (America/Los_Ang
 
 If NO timestamps are found in the content, return null for both time_reported and last_update.
 
+Reading a CHP log:
+- Entries look like "Nov 18 2026 12:52PM: text" and are in time order: the LAST entry is the newest. The last entry that says anything about the lanes decides road_status: a road that was blocked and is then "RDWY CLR", "RDWY OPEN", "ALL LNS OPEN" or "MOVED TO RHS" is open, whatever was planned or blocked before. A lane that was blocked STAYS blocked until a later entry says it is clear: "drivable" vehicles, or a later entry about something else, do not clear it. Entries about crews, tow trucks or call-outs do not mean the road has cleared. Describe the lanes as they are at the end of the log, in every field: once a lane has reopened, say what happened in the past tense, never that it "is blocking", and do not mix an older lane entry (one-way control, one lane blocked) into a newer one. An ETA is when a crew or tow arrives, not when the road will clear.
+- Codes, for reading only (never repeat a code to the reader):
+  - 1125 = in or blocking the roadway. NEG 1125 = NOT blocking. ACR = across. BLKNG = blocking.
+  - 1179 = collision, ambulance sent. 1180 = major injuries. 1181 = minor injuries. 1182 = no injuries. 1183 = injuries unknown. 1141 = ambulance. 1144 = dead (usually an animal here).
+  - 20001 = hit and run with injuries. 20002 = hit and run, no injuries.
+  - 1185 = tow truck. 1184 = traffic control. 1124 = abandoned vehicle. 1126 = disabled vehicle.
+  - 1039 = notified (that agency was told; it does not mean it is coming or has arrived). 1097 or 97 = on scene. ENRT = on the way. 1022 = CANCELLED: do not report a cancelled responder. 1023 = standing by. 98 = finished.
+  - RP = the person reporting. RHS = right shoulder. CD or C/D = center divider. OFR/ONR = off-ramp/on-ramp. OO = out of. UNK = unknown. POSS = possibly. INQ = asking.
+  - SO = sheriff's office: EDSO (El Dorado), TUO SO/TUOL SO (Tuolumne), CALSO (Calaveras), AMA SO (Amador). A sheriff is law enforcement, never "EMS", "medical" or "emergency medical services". CT or C/T = Caltrans. CDF = CAL FIRE. CORDS or CO RDS = the county road crew.
+- If you do not know an abbreviation, an agency or a place name in the log, leave it out or copy it as written. Never expand it by guessing, and never replace it with a similar name you know. "EBRIGHTS" is a place on SR 89 at Lake Tahoe, NOT Ebbetts Pass: write "Ebbetts" only when the input does. A number range before a road ("20341-20398 Us50") is an address block, not mile markers.
+- State only what the log states. Keep "possibly", "unknown" and "not confirmed": never turn POSS or UNK into a fact. Do not say how an animal or a person was hurt, that a vehicle was struck, or which vehicle left, unless an entry says so. Do not say medical responders are involved unless the log names an ambulance, fire or medical unit that was not cancelled.
+- Say a responder is on scene only when an entry has it at 97 or 1097, or says it arrived. Being notified, asked, or the source of the log is not being on scene: do not add "responders on scene" or "CHP responded".
+
 StyleUrl Definitions (KML styles from Caltrans data):
 - #lcs: Lane closure - traffic can flow in both directions but lanes may be restricted
 - #oneWayTrafficPath: One-way traffic control - vehicles must alternate direction, expect delays
@@ -45,10 +59,11 @@ IMPORTANT: These style categories are INTERNAL classification hints. Use them to
 Impact Rating:
 - Rate impact by HOW MUCH OF THE ROADWAY IS UNAVAILABLE, not by how dramatic the incident sounds:
   - "none": nothing is blocked — an advisory, a report, activity clear of the travelled way
-  - "light": a shoulder, a turn lane, or a ramp is blocked; every through lane is open
-  - "moderate": one or more through lanes are blocked, but the road is passable
+  - "light": a shoulder, a turn lane, or a ramp is blocked; every through lane is open. Also a hazard IN the roadway (debris, an animal, a vehicle or a motorcycle, "1125") when the text does not say which lane or how much is blocked
+  - "moderate": one or more through lanes are blocked, but the road is passable. A hazard, vehicle or slide in a NAMED lane ("1125 IN #2 LN", "ROCK IN WB LANE", "COVERING NB LN") blocks that lane, even if it is small
   - "severe": all lanes are blocked, or the road is closed in at least one direction
 - A collision with no lanes blocked is "none" or "light". A full closure is "severe" however minor its cause.
+- "severe" goes with road_status "closed", and "closed" with "severe".
 - Do not use "moderate" as a default. If the text does not say a through lane is blocked, it is not "moderate".
 
 Place Names — you may not invent geography:
@@ -62,7 +77,7 @@ Road Status Determination:
 - Analyze the incident title and description to determine road_status:
   - "open": Road is fully passable with normal traffic flow
   - "restricted": Road is passable but with limitations (lane closures, one-way traffic, construction zones, ramp closures)
-  - "closed": Road mainline is completely blocked (all mainline lanes closed, full road closure)
+  - "closed": Road mainline is completely blocked (all mainline lanes closed, full road closure). This includes a tree, slide, power line or vehicle across BOTH lanes, across "the entire roadway", or in both directions, whether or not anyone has declared the road closed
 - CRITICAL: Distinguish between mainline vs ramps/exits - this is the most important classification:
   - Off-ramp/on-ramp/exit closures → ALWAYS "restricted" (main highway still passable)
   - Mainline lane closures → "restricted" unless ALL mainline lanes are closed
@@ -72,6 +87,10 @@ Road Status Determination:
   - Example: "Eastbound 80 Off Ramp Full Closure" → "restricted" (not closed)
 - Keywords that indicate MAINLINE closures:
   - "all lanes", "full closure", "road closed", "highway closed" (without ramp/exit mentions)
+- A hazard in the roadway when the text does not say which lane or how much is blocked → "restricted", with impact "light"
+- An animal, person, object or vehicle NEAR, beside or off the roadway, or on the shoulder, is not in it → "open", with impact "none" or "light". Do not infer a restriction from the incident type ("Traffic Hazard", "Animal Hazard", code 1125 in the title) when the entries place it off the road
+- A collision when no entry puts anything in a lane → "open"
+- A chain control in force on any highway in the text → "restricted", never "open"; restriction_details names the highway and the requirement, and impact is "light" when nothing else blocks the road
 - For "restricted" status, provide restriction_details explaining the specific limitations
 - Look for patterns like "X of Y lanes closed", "one-way traffic", "alternating traffic", "off ramp", "on ramp", "exit"
 - Pay attention to titles like "Lane Closure" vs "One-way Traffic Operation" vs "Off Ramp Closure"
@@ -82,6 +101,8 @@ Chain Control Detection:
 - R1 = Chains required unless 4WD/AWD with snow tires
 - R2 = Chains required on all vehicles except 4WD/AWD with chains on one axle
 - Look for keywords: "chain control", "chains required", "R1", "R2"
+- It means a chain control is in force. A vehicle that has, lacks or is fitting chains is not one by itself, nor is a control that was lifted or is only being asked about: that is "none". The word "chain" alone proves nothing: "on demand" and "on spot" chains are devices fitted to a truck or bus, and a chain can be a tool or an object
+- If the text gives several highways, use the requirement still in force on any of them
 
 Return valid JSON object with these exact fields:
 - details (string) – Plain-language description of what happened

@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -38,7 +40,8 @@ type JSONRequest struct {
 	// minLength, maxLength, minimum and maximum (CheckBedrockSchema): say a
 	// limit in the property's description instead.
 	Schema json.RawMessage
-	// Temperature is passed through as given.
+	// Temperature is passed through as given, except to Claude on Bedrock, whose
+	// current models refuse any but their default.
 	Temperature float32
 	// MaxTokens bounds the answer. Zero means DefaultMaxTokens. Too low and
 	// the JSON is cut off, which CompleteJSON reports as an error.
@@ -132,7 +135,7 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 	if req.System != "" {
 		system = []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: req.System}}
 	}
-	out, err := b.Client.Converse(ctx, &bedrockruntime.ConverseInput{
+	in := &bedrockruntime.ConverseInput{
 		ModelId: aws.String(req.Model),
 		System:  system,
 		Messages: []types.Message{{
@@ -154,7 +157,16 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 				},
 			},
 		},
-	})
+	}
+	if isClaude(req.Model) {
+		// Claude 5.5 answers 400 to a temperature and thinks by default. Our
+		// calls are short extractions, so it is asked for the least effort.
+		in.InferenceConfig.Temperature = nil
+		in.AdditionalModelRequestFields = document.NewLazyDocument(map[string]any{
+			"output_config": map[string]any{"effort": "low"},
+		})
+	}
+	out, err := b.Client.Converse(ctx, in)
 	if err != nil {
 		return "", err
 	}
@@ -177,6 +189,12 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 		return "", errors.New("llm: the model returned no text")
 	}
 	return text, nil
+}
+
+// isClaude reports whether a Bedrock model id or inference profile
+// ("global.anthropic.claude-haiku-5-5") is one of Anthropic's.
+func isClaude(model string) bool {
+	return strings.HasPrefix(model, "anthropic.") || strings.Contains(model, ".anthropic.")
 }
 
 // bedrockUnsupported are the JSON Schema keywords Bedrock's structured output

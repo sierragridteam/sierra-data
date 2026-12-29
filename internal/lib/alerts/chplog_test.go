@@ -1,0 +1,74 @@
+package alerts
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestReadableCHPLog(t *testing.T) {
+	in := "CHP Incident 261116ST0158 1182-Trfc Collision-No Inj Nov 16 2026 1:10PM Hwy 88 " +
+		"Nov 16 2026 2:22PM [17] VA-C210 VEH OO DITCH, RDWY OPEN // 8678 [Shared] " +
+		"Nov 16 2026 2:00PM [16] 61-3 CT WILL 1184 BOTH LNS, ETA 20-30 MIN " +
+		"Nov 16 2026 1:59PM [15] [Appended, 13:59:15] [4] 44-R1 1185 97 " +
+		"Nov 16 2026 1:59PM [14] [Notification] [CHP]-^US50 - R-2 CONTROLS " +
+		"Information courtesy of CHP Last updated: 11/16/2026 2:30pm"
+	want := strings.Join([]string{
+		"CHP Incident 261116ST0158 1182-Trfc Collision-No Inj Nov 16 2026 1:10PM Hwy 88",
+		"Log, oldest entry first; the LAST line is the newest:",
+		"Nov 16 2026 1:59PM: US50 - R-2 CONTROLS",
+		"Nov 16 2026 1:59PM: (CHP officer) 1185 97",
+		"Nov 16 2026 2:00PM: (CHP officer) CT WILL 1184 BOTH LNS, ETA 20-30 MIN",
+		"Nov 16 2026 2:22PM: (CHP officer) VEH OO DITCH, RDWY OPEN // 8678",
+		"Information courtesy of CHP Last updated: 11/16/2026 2:30pm",
+	}, "\n")
+	if got := readableCHPLog(in); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	for _, same := range []string{
+		"",
+		"CHP Incident 261110MR0342 1125-Traffic Hazard Nov 10 2026 3:01PM Sr4 / Milton Rd Information courtesy of CHP",
+		"Lane closure on SR 4. Sep 11 2025 9:58AM [1] not a CHP log",
+	} {
+		if got := readableCHPLog(same); got != same {
+			t.Errorf("changed %q to %q", same, got)
+		}
+	}
+}
+
+func TestImpactAgreesWithRoadStatus(t *testing.T) {
+	for _, c := range [][3]string{
+		{"closed", "light", "severe"},
+		{"restricted", "severe", "moderate"},
+		{"restricted", "none", "none"},
+		{"open", "moderate", "light"},
+		{"open", "none", "none"},
+		{"open", "unknown", "unknown"},
+	} {
+		if got := impactFor(c[0], c[1]); got != c[2] {
+			t.Errorf("impactFor(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+func TestChainControlMustBeInTheLog(t *testing.T) {
+	const at = " Dec 9 2026 6:48PM [14] "
+	for _, c := range []struct{ log, status, want string }{
+		{"POSS ON DEMAND CHAIN WILL RADIO DRVR TO CHK ON SPOT CHAINS", "active_unspecified", "none"},
+		{"PER AC TOW DRIVER PUTTING CHAINS ON / ON 88", "active_unspecified", "none"},
+		{"NEG CHAINS ON VEH // POSS CHNRUNER", "active_unspecified", "none"},
+		{"13-R2 KRAHN VEH 1611816", "r2", "none"},
+		{"DIDNT PUT CHAINS ON AT CHAIN CONTROL", "active_unspecified", "active_unspecified"},
+		{"CHAINS REQUIRED ON 88", "active_unspecified", "active_unspecified"},
+		{"SR 4 R-2 BIG TREES TO MT REBA", "r2", "r2"},
+		{"TREE DOWN", "none", "none"},
+	} {
+		sent := readableCHPLog("CHP Incident 1 1125-Traffic Hazard" + at + c.log)
+		if got := chainStatusFor(sent, c.status); got != c.want {
+			t.Errorf("chainStatusFor(%q, %q) = %q, want %q", c.log, c.status, got, c.want)
+		}
+	}
+	// Only a CHP log is judged by its words.
+	if got := chainStatusFor("Vehicles must carry chains", "r1"); got != "r1" {
+		t.Errorf("another source's status was changed to %q", got)
+	}
+}

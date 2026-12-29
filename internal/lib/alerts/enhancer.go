@@ -42,7 +42,9 @@ func (a *alertEnhancer) EnhanceAlert(ctx context.Context, raw RawAlert) (Enhance
 		raw.PlaceNames = []string{}
 	}
 	// Create user prompt with raw alert data as JSON
-	rawAlertJSON, _ := json.Marshal(raw)
+	sent := raw
+	sent.Description = readableCHPLog(raw.Description)
+	rawAlertJSON, _ := json.Marshal(sent)
 	userPrompt := fmt.Sprintf(`Parse this traffic incident report and return structured JSON:
 
 Raw Alert: %s
@@ -98,6 +100,8 @@ For the condensed summary, follow the examples provided - do NOT include locatio
 	if !isValidImpact(structured.Impact) {
 		structured.Impact = "unknown"
 	}
+	structured.ChainStatus = chainStatusFor(sent.Description, structured.ChainStatus)
+	structured.Impact = impactFor(structured.RoadStatus, structured.Impact)
 	// Use AI-generated condensed summary (trust the AI to follow instructions)
 	// Only fallback to a simple format if completely missing
 	if structured.CondensedSummary == "" {
