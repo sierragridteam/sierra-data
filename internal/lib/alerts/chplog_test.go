@@ -18,7 +18,7 @@ func TestReadableCHPLog(t *testing.T) {
 		"Nov 16 2026 1:59PM: US50 - R-2 CONTROLS",
 		"Nov 16 2026 1:59PM: (CHP officer) 1185 97",
 		"Nov 16 2026 2:00PM: (CHP officer) CT WILL 1184 BOTH LNS, ETA 20-30 MIN",
-		"Nov 16 2026 2:22PM: (CHP officer) VEH OO DITCH, RDWY OPEN // 8678",
+		"Nov 16 2026 2:22PM: (CHP officer) VEH OO DITCH, RDWY OPEN // 8678" + reopenedNote,
 		"Information courtesy of CHP Last updated: 11/16/2026 2:30pm",
 	}, "\n")
 	if got := readableCHPLog(in); got != want {
@@ -96,5 +96,46 @@ func TestChainControlMustBeInTheLog(t *testing.T) {
 	// Only a CHP log is judged by its words.
 	if got := chainStatusFor("Vehicles must carry chains", "r1"); got != "r1" {
 		t.Errorf("another source's status was changed to %q", got)
+	}
+}
+
+func TestReopened(t *testing.T) {
+	for _, yes := range []string{
+		"RDWY CLR", "(CHP officer) RDWY OPEN", "RDWY CLEAR // ^50 R2 FREDS TO MEYERS", "EB AND WB OPEN NOW",
+		"1185 HAS VEH / ALL LNS OPEN", "ADV BOTH LANES ARE OPEN", "RDWY CLR/NEG 180", "VEH OFF RD RDWY CLR", "RADWY OPEN",
+	} {
+		if !reopened(yes) {
+			t.Errorf("missed %q", yes)
+		}
+	}
+	for _, no := range []string{
+		"RDWY OPEN 5-10 MIN ETA / CT IS SCRAPING RD NOW/", "RDWY OPEN ON EAST SHOULDER", "START CORDS ONE LN OPEN",
+		"CHP IS WAITING FOR RDWY TO BE CLR", "PLOW WILL TRY TO GET THE RDWY CLR", "SB TRFC STILL BLKD /NB MOVING", "EB LNS OPEN",
+		"NEG RDWY CLR", "UNK IF RDWY CLR", "RDWY CLR TO ELLIS", "GATE IS WIDE OPEN", "OPEN LINE", "NEED TRLR MOVED TO OPEN IT",
+		"RDWY CLR EB / WB STILL BLKD", "RDWY OPEN?",
+	} {
+		if reopened(no) {
+			t.Errorf("wrongly took %q for a reopening", no)
+		}
+	}
+}
+
+func TestRoadIsNotClosedOnceItsLogSaysOpen(t *testing.T) {
+	log := func(entries string) string {
+		return readableCHPLog("CHP Incident 1 CLOSURE Dec 26 2026 2:24PM Us50 " + entries + "Information courtesy of CHP Last updated: x")
+	}
+	held, clear := "Dec 26 2026 3:01PM [12] CT HOLDING TRAFFIC ", "Dec 26 2026 4:38PM [61] RDWY CLR "
+	heldAgain := "Dec 26 2026 5:38PM [70] CT HOLDING TRAFFIC BOTH WAYS "
+	for _, c := range []struct{ name, log, status, chain, want string }{
+		{"reopened", log(clear + held), "closed", "none", "open"},
+		{"reopened, chains", log(clear + held), "closed", "r2", "restricted"},
+		{"held", log(held), "closed", "none", "closed"},
+		{"held again", log(heldAgain + clear + held), "closed", "none", "closed"},
+		{"already restricted", log(clear + held), "restricted", "none", "restricted"},
+		{"not CHP", "Road closed", "closed", "none", "closed"},
+	} {
+		if got := roadStatusFor(c.log, c.status, c.chain); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }

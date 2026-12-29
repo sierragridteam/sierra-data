@@ -40,6 +40,7 @@ Reading a CHP log:
   - 1185 = tow truck. 1184 = traffic control. 1124 = abandoned vehicle. 1126 = disabled vehicle.
   - 1039 = notified (that agency was told; it does not mean it is coming or has arrived). 1097 or 97 = on scene. ENRT = on the way. 1022 = CANCELLED: do not report a cancelled responder. 1023 = standing by. 98 = finished.
   - XRAY = a woman; write "a person". "XRAY IN RDWY" is a person in the roadway, never just a hazard.
+  - "[the road is open again here: ...]" is our note, not the log's: never repeat it. A blockage above it is history; an entry below it is a new event.
   - ETO = estimated time of opening: the road or lane is still closed and may open then. "NEG ETO" or "UNK ETO" = no estimate.
   - RP = the person reporting. RHS = right shoulder. CD or C/D = center divider. OFR/ONR = off-ramp/on-ramp. OO = out of. UNK = unknown. POSS = possibly. INQ = asking.
   - SO = sheriff's office: EDSO (El Dorado), TUO SO/TUOL SO (Tuolumne), CALSO (Calaveras), AMA SO (Amador). A sheriff is law enforcement, never "EMS", "medical" or "emergency medical services". CT or C/T = Caltrans. CDF = CAL FIRE. CORDS or CO RDS = the county road crew.

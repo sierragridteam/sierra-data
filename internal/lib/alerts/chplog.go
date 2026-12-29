@@ -30,6 +30,39 @@ var (
 	startRangeRE = regexp.MustCompile(`^\d{2,3}-\d{1,3} ?(?:FT|FEET|FOOT|INCH|INCHES|MINS?|MINUTES|HRS?|MPH|VEHS|VEHICLES|CARS|PEOPLE|PPL|YDS?|YARDS?|MILES?|MI|LBS|COWS|IN OF|JCT|CLOSED|X)\b`)
 )
 
+// reopenedNote ends an entry that says the whole road is passable again, so that
+// a model does not carry an older blockage past it.
+const reopenedNote = " [the road is open again here: blockages logged above are over]"
+
+var (
+	reopenedRE = regexp.MustCompile(`(?i)\b(?:RDWA?Y|RADWY|ROADWAY) (?:IS |NOW |IS NOW )?(?:CLR|CLEAR|CLEARED|OPEN|REOPENED)\b|\b(?:ALL|BOTH) (?:LNS|LANES) (?:ARE |NOW |ARE NOW )?(?:CLR|CLEAR|OPEN)\b|\b(?:EB|NB) (?:AND|&) (?:WB|SB) (?:ARE |NOW )?OPEN\b`)
+	// What makes it a plan, a question, or only part of the road.
+	notReopenedRE = regexp.MustCompile(`(?i)\b(?:NOT|UNK|IF|WHEN|UNTIL|TILL?|ONCE|BEFORE|WAIT\w*|TRY\w*|ATTEMPT\w*|NEED\w*|WILL|ETA|ETO|SHOULDER|FROM|FRM|THRU|HOLDING|HELD|EXCEPT|BUT|BLKD|BLKG|BLKNG|BLOCKED|BLOCKING|CLOSED|1125)\b|\bNEG (?:RDWA?Y|ROADWAY|ALL|BOTH)\b|\b(?:CLR|CLEAR|OPEN) TO\b|\?`)
+)
+
+// reopened reports whether a log entry says, without conditions, that the whole
+// road is passable. A miss costs little; a false one could hide a closure.
+func reopened(entry string) bool {
+	return reopenedRE.MatchString(entry) && !notReopenedRE.MatchString(entry)
+}
+
+// roadStatusFor corrects a road called closed when the last word of its CHP log,
+// as sent, is that it reopened: "restricted" if a chain control remains, else
+// "open".
+func roadStatusFor(sent, status, chain string) string {
+	log, _, _ := strings.Cut(sent, "\nInformation courtesy of CHP")
+	if status != "closed" || !strings.HasSuffix(log, reopenedNote) {
+		return status
+	}
+	if chain != "none" {
+		return "restricted"
+	}
+	return "open"
+}
+
+// stillBlocked matches what may be blocked beside an open road.
+var stillBlocked = regexp.MustCompile(`(?i)shoulder|ramp|turn|median|divider`)
+
 // readableCHPLog returns a CHP description with its log in time order, or the
 // text unchanged when it holds no log.
 func readableCHPLog(s string) string {
@@ -70,6 +103,9 @@ func readableCHPLog(s string) string {
 			}
 			return "(CHP officer)"
 		})
+		if reopened(text) {
+			text += reopenedNote
+		}
 		entries = append(entries, entry{when, stamp + ": " + text})
 	}
 	// Reversed first, so entries of one minute keep their order.
@@ -93,7 +129,7 @@ var (
 	chainControlRE = regexp.MustCompile(`(?i)\bchains?[- ]*(?:controls?|ctrl|cntrl|requirements?|req|reqd|required|mandatory|in effect|are required|is required)\b|\bCHAINS-|\bR[- ]?[123]S?\b`)
 	// chainDeviceRE matches chains that are only an object: a tool, a truck's own
 	// device, or a set being fitted or missing.
-	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b`)
+	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b|\bchained (?:vehs?|vehicles|cars|trucks)\b`)
 	// chainOrderRE matches chains asked of drivers, however it is put.
 	chainOrderRE = regexp.MustCompile(`(?i)\b(?:all|no) (?:vehs?|vehicles|cars|trucks)\b|\bmust\b|\brequir|\bturn(?:ing|ed)? (?:around|back)\b`)
 	chainWordRE  = regexp.MustCompile(`(?i)\b(?:chain|chns?\b)`)
