@@ -41,7 +41,7 @@ const reopenedNote = " [the road is open again here: blockages logged above are 
 // "UNABLE TO GET RDWY CLR") gets no note, which costs little.
 var reopenedRE = regexp.MustCompile(`^(?:\(CHP officer\)[- ]*)?(?:(?:SRCC )?ADV |VEH OFF RD |VEH OO DITCH, |1185 HAS VEH / |1181 / )?` +
 	`(?:(?:RDWA?Y|RADWY|ROADWAY) (?:IS |NOW |IS NOW )?(?:CLR|CLEAR|OPEN)|(?:ALL|BOTH) (?:LNS|LANES) (?:ARE |NOW |ARE NOW )?(?:CLR|CLEAR|OPEN)|(?:EB AND WB|WB AND EB|NB AND SB|SB AND NB) (?:ARE )?OPEN)(?: NOW)?` +
-	`(?: ?[-/]+ ?(?:98|NEG 180|1022 SIG ALERT|\d{4}|\^?\d{2,3} R-?[123] [A-Z ]+ TO [A-Z ]+))?\.?$`)
+	`(?: ?[-/]+ ?(?:98|NEG 180|1022 SIG ALERT|\^?\d{2,3} R-?[123] [A-Z]+ TO [A-Z]+))?\.?$`)
 
 // readableCHPLog returns a CHP description with its log in time order, or the
 // text unchanged when it holds no log.
@@ -118,7 +118,7 @@ var (
 	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b|\bchained (?:vehs?|vehicles|cars|trucks) (?:are |also |still |getting )*(?:stuck|spinning|spun|sliding)\b`)
 	// chainOrderRE matches chains asked of drivers, however it is put.
 	chainOrderRE = regexp.MustCompile(`(?i)\b(?:all|no) (?:vehs?|vehicles|cars|trucks)\b|\bmust\b|\brequir|\bturn(?:ing|ed)? (?:around|back)\b`)
-	chainWordRE  = regexp.MustCompile(`(?i)\b(?:chain|chns?\b)`)
+	chainWordRE  = regexp.MustCompile(`(?i)\b(?:un)?(?:chain|chns?\b)`)
 )
 
 // chainStatusFor drops a chain control a CHP log says nothing of: no level, and

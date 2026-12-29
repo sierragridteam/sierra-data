@@ -18,7 +18,7 @@ func TestReadableCHPLog(t *testing.T) {
 		"Nov 16 2026 1:59PM: US50 - R-2 CONTROLS",
 		"Nov 16 2026 1:59PM: (CHP officer) 1185 97",
 		"Nov 16 2026 2:00PM: (CHP officer) CT WILL 1184 BOTH LNS, ETA 20-30 MIN",
-		"Nov 16 2026 2:22PM: (CHP officer) VEH OO DITCH, RDWY OPEN // 8678" + reopenedNote,
+		"Nov 16 2026 2:22PM: (CHP officer) VEH OO DITCH, RDWY OPEN // 8678",
 		"Information courtesy of CHP Last updated: 11/16/2026 2:30pm",
 	}, "\n")
 	if got := readableCHPLog(in); got != want {
@@ -116,6 +116,7 @@ func TestOnlyAPlainReopeningGetsTheNote(t *testing.T) {
 		"EST RDWY OPEN 1900", "RDWY OPEN IN 30 MINS", "EB AND WB OPEN AT 1900", "RDWY OPEN 5-10 MIN ETA", "RDWY OPEN ON EAST SHOULDER",
 		"UNABLE TO GET RDWY CLR", "CANT GET RDWY CLR", "NEGATIVE RDWY CLR", "NEG RDWY CLR", "UNK IF RDWY CLR", "RDWY OPEN?", "RDWY CLR TO ELLIS",
 		"RDWY CLR // CT STOPPING TRFC AGAIN", "RDWY OPEN FOR EMERGENCY VEHS ONLY", "OPEN LINE", "EB LNS OPEN",
+		"RDWY OPEN / 1900", "RDWY CLR / 1125", "RDWY OPEN // 1184", "RDWY CLR // 50 R2 FREDS TO MEYERS WB STILL CLOSED",
 	} {
 		if noted("Dec 26 2026 4:38PM [61] " + no) {
 			t.Errorf("wrongly took %q for a reopening", no)
@@ -129,6 +130,7 @@ func TestOnlyAPlainReopeningGetsTheNote(t *testing.T) {
 func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
 	for entry, want := range map[string]string{
 		"CHAINED VEHS ALSO GETTING STUCK": "none", "CHAINED VEHS ONLY": "r2",
+		"CT TURNING AROUND UNCHAINED VEHS": "r2", "UNCHAINED VEHS MUST TURN AROUND": "r2",
 		"ONLY CHAINED VEHICLES ALLOWED PAST MEYERS": "r2", "CT ONLY LETTING CHAINED VEHS THRU": "r2",
 	} {
 		if got := chainStatusFor("CHP Incident 1 "+entry, "r2"); got != want {
