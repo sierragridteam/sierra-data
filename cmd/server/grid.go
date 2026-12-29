@@ -139,7 +139,10 @@ func prepareGrid(ctx context.Context, appConfig *config.Config) (*gridApp, error
 		if err != nil {
 			return nil, fmt.Errorf("invalid ai configuration: %w", err)
 		}
-		alertEnhancer = alerts.NewAlertEnhancer(ai, a.model, appConfig.AI.Timeout)
+		// Twice the weather limit: a road alert that times out can leave a closed
+		// road reading open, and Bedrock may take ~90s to compile a new schema.
+		// The refresh around these calls has 5 minutes.
+		alertEnhancer = alerts.NewAlertEnhancer(ai, a.model, 2*appConfig.AI.Timeout)
 		if appConfig.Grid.Enhancement.Enabled {
 			a.nwsEnhancer = ingest.NewNWSEnhancer(ai, a.model, appConfig.AI.Timeout)
 		}

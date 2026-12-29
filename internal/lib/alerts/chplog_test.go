@@ -82,6 +82,9 @@ func TestChainControlMustBeInTheLog(t *testing.T) {
 		{"CHAIN RESTRICTIONS ON SR4 ABOVE ARNOLD", "active_unspecified", "active_unspecified"},
 		{"CHAINS NOW REQUIRED ON 108", "active_unspecified", "active_unspecified"},
 		{"CHAINS OR 4X4 ONLY PAST DORRINGTON", "active_unspecified", "active_unspecified"},
+		{"NO VEHS WITHOUT CHAINS PAST CAMP CONNELL", "active_unspecified", "active_unspecified"},
+		{"CT REQUIRING ALL VEHS TO PUT CHAINS ON", "active_unspecified", "active_unspecified"},
+		{"CT TURNING AROUND VEHS W/O CHAINS", "active_unspecified", "active_unspecified"},
 		{"CHAIN CONTOLS UP", "active_unspecified", "active_unspecified"},
 		{"R 2 ON SR108", "r2", "r2"},
 	} {

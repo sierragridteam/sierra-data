@@ -27,7 +27,7 @@ var (
 	// What only looks like a unit: a highway with its chain level ("88-R2"), and
 	// a range or junction that opens an entry ("20-30 FT TREE", "49-88 JCT").
 	hwyLevelRE   = regexp.MustCompile(`^(?:12|26|49|50|80|88|89|99|108|120|395)-R[123]$`)
-	startRangeRE = regexp.MustCompile(`^\d{2,3}-\d{1,3} ?(?:FT|FEET|FOOT|INCH|INCHES|MINS?|MINUTES|HRS?|MPH|VEHS|VEHICLES|CARS|PEOPLE|PPL|YDS?|YARDS?|MILES?|MI|LBS|JCT|X)\b`)
+	startRangeRE = regexp.MustCompile(`^\d{2,3}-\d{1,3} ?(?:FT|FEET|FOOT|INCH|INCHES|MINS?|MINUTES|HRS?|MPH|VEHS|VEHICLES|CARS|PEOPLE|PPL|YDS?|YARDS?|MILES?|MI|LBS|COWS|IN OF|JCT|CLOSED|X)\b`)
 )
 
 // readableCHPLog returns a CHP description with its log in time order, or the
@@ -94,7 +94,9 @@ var (
 	// chainDeviceRE matches chains that are only an object: a tool, a truck's own
 	// device, or a set being fitted or missing.
 	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b`)
-	chainWordRE   = regexp.MustCompile(`(?i)\b(?:chain|chns?\b)`)
+	// chainOrderRE matches chains asked of drivers, however it is put.
+	chainOrderRE = regexp.MustCompile(`(?i)\b(?:all|no) (?:vehs?|vehicles|cars|trucks)\b|\bmust\b|\brequir|\bturn(?:ing|ed)? (?:around|back)\b`)
+	chainWordRE  = regexp.MustCompile(`(?i)\b(?:chain|chns?\b)`)
 )
 
 // chainStatusFor drops a chain control a CHP log says nothing of: no level, and
@@ -105,6 +107,9 @@ var (
 // "13-R2" is not a level.
 func chainStatusFor(sent, status string) string {
 	if status == "none" || !strings.HasPrefix(sent, "CHP Incident ") || chainControlRE.MatchString(sent) {
+		return status
+	}
+	if chainWordRE.MatchString(sent) && chainOrderRE.MatchString(sent) {
 		return status
 	}
 	if chainWordRE.MatchString(chainDeviceRE.ReplaceAllString(sent, " ")) {

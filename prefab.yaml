@@ -74,7 +74,7 @@ google_routes:
 ai:
   model: "deepseek.v3.2"     # must support structured output on Converse
   region: "us-west-2"
-  # Bounds one call. Bedrock compiles a schema it has not seen for 24h before
+  # Bounds one weather call; CHP and road alerts get twice as long. Bedrock compiles a schema it has not seen for 24h before
   # answering (usually seconds, up to ~90s by its documentation), and a weather
   # alert waits for its call before it is stored, so this is a compromise. A
   # call that times out ends enhancement for that pass.

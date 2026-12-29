@@ -613,7 +613,7 @@ survives as a legacy alias):
   (nullable instead of optional), `additionalProperties: false`, at most 16
   nullable properties. Anything else is a 400 on every call.
 - **The first call with a schema in 24 hours is slow** (Bedrock compiles it:
-  usually seconds, up to ~90 s by its documentation), hence `ai.timeout: 60s`.
+  usually seconds, up to ~90 s by its documentation), hence `ai.timeout: 60s` (doubled for CHP and road alerts).
   A call that times out ends enhancement for that tick or refresh, so a model
   that hangs delays the feed once and not once per alert.
 - **Before changing the model, compare it on real alerts**: `make test-llm
