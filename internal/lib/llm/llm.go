@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/aws/smithy-go"
 	openai "github.com/sashabaranov/go-openai"
 )
 
@@ -189,6 +190,26 @@ func (b Bedrock) CompleteJSON(ctx context.Context, req JSONRequest) (string, err
 		return "", errors.New("llm: the model returned no text")
 	}
 	return text, nil
+}
+
+// Unavailable reports whether err means the model could not be asked at all (a
+// timeout, no permission, throttling, no network), so that the next call would
+// most likely fail too. An answer that was cut off or malformed, or a request
+// the model refused for its content, says nothing about the next one.
+func Unavailable(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		switch api.ErrorCode() {
+		case "ValidationException", "ModelErrorException":
+			return false
+		}
+		return true
+	}
+	var op *smithy.OperationError
+	return errors.As(err, &op)
 }
 
 // isClaude reports whether a Bedrock model id or inference profile

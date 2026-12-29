@@ -1279,3 +1279,55 @@ func writeReading(ctx context.Context, tx *sql.Tx, ev *gridv1.Event, pre *stored
 	}
 	return true, putLite(tx, stored)
 }
+
+// FillEnhancement adds AI text to an event stored without any, in place: apply
+// edits the stored event and sets its enhancement. It is for text that arrives
+// long after the event (jobs, enhance-missing), so it writes no revision and
+// moves no timestamp: the event did not change when the text was written, and
+// its history keeps what was published at the time. For a road incident apply
+// may also set the hashed fields the model derives (headline, severity,
+// impact); the stored hash follows them.
+//
+// It does nothing, and returns false, when the event is gone, is no longer at
+// revision, or has an enhancement by now.
+func (s *Store) FillEnhancement(ctx context.Context, id string, revision uint32, apply func(*gridv1.Event)) (bool, error) {
+	filled := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var blob []byte
+		err := tx.QueryRowContext(ctx, `SELECT proto FROM events WHERE id = $1 AND revision = $2`, id, revision).Scan(&blob)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("store: fill enhancement lookup %s: %w", id, err)
+		}
+		ev := &gridv1.Event{}
+		if err := proto.Unmarshal(blob, ev); err != nil {
+			return fmt.Errorf("store: unmarshal event %s: %w", id, err)
+		}
+		if ev.GetEnhancement() != nil {
+			return nil
+		}
+		apply(ev)
+		if ev.GetEnhancement() == nil {
+			return fmt.Errorf("store: fill enhancement %s: no enhancement was set", id)
+		}
+		if blob, err = proto.Marshal(ev); err != nil {
+			return fmt.Errorf("store: marshal event %s: %w", id, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE events SET proto = $2, severity = $3, content_hash = $4, refreshes = refreshes + 1
+			WHERE id = $1`, id, blob, int32(ev.GetSeverity()), ContentHash(ev)); err != nil {
+			return fmt.Errorf("store: fill enhancement %s: %w", id, err)
+		}
+		if err := putLite(tx, ev); err != nil {
+			return err
+		}
+		if err := putSearch(ctx, tx, []searchRow{newSearchRow(ev, ev.GetRevision(), 0)}, false); err != nil {
+			return err
+		}
+		filled = true
+		return bumpVersion(tx, refreshKey(ev.GetLayer()), 1)
+	})
+	return filled && err == nil, err
+}

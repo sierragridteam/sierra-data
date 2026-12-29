@@ -295,19 +295,7 @@ func (s *RoadsService) enhanceIncident(ctx context.Context, inc *api.Incident, i
 		return
 	}
 
-	raw := alerts.RawAlert{
-		ID:          inc.Id,
-		Title:       inc.Description, // humanized type line, e.g. "Traffic Collision-Injury"
-		Description: in.DescriptionText,
-		Location:    fmt.Sprintf("%s (%.4f, %.4f)", inc.LocationDescription, inc.Location.Latitude, inc.Location.Longitude),
-		StyleUrl:    in.StyleUrl,
-		Timestamp:   time.Now(),
-		// The only geography the model is allowed to name beyond the text
-		// itself. Empty when nothing is near enough, which the prompt reads as
-		// "name no locality" — see nearbyPlaceNames.
-		PlaceNames: s.nearbyPlaceNames(inc.Location.Latitude, inc.Location.Longitude),
-	}
-
+	raw := s.rawIncident(inc, in.DescriptionText, in.StyleUrl, time.Now())
 	enhanced, calledAPI, err := s.enhanceRawAlert(ctx, raw, *apiCalls < maxIncidentEnhancementsPerRefresh, false)
 	if calledAPI {
 		*apiCalls++
@@ -322,6 +310,43 @@ func (s *RoadsService) enhanceIncident(ctx context.Context, inc *api.Incident, i
 		return
 	}
 
+	applyEnhancement(inc, enhanced)
+}
+
+// EnhanceStoredIncident writes AI text onto an incident rebuilt from the grid
+// store: OriginalText is CHP's text and Description the readable type line. For
+// one that is over (the enhance-missing job), so it leaves the live feed's
+// cache, budget and timeout pause alone.
+func (s *RoadsService) EnhanceStoredIncident(ctx context.Context, inc *api.Incident) error {
+	if s.alertEnhancer == nil {
+		return errors.New("AI enhancement is off")
+	}
+	enhanced, err := s.alertEnhancer.EnhanceAlert(ctx, s.rawIncident(inc, inc.OriginalText, "#chp", inc.LastUpdated.AsTime()))
+	if err != nil {
+		return err
+	}
+	applyEnhancement(inc, &enhanced)
+	return nil
+}
+
+// rawIncident is what the model is told about an incident.
+func (s *RoadsService) rawIncident(inc *api.Incident, text, styleURL string, at time.Time) alerts.RawAlert {
+	return alerts.RawAlert{
+		ID:          inc.Id,
+		Title:       inc.Description, // humanized type line, e.g. "Traffic Collision-Injury"
+		Description: text,
+		Location:    fmt.Sprintf("%s (%.4f, %.4f)", inc.LocationDescription, inc.Location.Latitude, inc.Location.Longitude),
+		StyleUrl:    styleURL,
+		Timestamp:   at,
+		// The only geography the model is allowed to name beyond the text
+		// itself. Empty when nothing is near enough, which the prompt reads as
+		// "name no locality" — see nearbyPlaceNames.
+		PlaceNames: s.nearbyPlaceNames(inc.Location.Latitude, inc.Location.Longitude),
+	}
+}
+
+// applyEnhancement puts the model's answer on the incident.
+func applyEnhancement(inc *api.Incident, enhanced *alerts.EnhancedAlert) {
 	if details := strings.TrimSpace(enhanced.StructuredDescription.Details); details != "" {
 		inc.Description = details
 	}

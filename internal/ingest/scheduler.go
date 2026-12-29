@@ -17,6 +17,7 @@ import (
 
 	gridv1 "github.com/sierragridteam/sierra-data/api/grid/v1"
 	"github.com/sierragridteam/sierra-data/internal/config"
+	"github.com/sierragridteam/sierra-data/internal/jobs"
 	"github.com/sierragridteam/sierra-data/internal/pushingest"
 	"github.com/sierragridteam/sierra-data/internal/store"
 )
@@ -122,6 +123,7 @@ type SchedulerConfig struct {
 	MeshMaintenance MeshMaintenance // relay-observation compaction + prune (Interval 0 = off)
 	RoadSampling    RoadSampling    // road segment history (Interval 0 = off)
 	WeatherSampling WeatherSampling // weather location history (Interval 0 = off)
+	Jobs            *jobs.Runner    // requested one-off jobs (nil = off)
 }
 
 // Scheduler drives the ingest pollers: one goroutine per PollerSpec, each
@@ -148,6 +150,7 @@ type Scheduler struct {
 	heardDisputed [2]int64
 	roadSampling  RoadSampling
 	weatherSamp   WeatherSampling
+	jobs          *jobs.Runner
 
 	// Lifecycle (Start/Stop). stopCh asks the loops to exit between ticks;
 	// cancel aborts a tick in progress; wg counts every goroutine Start ran.
@@ -171,6 +174,7 @@ func NewScheduler(st *store.Store, cfg SchedulerConfig) *Scheduler {
 		meshMaint:     cfg.MeshMaintenance,
 		roadSampling:  cfg.RoadSampling,
 		weatherSamp:   cfg.WeatherSampling,
+		jobs:          cfg.Jobs,
 		now:           time.Now,
 		startJitter:   maxStartJitter,
 	}
@@ -199,6 +203,22 @@ func (s *Scheduler) Start(ctx context.Context) {
 	}
 	if s.weatherSamp.Interval > 0 && s.weatherSamp.Sample != nil {
 		goTracked(func() { s.runWeatherSampling(ctx) })
+	}
+	if s.jobs != nil {
+		goTracked(func() {
+			// A job can be long and starts over anyway, so it does not use the
+			// grace Stop gives a tick: it ends as soon as Stop is called.
+			jobCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go func() {
+				select {
+				case <-s.stopping():
+					cancel()
+				case <-jobCtx.Done():
+				}
+			}()
+			s.jobs.Run(jobCtx)
+		})
 	}
 	logging.Infow(ctx, "Ingest scheduler started", "pollers", len(s.pollers),
 		"meshMaintenance", s.meshMaint.Interval > 0)
@@ -1282,13 +1302,7 @@ func (s *Scheduler) maybeEnhance(ctx context.Context, ev *gridv1.Event, polled [
 		return
 	}
 	*budget-- // attempts spend budget, so failures can't loop the API
-	siblings := alertSiblings(polled, ev)
-	var others []NWSSibling
-	for _, sib := range siblings {
-		others = append(others, NWSSibling{Headline: sib.GetHeadline(), Description: sib.GetDescription()})
-	}
-	enh, err := s.enhancer.Enhance(ctx, ev.GetHeadline(), ev.GetDescription(), s.placeNames(ctx, ev), others)
-	if err != nil {
+	if err := enhanceWeatherAlert(ctx, s.store, s.enhancer, s.enhancerModel, s.now(), ev, alertSiblings(polled, ev)); err != nil {
 		if stderrors.Is(err, context.DeadlineExceeded) {
 			// The provider is not answering: the tick's other alerts must not
 			// each wait out the same timeout before they are stored.
@@ -1296,7 +1310,20 @@ func (s *Scheduler) maybeEnhance(ctx context.Context, ev *gridv1.Event, polled [
 		}
 		logging.Warnw(ctx, "Ingest tick: enhancement failed; serving raw alert",
 			"event", ev.GetId(), "error", err)
-		return
+	}
+}
+
+// enhanceWeatherAlert asks the model about ev and puts its answer on ev:
+// summary, subhead when it has siblings, and the enhancement itself. On an
+// error ev is untouched.
+func enhanceWeatherAlert(ctx context.Context, st *store.Store, enhancer NWSEnhancer, model string, now time.Time, ev *gridv1.Event, siblings []*gridv1.Event) error {
+	var others []NWSSibling
+	for _, sib := range siblings {
+		others = append(others, NWSSibling{Headline: sib.GetHeadline(), Description: sib.GetDescription()})
+	}
+	enh, err := enhancer.Enhance(ctx, ev.GetHeadline(), ev.GetDescription(), placeNames(ctx, st, ev), others)
+	if err != nil {
+		return err
 	}
 	ev.Summary = enh.Summary
 	fields := []string{"summary"}
@@ -1306,26 +1333,27 @@ func (s *Scheduler) maybeEnhance(ctx context.Context, ev *gridv1.Event, polled [
 			ev.Subhead = d
 			fields = append(fields, "subhead")
 		} else {
-			logging.Warnw(ctx, "Ingest tick: enhancer's distinction refused; using the alert's zone names",
+			logging.Warnw(ctx, "Enhancer's distinction refused; using the alert's zone names",
 				"event", ev.GetId(), "distinction", enh.Distinction)
 		}
 	}
 	ev.Enhancement = &gridv1.Enhancement{
-		Model:      s.enhancerModel,
-		EnhancedAt: timestamppb.New(s.now()),
+		Model:      model,
+		EnhancedAt: timestamppb.New(now),
 		Fields:     fields,
 		Request:    enh.Request,
 		Response:   enh.Response,
 	}
+	return nil
 }
 
 // placeNames resolves the event's attached place ids to display names — the
 // grounding list the enhancer may localize against (spec §3.1 policy 1).
 // Unknown ids are skipped: the list is grounding, not a requirement.
-func (s *Scheduler) placeNames(ctx context.Context, ev *gridv1.Event) []string {
+func placeNames(ctx context.Context, st *store.Store, ev *gridv1.Event) []string {
 	var names []string
 	for _, id := range ev.GetPlaceIds() {
-		p, err := s.store.GetPlace(ctx, id)
+		p, err := st.GetPlace(ctx, id)
 		if err != nil {
 			continue
 		}

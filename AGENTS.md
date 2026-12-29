@@ -1452,6 +1452,31 @@ control API, the remap and the rehearsal (`make rehearse-bluegreen`):
 `docs/deploy-handoff.md`. The mesh relay keeps the original
 `internal/handoff` standby/quiesce lifecycle on its own store.
 
+## One-off jobs
+
+Work that is too slow, or too rare, for a migration or a poller is a named
+**job** (`internal/jobs`): a backfill, a repair. `sierra-server job` lists them;
+`sierra-server job [-limit N] [-since DATE] NAME` asks for one and prints its
+progress until it ends. That process writes only the request (table `jobs`,
+`store.EnqueueJob`, the one write made without the writer lease). The writer
+looks for requests every 10 s and does the work, one job at a time, so a job may
+use `inTx` like any other write. Against the hosted Grid the command runs as a
+one-off ECS task from the service's own image.
+
+To add one: write a `jobs.Job` and list it in `gridJobs` (`cmd/server/job.go`).
+Its `Run` **must be idempotent**: find what still needs doing, do it, call
+`report` once per item. Running it again does only what is left, and a deploy in
+the middle leaves the request `running` for the next writer to start over (a
+`-limit` counts across those attempts). Return `report`'s error, and stop when
+`ctx` ends.
+
+- `enhance-missing` (`internal/ingest/enhance_missing.go`): AI text for CHP
+  incidents and weather alerts stored without any, as after a model outage; the
+  last 30 days unless `-since` says otherwise. Weather alerts in effect go first;
+  an incident still in the feed is left to its poller. It writes in place
+  (`store.FillEnhancement`): no revision, no new timestamps. It gives up when the model
+  leaves five calls in a row unanswered; a bad answer only fails its own event.
+
 ## Performance & Monitoring
 
 **Response Time Targets**:

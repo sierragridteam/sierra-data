@@ -33,8 +33,12 @@ import (
 // lease). SIGTERM in any state releases the lease, then drains and exits.
 //
 //	sierra-server             # serve reads; campaign for the writer lease at boot
+//	sierra-server job NAME    # ask the writer to run a maintenance job (job.go)
 func main() {
 	flag.Parse()
+	if flag.Arg(0) == "job" {
+		os.Exit(runJobCommand(flag.Args()[1:], os.Stdout))
+	}
 
 	// Initialize structured logging
 	logger := logging.NewProdLogger()

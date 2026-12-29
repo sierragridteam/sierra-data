@@ -26,6 +26,7 @@ import (
 	"github.com/sierragridteam/sierra-data/internal/config"
 	"github.com/sierragridteam/sierra-data/internal/handoff"
 	"github.com/sierragridteam/sierra-data/internal/ingest"
+	"github.com/sierragridteam/sierra-data/internal/jobs"
 	"github.com/sierragridteam/sierra-data/internal/places"
 	"github.com/sierragridteam/sierra-data/internal/pushingest"
 	"github.com/sierragridteam/sierra-data/internal/services"
@@ -522,7 +523,19 @@ func (a *gridApp) startTerm(actx context.Context, lease *store.Lease) (*writerTe
 	// what it remembers is only valid while this process is the writer.
 	meshMaint := meshMaintenanceConfig(appConfig)
 	meshMaint.HeardHealth = pushRegistry.HeardHealth
+	var storedIncidents ingest.StoredIncidentEnhancer
+	if a.model != "" {
+		storedIncidents = a.roadsService
+	}
 	scheduler := ingest.NewScheduler(gridStore, ingest.SchedulerConfig{
+		Jobs: &jobs.Runner{
+			Store: gridStore,
+			Poll:  jobPoll,
+			Jobs: gridJobs(jobDeps{
+				store: gridStore, incidents: roadIncidents, roads: storedIncidents,
+				weather: a.nwsEnhancer, model: a.model,
+			}),
+		},
 		Pollers:         pollers,
 		Tuning:          appConfig.Grid.Sources,
 		Enhancer:        a.nwsEnhancer,
