@@ -35,6 +35,21 @@ func TestReadableCHPLog(t *testing.T) {
 	}
 }
 
+func TestOnlyCallSignsAreReplaced(t *testing.T) {
+	for in, want := range map[string]string{
+		"20-30 FT TREE ACR BOTH LNS":    "20-30 FT TREE ACR BOTH LNS",
+		"49-88 JCT CLOSED":              "49-88 JCT CLOSED",
+		"HWY 88-R2 FROM PEDDLER HILL":   "HWY 88-R2 FROM PEDDLER HILL",
+		"61-3 97":                       "(CHP officer) 97",
+		"61-3 VEH OO DITCH, 44-R1 ENRT": "(CHP officer) VEH OO DITCH, (CHP officer) ENRT",
+	} {
+		got := readableCHPLog("CHP Incident 1 1125-Traffic Hazard Dec 9 2026 6:48PM [14] " + in)
+		if !strings.HasSuffix(got, ": "+want) {
+			t.Errorf("%q became %q, want it to end %q", in, got, want)
+		}
+	}
+}
+
 func TestImpactAgreesWithRoadStatus(t *testing.T) {
 	for _, c := range [][3]string{
 		{"closed", "light", "severe"},
@@ -61,6 +76,14 @@ func TestChainControlMustBeInTheLog(t *testing.T) {
 		{"CHAINS REQUIRED ON 88", "active_unspecified", "active_unspecified"},
 		{"SR 4 R-2 BIG TREES TO MT REBA", "r2", "r2"},
 		{"TREE DOWN", "none", "none"},
+		{"TREE DOWN NEED CHAIN SAW", "active_unspecified", "none"},
+		{"HWY 88-R2 FROM PEDDLER HILL TO KIRKWOOD", "r2", "r2"},
+		{"108-R2 SUGAR PINE TO MI WUK", "r2", "r2"},
+		{"CHAIN RESTRICTIONS ON SR4 ABOVE ARNOLD", "active_unspecified", "active_unspecified"},
+		{"CHAINS NOW REQUIRED ON 108", "active_unspecified", "active_unspecified"},
+		{"CHAINS OR 4X4 ONLY PAST DORRINGTON", "active_unspecified", "active_unspecified"},
+		{"CHAIN CONTOLS UP", "active_unspecified", "active_unspecified"},
+		{"R 2 ON SR108", "r2", "r2"},
 	} {
 		sent := readableCHPLog("CHP Incident 1 1125-Traffic Hazard" + at + c.log)
 		if got := chainStatusFor(sent, c.status); got != c.want {

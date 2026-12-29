@@ -786,6 +786,25 @@ func TestEnhancement_TimeoutPausesTheModel(t *testing.T) {
 	}
 }
 
+// An alert on the route sets the road's status, so a pause must not skip it.
+func TestEnhancement_PauseSparesOnRouteAlerts(t *testing.T) {
+	enhancer := &mockEnhancer{err: context.DeadlineExceeded}
+	s := enhancementTestService(enhancer)
+	for i, c := range []struct {
+		class     routing.AlertClassification
+		wantCalls int
+	}{{routing.OnRoute, 1}, {routing.OnRoute, 2}, {routing.Nearby, 2}} {
+		text := fmt.Sprintf("alert %d", i)
+		_, _ = s.EnhanceAlertWithAI(testCtx(), routing.ClassifiedAlert{
+			UnclassifiedAlert: routing.UnclassifiedAlert{Title: text, Description: text},
+			Classification:    c.class,
+		})
+		if enhancer.calls != c.wantCalls {
+			t.Errorf("%s: model calls = %d, want %d", text, enhancer.calls, c.wantCalls)
+		}
+	}
+}
+
 func TestStripVolatileStamp(t *testing.T) {
 	cases := []struct {
 		name string

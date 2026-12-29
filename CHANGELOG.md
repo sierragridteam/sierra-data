@@ -21,7 +21,7 @@ longer exist: `/api/v1` originally hosted a different hand-built REST surface,
 replaced by a snake_case `/v1` surface on 2026-07-05, which was folded back onto
 the proto-defined `/api/v1` gateway on 2026-07-09.
 
-## 2026-12-28
+## 2026-12-29
 
 ### Changed: AI-written text comes from another model
 

@@ -878,7 +878,11 @@ func (s *RoadsService) EnhanceAlertWithAI(ctx context.Context, classifiedAlert r
 		// below, so they need the same grounding.
 		PlaceNames: s.nearbyPlaceNames(classifiedAlert.Location.Latitude, classifiedAlert.Location.Longitude),
 	}
-	enhanced, _, err := s.enhanceRawAlert(ctx, rawAlert, true)
+	// An alert on the route decides whether the road reads open or closed, so it
+	// is asked for even while the model is paused: skipping it would report a
+	// closed road as open.
+	onRoute := classifiedAlert.Classification == routing.OnRoute
+	enhanced, _, err := s.enhanceRawAlert(ctx, rawAlert, true, onRoute)
 	return enhanced, err
 }
 
@@ -914,8 +918,8 @@ func (s *RoadsService) pauseModel() {
 // calledAPI reports whether a model call was actually made (false on cache
 // hits), letting callers budget API usage. When allowAPICall is false a cache
 // miss returns errEnhancementBudget instead of calling the model, and for
-// modelPause after a timeout it returns errModelPaused.
-func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawAlert, allowAPICall bool) (enhancedAlert *alerts.EnhancedAlert, calledAPI bool, err error) {
+// modelPause after a timeout it returns errModelPaused, unless ignorePause.
+func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawAlert, allowAPICall, ignorePause bool) (enhancedAlert *alerts.EnhancedAlert, calledAPI bool, err error) {
 	// Generate content hash for cache key
 	contentHash := s.contentHasher.HashRawAlert(rawAlert)
 
@@ -930,7 +934,7 @@ func (s *RoadsService) enhanceRawAlert(ctx context.Context, rawAlert alerts.RawA
 	if !allowAPICall {
 		return nil, false, errEnhancementBudget
 	}
-	if s.modelPaused() {
+	if !ignorePause && s.modelPaused() {
 		return nil, false, errModelPaused
 	}
 

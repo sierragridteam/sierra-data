@@ -308,7 +308,7 @@ func (s *RoadsService) enhanceIncident(ctx context.Context, inc *api.Incident, i
 		PlaceNames: s.nearbyPlaceNames(inc.Location.Latitude, inc.Location.Longitude),
 	}
 
-	enhanced, calledAPI, err := s.enhanceRawAlert(ctx, raw, *apiCalls < maxIncidentEnhancementsPerRefresh)
+	enhanced, calledAPI, err := s.enhanceRawAlert(ctx, raw, *apiCalls < maxIncidentEnhancementsPerRefresh, false)
 	if calledAPI {
 		*apiCalls++
 	}

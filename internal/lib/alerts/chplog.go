@@ -24,6 +24,10 @@ var (
 	// only at the start of an entry; elsewhere it can be a range ("20-30 MIN").
 	chpUnitRE      = regexp.MustCompile(`\b(?:[A-Z]\d{2,3}-\d{2,3}[A-Z]?|VA-C\d{3}|\d{2,3}-[MRSTZ]\d{1,3})\b`)
 	chpStartUnitRE = regexp.MustCompile(`^\d{2,3}-\d{1,3}[A-Z]?\b`)
+	// What only looks like a unit: a highway with its chain level ("88-R2"), and
+	// a range or junction that opens an entry ("20-30 FT TREE", "49-88 JCT").
+	hwyLevelRE   = regexp.MustCompile(`^(?:12|26|49|50|80|88|89|99|108|120|395)-R[123]$`)
+	startRangeRE = regexp.MustCompile(`^\d{2,3}-\d{1,3} ?(?:FT|FEET|FOOT|INCH|INCHES|MINS?|MINUTES|HRS?|MPH|VEHS|VEHICLES|CARS|PEOPLE|PPL|YDS?|YARDS?|MILES?|MI|LBS|JCT|X)\b`)
 )
 
 // readableCHPLog returns a CHP description with its log in time order, or the
@@ -57,8 +61,15 @@ func readableCHPLog(s string) string {
 		if m[1] < end {
 			text = strings.Join(strings.Fields(chpNoiseRE.ReplaceAllString(body[m[1]:end], " ")), " ")
 		}
-		text = chpStartUnitRE.ReplaceAllString(text, "(CHP officer)")
-		text = chpUnitRE.ReplaceAllString(text, "(CHP officer)")
+		if !startRangeRE.MatchString(text) {
+			text = chpStartUnitRE.ReplaceAllString(text, "(CHP officer)")
+		}
+		text = chpUnitRE.ReplaceAllStringFunc(text, func(unit string) string {
+			if hwyLevelRE.MatchString(unit) {
+				return unit
+			}
+			return "(CHP officer)"
+		})
 		entries = append(entries, entry{when, stamp + ": " + text})
 	}
 	// Reversed first, so entries of one minute keep their order.
@@ -77,20 +88,29 @@ func readableCHPLog(s string) string {
 	return b.String()
 }
 
-// chainControlRE matches the ways a CHP log speaks of a chain control: by name,
-// as a requirement, or by level.
-var chainControlRE = regexp.MustCompile(`(?i)\bchains?[- ]*(?:controls?|ctrl|cntrl|requirements?|req|reqd|required|mandatory|in effect|are required|is required)\b|\bCHAINS-|\bR-?[123]\b`)
+var (
+	// chainControlRE matches a chain control named, required or given a level.
+	chainControlRE = regexp.MustCompile(`(?i)\bchains?[- ]*(?:controls?|ctrl|cntrl|requirements?|req|reqd|required|mandatory|in effect|are required|is required)\b|\bCHAINS-|\bR[- ]?[123]S?\b`)
+	// chainDeviceRE matches chains that are only an object: a tool, a truck's own
+	// device, or a set being fitted or missing.
+	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b`)
+	chainWordRE   = regexp.MustCompile(`(?i)\b(?:chain|chns?\b)`)
+)
 
-// chainStatusFor drops a chain control a CHP log never mentions. Models take a
-// truck's own chains for one ("DRIVER PUTTING CHAINS ON", "ON SPOT CHAINS"): of
-// 51 published answers with a control, the 7 whose log named none were all
-// wrong. sent is the description as the model saw it, call signs replaced, so
-// the unit "13-R2" is not a level.
+// chainStatusFor drops a chain control a CHP log says nothing of: no level, and
+// no chains but those that are an object. Models take a truck's own chains for a
+// control ("DRIVER PUTTING CHAINS ON", "ON SPOT CHAINS"). Any other wording is
+// left to the model, since a hidden control is worse than a needless one. sent
+// is the description as the model saw it, call signs replaced, so the unit
+// "13-R2" is not a level.
 func chainStatusFor(sent, status string) string {
-	if status != "none" && strings.HasPrefix(sent, "CHP Incident ") && !chainControlRE.MatchString(sent) {
-		return "none"
+	if status == "none" || !strings.HasPrefix(sent, "CHP Incident ") || chainControlRE.MatchString(sent) {
+		return status
 	}
-	return status
+	if chainWordRE.MatchString(chainDeviceRE.ReplaceAllString(sent, " ")) {
+		return status
+	}
+	return "none"
 }
 
 // impactFor makes the impact agree with the road status, as the prompt defines

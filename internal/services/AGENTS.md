@@ -251,7 +251,8 @@ deferred incidents pick up enhancement on a later refresh. Enhancement is
 strictly additive: failures keep the structural fields and heuristic severity.
 After a call that times out, `enhanceRawAlert` does not ask the model again for
 `modelPause` (incidents and road alerts share it), so a model that hangs costs a
-refresh one `ai.timeout` and not one per alert. The model is `ai.model` in prefab.yaml, on
+refresh one `ai.timeout` and not one per alert. An ON_ROUTE road alert is always
+asked for: it sets the road status, and without it a closed road reads open. The model is `ai.model` in prefab.yaml, on
 Amazon Bedrock (root `AGENTS.md`).
 
 Each incident normalizes to the same primitives the other APIs use (shared

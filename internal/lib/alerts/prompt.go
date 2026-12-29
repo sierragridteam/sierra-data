@@ -98,8 +98,8 @@ Road Status Determination:
 Chain Control Detection:
 - Check for chain requirements in the description
 - Return chain_status: "none", "r1", "r2", or "active_unspecified"
-- R1 = Chains required unless 4WD/AWD with snow tires
-- R2 = Chains required on all vehicles except 4WD/AWD with chains on one axle
+- R1 = Chains required on all vehicles except passenger vehicles and light trucks with snow tires on at least two drive wheels
+- R2 = Chains required on all vehicles except 4WD/AWD with snow tires on all four wheels
 - Look for keywords: "chain control", "chains required", "R1", "R2"
 - It means a chain control is in force. A vehicle that has, lacks or is fitting chains is not one by itself, nor is a control that was lifted or is only being asked about: that is "none". The word "chain" alone proves nothing: "on demand" and "on spot" chains are devices fitted to a truck or bus, and a chain can be a tool or an object
 - If the text gives several highways, use the requirement still in force on any of them
