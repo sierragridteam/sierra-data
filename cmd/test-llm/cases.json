@@ -1451,6 +1451,69 @@
         "none"
       ],
       "forbid": []
+    },
+    {
+      "name": "slide cleared, then traffic held both ways",
+      "why": "Three successive states of the road. Only the last, traffic held in both directions, still holds.",
+      "raw": {
+        "id": "chp:261228TK0049",
+        "title": "Mud/Dirt/Rock",
+        "description": "CHP Incident 261228TK0049 SLIDE-Mud/Dirt/Rock Dec 28 2026 10:42AM Us50 / Johnson Pass Rd Dec 28 2026 1:19PM [28] [Appended, 13:20:08] [1] Caltrans is holding traffic in both directions on US50 from Echo Summit to Johnson Pass Rd due to multiple spinouts. ETO is 2:30pm. Dec 28 2026 12:18PM [26] EB AND WB OPEN NOW [Shared] Dec 28 2026 11:27AM [22] 1039 S3 AT OFC FOR B SHIFT [Shared] Dec 28 2026 10:57AM [15] ,100 97 WB BLKD [Shared] Dec 28 2026 10:44AM [4] PER RP - A PLOW TRUCK CAN MOVE IT OO RDWY Dec 28 2026 10:44AM [3] VEHS PASSING AGAINST TRFC Dec 28 2026 10:44AM [2] 1125 ENTIRE WB LN Information courtesy of CHP",
+        "location": "Us50 / Johnson Pass Rd (38.8262, -120.0298)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-28T23:02:22.672761416Z",
+        "place_names": []
+      },
+      "road_status": [
+        "closed"
+      ],
+      "impact": [
+        "severe"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)\\bWB\\b|westbound( \\w+)? (is|are) (now |currently )?(blocked|open)",
+        "(?i)\\bnow open\\b",
+        "(?i)\"lanes_blocked\":\"[^\"]*westbound lane\""
+      ],
+      "require": [
+        "(?i)both directions"
+      ]
+    },
+    {
+      "name": "person in the middle of the roadway",
+      "why": "XRAY is CHP shorthand for a woman.",
+      "raw": {
+        "id": "chp:261228MR0346",
+        "title": "Traffic Hazard",
+        "description": "CHP Incident 261228MR0346 1125-Traffic Hazard Dec 28 2026 2:29PM Sr108 / W Stockton St Dec 28 2026 2:30PM [3] XRAY IN MIDDLE OF RDWY Information courtesy of CHP",
+        "location": "Sr108 / W Stockton St (37.9685, -120.3950)",
+        "style_url": "#chp",
+        "timestamp": "2026-12-28T22:42:22.799061505Z",
+        "place_names": [
+          "Sonora",
+          "Hwy 49",
+          "Columbia"
+        ]
+      },
+      "road_status": [
+        "restricted"
+      ],
+      "impact": [
+        "light",
+        "moderate"
+      ],
+      "chain_status": [
+        "none"
+      ],
+      "forbid": [
+        "(?i)x-?ray"
+      ],
+      "require": [
+        "(?i)\\b(person|pedestrian|woman)\\b"
+      ]
     }
   ],
   "weather": [

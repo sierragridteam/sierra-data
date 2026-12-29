@@ -36,7 +36,8 @@ type incidentCase struct {
 	RoadStatus  []string        `json:"road_status"`
 	Impact      []string        `json:"impact"`
 	ChainStatus []string        `json:"chain_status"`
-	Forbid      []string        `json:"forbid"` // patterns no text field may match
+	Forbid      []string        `json:"forbid"`            // patterns no text field may match
+	Require     []string        `json:"require,omitempty"` // patterns some text field must match
 }
 
 type weatherCase struct {
@@ -77,6 +78,11 @@ func checkIncident(c incidentCase, o alerts.StructuredDescription) []problem {
 	for _, p := range c.Forbid {
 		if m := regexp.MustCompile(p).FindString(string(all)); m != "" {
 			out = append(out, problem{fmt.Sprintf("states %q, which the report does not", m), false})
+		}
+	}
+	for _, p := range c.Require {
+		if !regexp.MustCompile(p).Match(all) {
+			out = append(out, problem{fmt.Sprintf("states nothing like %q", p), false})
 		}
 	}
 	if n := utf8.RuneCountInString(o.CondensedSummary); n == 0 || n > 80 {
