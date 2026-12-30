@@ -92,13 +92,14 @@ func checkIncident(c incidentCase, o alerts.StructuredDescription) []problem {
 }
 
 var (
-	caseNumberRE   = regexp.MustCompile(`\d+(?:\.\d+)?`)
-	caseCommaRE    = regexp.MustCompile(`(\d),(\d{3})`)
-	caseDayRE      = regexp.MustCompile(`(?i)\b(today|tonight|tomorrow|yesterday|this (morning|afternoon|evening|weekend))\b`)
-	caseHedgeRE    = regexp.MustCompile(`(?i)\b(could|may|might|possible|possibly)\b`)
-	caseTravelRE   = regexp.MustCompile(`(?i)\btravel\b`)
-	caseTravelIfRE = regexp.MustCompile(`(?i)travel could be`)
-	caseSentenceRE = regexp.MustCompile(`[.!?]\s+`)
+	caseNumberRE     = regexp.MustCompile(`\d+(?:\.\d+)?`)
+	caseCommaRE      = regexp.MustCompile(`(\d),(\d{3})`)
+	caseDayRE        = regexp.MustCompile(`(?i)\b(today|tonight|tomorrow|yesterday|this (morning|afternoon|evening|weekend))\b`)
+	caseHedgeRE      = regexp.MustCompile(`(?i)\b(could|may|might|possible|possibly)\b`)
+	caseTravelRE     = regexp.MustCompile(`(?i)\btravel\b`)
+	caseTravelIfRE   = regexp.MustCompile(`(?i)travel could be`)
+	caseTravelWillRE = regexp.MustCompile(`(?i)travel will be`)
+	caseSentenceRE   = regexp.MustCompile(`[.!?]\s+`)
 )
 
 func checkWeather(c weatherCase, o ingest.NWSEnhancement) []problem {
@@ -123,6 +124,13 @@ func checkWeather(c weatherCase, o ingest.NWSEnhancement) []problem {
 		for _, s := range sentences {
 			if caseTravelRE.MatchString(s) && !caseHedgeRE.MatchString(s) {
 				add("says travel is affected where the alert says it could be: %q", s)
+			}
+		}
+	}
+	if caseTravelWillRE.MatchString(source) && !caseTravelIfRE.MatchString(source) {
+		for _, s := range sentences {
+			if caseTravelRE.MatchString(s) && caseHedgeRE.MatchString(s) {
+				add("says travel could be affected where the alert says it will be: %q", s)
 			}
 		}
 	}

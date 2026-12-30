@@ -96,6 +96,11 @@ func TestCheckWeather(t *testing.T) {
 		assert.NotEmpty(t, checkWeather(c, sum(s)), name)
 	}
 
+	certain := c
+	certain.Description = "Travel will be extremely difficult\nto impossible."
+	assert.Empty(t, checkWeather(certain, sum("In the Ebbetts Pass Corridor, travel will be extremely difficult to impossible.")))
+	assert.Len(t, checkWeather(certain, sum("In the Ebbetts Pass Corridor, travel could be extremely difficult to impossible.")), 1, "softened")
+
 	alone := sum("Heavy snow in the Ebbetts Pass Corridor.")
 	alone.Distinction = "1 to 3 ft above 5000 ft"
 	assert.Empty(t, checkWeather(c, alone), "the server ignores a distinction with no sibling")
@@ -129,5 +134,5 @@ func TestRunCasesReportsWrongAndFailed(t *testing.T) {
 	bedrockProbe{ai: scripted{}}.runCases(r, "m")
 	out := r.String()
 	assert.Contains(t, out, "tree across both lanes: **WRONG** road_status is `open`, expected closed")
-	assert.Contains(t, out, "**Labelled weather alerts: 0 of 12 clean, 0 with a wrong road or chain status, 12 failed**")
+	assert.Contains(t, out, "**Labelled weather alerts: 0 of 14 clean, 0 with a wrong road or chain status, 14 failed**")
 }

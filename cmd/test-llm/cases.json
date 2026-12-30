@@ -1718,6 +1718,26 @@
       "place_names": [
         "Ebbetts Pass Corridor"
       ]
+    },
+    {
+      "name": "blizzard warning, travel will be impossible",
+      "product": "Blizzard Warning",
+      "headline": "Blizzard Warning",
+      "description": "* WHAT...Heavy snow expected with near zero visibility. Total snow\naccumulations 2 to 5 feet between 5000 to 7000 feet, 6 to 9 feet\nabove 7000 feet. Locally 10 to 11 feet of snow along the Sierra\nCrest at the highest peaks. Accumulations up to 8 inches down to\n4000 feet. Wind gusts of 70 to 80 mph.\n\n* WHERE...Northern Sierra above 5000 feet\n\n* WHEN...Until 4 AM PST Saturday.\n\n* IMPACTS...Travel will be extremely difficult to impossible today\nthrough Saturday morning. Very strong winds could cause extensive\ndamage to trees, power lines, and create significant reductions to\nvisibility to near zero.\n\n* ADDITIONAL DETAILS...Significant mountain snow is expected from\ntoday through Saturday morning. Snow levels above 4000-5000 feet\nToday, rising to above 5000 feet tonight/Wednesday morning. Periods\nof snowfall rates 1 to 3 inches per hour. Strongest winds expected\nthis afternoon through Wednesday afternoon. Strong winds combined\nwith falling snow and high snowfall rates creates near zero\nvisibility and dangerous travel conditions. Travel is highly\ndiscouraged during this time.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ],
+      "siblings": []
+    },
+    {
+      "name": "high wind warning, travel will be difficult",
+      "product": "High Wind Warning",
+      "headline": "High Wind Warning",
+      "description": "* WHAT...South winds 20 to 30 mph with gusts 50 to 60 mph expected.\n\n* WHERE...Portions of central and northern California.\n\n* WHEN...From 1 PM Tuesday to 7 PM PST Wednesday.\n\n* IMPACTS...Damaging winds with saturated soils will increase the\nrisk for downed trees and power lines. Widespread power outages are\npossible. Strong winds will cause impacts to unsecured items, such\nas holiday decorations. Travel will be difficult, especially for\nhigh profile vehicles.\n\n* ADDITIONAL DETAILS...Strongest winds expected Tuesday night into\nearly Wednesday morning.",
+      "place_names": [
+        "Ebbetts Pass Corridor"
+      ],
+      "siblings": []
     }
   ]
 }
