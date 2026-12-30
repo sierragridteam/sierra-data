@@ -98,3 +98,59 @@ func TestChainControlMustBeInTheLog(t *testing.T) {
 		t.Errorf("another source's status was changed to %q", got)
 	}
 }
+
+func TestOnlyAPlainReopeningGetsTheNote(t *testing.T) {
+	noted := func(entries string) bool {
+		return strings.Contains(readableCHPLog("CHP Incident 1 CLOSURE Dec 26 2026 2:24PM Us50 "+entries+" Information courtesy of CHP"), reopenedNote)
+	}
+	for _, yes := range []string{
+		"RDWY CLR", "B44-120 RDWY OPEN", "RDWY CLEAR // ^50 R2 FREDS TO MEYERS", "EB AND WB OPEN NOW [Shared]",
+		"B94-004 1185 HAS VEH / ALL LNS OPEN", "B13-201 ADV BOTH LANES ARE OPEN", "94-S20 RDWY CLR/NEG 180", "44-S1 RDWY CLR -98", "44-110-RDWY IS OPEN",
+	} {
+		if !noted("Dec 26 2026 4:38PM [61] " + yes) {
+			t.Errorf("missed %q", yes)
+		}
+	}
+	for _, no := range []string{
+		"EB RDWY CLR", "RDWY OPEN EB ONLY", "ALL LNS OPEN EB, WB STILL SHUT DOWN", "RDWY OPEN ONE LN", "88 RDWY OPEN / 89 SHUT DOWN",
+		"EST RDWY OPEN 1900", "RDWY OPEN IN 30 MINS", "EB AND WB OPEN AT 1900", "RDWY OPEN 5-10 MIN ETA", "RDWY OPEN ON EAST SHOULDER",
+		"UNABLE TO GET RDWY CLR", "CANT GET RDWY CLR", "NEGATIVE RDWY CLR", "NEG RDWY CLR", "UNK IF RDWY CLR", "RDWY OPEN?", "RDWY CLR TO ELLIS",
+		"RDWY CLR // CT STOPPING TRFC AGAIN", "RDWY OPEN FOR EMERGENCY VEHS ONLY", "OPEN LINE", "EB LNS OPEN",
+		"RDWY OPEN / 1900", "RDWY CLR / 1125", "RDWY OPEN // 1184", "RDWY CLR // 50 R2 FREDS TO MEYERS WB STILL CLOSED",
+	} {
+		if noted("Dec 26 2026 4:38PM [61] " + no) {
+			t.Errorf("wrongly took %q for a reopening", no)
+		}
+	}
+	if noted("Dec 26 2026 4:38PM [8] RDWY CLR Dec 26 2026 4:38PM [43] CT HOLDING TRAFFIC BOTH WAYS") {
+		t.Error("noted a reopening whose minute has another entry")
+	}
+}
+
+func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
+	for entry, want := range map[string]string{
+		"CHAINED VEHS ALSO GETTING STUCK": "none", "CHAINED VEHS ONLY": "r2",
+		"CT TURNING AROUND UNCHAINED VEHS": "r2", "UNCHAINED VEHS MUST TURN AROUND": "r2",
+		"ONLY CHAINED VEHICLES ALLOWED PAST MEYERS": "r2", "CT ONLY LETTING CHAINED VEHS THRU": "r2",
+		"EVEN CHAINED VEHS ARE STUCK PAST CHECKPOINT": "r2", "ONLY CHAINED VEHS GETTING STUCK": "r2",
+	} {
+		if got := chainStatusFor("CHP Incident 1 "+entry, "r2"); got != want {
+			t.Errorf("%q: %s, want %s", entry, got, want)
+		}
+	}
+	log := "CHP Incident 1\nDec 21 2026 6:25AM: NO VEH BEING TOWED AWAY\nDec 21 2026 7:43AM: CHAINED VEHS ALSO GETTING STUCK"
+	if got := chainStatusFor(log, "active_unspecified"); got != "none" {
+		t.Errorf("an order was put together from two entries: %s", got)
+	}
+	// One message typed as two entries, in either order.
+	for _, split := range [][2]string{
+		{"CT ADV ALL VEHS", "HAVE TO PUT ON CHAINS PAST TWIN BRIDGES"},
+		{"CT TURNING AROUND VEHS AT MEYERS", "VEHS W/O CHAINS"},
+		{"PUT CHAINS ON", "ALL VEHS PAST MEYERS"},
+	} {
+		raw := "CHP Incident 1 HAZARD Dec 21 2026 6:20AM Us50 Dec 21 2026 6:27AM [3] " + split[1] + " Dec 21 2026 6:26AM [2] TOW ENRT Dec 21 2026 6:25AM [1] " + split[0]
+		if got := chainStatusFor(readableCHPLog(raw), "r2"); got != "r2" {
+			t.Errorf("lost the chain order in %q: %s", split, got)
+		}
+	}
+}

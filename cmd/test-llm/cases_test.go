@@ -33,7 +33,7 @@ func TestCasesAreWellFormed(t *testing.T) {
 		allowed(c.Name, c.RoadStatus, "open", "restricted", "closed")
 		allowed(c.Name, c.Impact, "none", "light", "moderate", "severe")
 		allowed(c.Name, c.ChainStatus, "none", "r1", "r2", "active_unspecified")
-		for _, p := range c.Forbid {
+		for _, p := range slices.Concat(c.Forbid, c.Require) {
 			_, err := regexp.Compile(p)
 			assert.NoError(t, err, c.Name)
 		}
@@ -71,6 +71,11 @@ func TestCheckIncident(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.True(t, got[0].serious, "a wrong road status is serious")
 	assert.False(t, got[1].serious)
+
+	c.Require = []string{`(?i)\btree\b`}
+	assert.Empty(t, checkIncident(c, good))
+	c.Require = []string{`(?i)\bperson\b`}
+	assert.Len(t, checkIncident(c, good), 1)
 }
 
 func TestCheckWeather(t *testing.T) {
@@ -108,6 +113,15 @@ func (scripted) CompleteJSON(_ context.Context, req llm.JSONRequest) (string, er
 		return "", errors.New("throttled")
 	}
 	return `{"road_status":"open","impact":"none","chain_status":"none","condensed_summary":"Nothing blocked","details":"Nothing blocked."}`, nil
+}
+
+func TestPick(t *testing.T) {
+	items := []incidentCase{{Name: "tree"}, {Name: "slide"}}
+	name := func(c *incidentCase) *string { return &c.Name }
+	assert.Equal(t, items, pick(bedrockProbe{}, items, name))
+	got := pick(bedrockProbe{only: regexp.MustCompile("sli"), caseRuns: 2}, items, name)
+	assert.Equal(t, []incidentCase{{Name: "slide"}, {Name: "slide (run 2)"}}, got)
+	assert.Equal(t, "slide", items[1].Name)
 }
 
 func TestRunCasesReportsWrongAndFailed(t *testing.T) {
