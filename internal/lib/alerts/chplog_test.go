@@ -132,6 +132,7 @@ func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
 		"CHAINED VEHS ALSO GETTING STUCK": "none", "CHAINED VEHS ONLY": "r2",
 		"CT TURNING AROUND UNCHAINED VEHS": "r2", "UNCHAINED VEHS MUST TURN AROUND": "r2",
 		"ONLY CHAINED VEHICLES ALLOWED PAST MEYERS": "r2", "CT ONLY LETTING CHAINED VEHS THRU": "r2",
+		"EVEN CHAINED VEHS ARE STUCK PAST CHECKPOINT": "r2", "ONLY CHAINED VEHS GETTING STUCK": "r2",
 	} {
 		if got := chainStatusFor("CHP Incident 1 "+entry, "r2"); got != want {
 			t.Errorf("%q: %s, want %s", entry, got, want)
@@ -140,5 +141,16 @@ func TestChainedVehiclesAreAControlUnlessOnlyStuck(t *testing.T) {
 	log := "CHP Incident 1\nDec 21 2026 6:25AM: NO VEH BEING TOWED AWAY\nDec 21 2026 7:43AM: CHAINED VEHS ALSO GETTING STUCK"
 	if got := chainStatusFor(log, "active_unspecified"); got != "none" {
 		t.Errorf("an order was put together from two entries: %s", got)
+	}
+	// One message typed as two entries, in either order.
+	for _, split := range [][2]string{
+		{"CT ADV ALL VEHS", "HAVE TO PUT ON CHAINS PAST TWIN BRIDGES"},
+		{"CT TURNING AROUND VEHS AT MEYERS", "VEHS W/O CHAINS"},
+		{"PUT CHAINS ON", "ALL VEHS PAST MEYERS"},
+	} {
+		raw := "CHP Incident 1 HAZARD Dec 21 2026 6:20AM Us50 Dec 21 2026 6:27AM [3] " + split[1] + " Dec 21 2026 6:26AM [2] TOW ENRT Dec 21 2026 6:25AM [1] " + split[0]
+		if got := chainStatusFor(readableCHPLog(raw), "r2"); got != "r2" {
+			t.Errorf("lost the chain order in %q: %s", split, got)
+		}
 	}
 }

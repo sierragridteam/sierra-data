@@ -114,8 +114,10 @@ var (
 	// chainControlRE matches a chain control named, required or given a level.
 	chainControlRE = regexp.MustCompile(`(?i)\bchains?[- ]*(?:controls?|ctrl|cntrl|requirements?|req|reqd|required|mandatory|in effect|are required|is required)\b|\bCHAINS-|\bR[- ]?[123]S?\b`)
 	// chainDeviceRE matches chains that are only an object: a tool, a truck's own
-	// device, or a set being fitted or missing.
-	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b|\bchained (?:vehs?|vehicles|cars|trucks) (?:are |also |still |getting )*(?:stuck|spinning|spun|sliding)\b`)
+	// device, or a set being fitted or missing. Chained vehicles that are stuck are
+	// one only when the entry says no more: "EVEN CHAINED VEHS STUCK PAST
+	// CHECKPOINT" implies a control.
+	chainDeviceRE = regexp.MustCompile(`(?i)\bon[- ]?(?:demand|spot) chains?\b|\b(?:putting|put|installing) (?:on )?chains?\b|\b(?:neg|w/o|without) chains?\b|\bchain ?saws?\b|(?m:(?:M: |^CHP Incident \d+ )chained (?:vehs?|vehicles|cars|trucks) (?:are |also |still |getting )*(?:stuck|spinning|spun|sliding)\s*$)`)
 	// chainOrderRE matches chains asked of drivers, however it is put.
 	chainOrderRE = regexp.MustCompile(`(?i)\b(?:all|no) (?:vehs?|vehicles|cars|trucks)\b|\bmust\b|\brequir|\bturn(?:ing|ed)? (?:around|back)\b`)
 	chainWordRE  = regexp.MustCompile(`(?i)\b(?:un)?(?:chain|chns?\b)`)
@@ -131,17 +133,35 @@ func chainStatusFor(sent, status string) string {
 	if status == "none" || !strings.HasPrefix(sent, "CHP Incident ") || chainControlRE.MatchString(sent) {
 		return status
 	}
-	// An order names the chains and the drivers in one entry: "NO VEH BEING TOWED"
-	// elsewhere in the log is not about chains.
-	for line := range strings.Lines(sent) {
-		if chainWordRE.MatchString(line) && chainOrderRE.MatchString(line) {
-			return status
+	// An order names the chains and the drivers in one entry, or splits them over
+	// two logged together. "NO VEH BEING TOWED" an hour earlier is not about chains.
+	lines := strings.Split(sent, "\n")
+	for i, line := range lines {
+		if !chainWordRE.MatchString(line) {
+			continue
+		}
+		for j, other := range lines {
+			if chainOrderRE.MatchString(other) && (i == j || loggedTogether(line, other)) {
+				return status
+			}
 		}
 	}
 	if chainWordRE.MatchString(chainDeviceRE.ReplaceAllString(sent, " ")) {
 		return status
 	}
 	return "none"
+}
+
+// loggedTogether reports whether two log lines are within a few minutes of each
+// other, as the parts of one message typed as several entries are.
+func loggedTogether(a, b string) bool {
+	when := func(line string) (time.Time, error) {
+		stamp, _, _ := strings.Cut(line, "M: ")
+		return time.Parse(chpTimeLayout, stamp+"M")
+	}
+	ta, errA := when(a)
+	tb, errB := when(b)
+	return errA == nil && errB == nil && ta.Sub(tb).Abs() <= 5*time.Minute
 }
 
 // impactFor makes the impact agree with the road status, as the prompt defines

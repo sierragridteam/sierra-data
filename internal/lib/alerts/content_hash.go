@@ -22,8 +22,9 @@ func NewContentHasher() *ContentHasher {
 // the Impact Rating rubric. v3 fixed the additional_info keys and tightened
 // the condensed summary (80 chars, no trailing period, no filler). v4 added how
 // to read a CHP log (newest entry first, codes, agencies), and what counts as
-// "light", "closed" and a chain control.
-const promptVersion = "4"
+// "light", "closed" and a chain control. v5 made the newest state of a lane win,
+// a road able to close again, and an estimated opening only an estimate.
+const promptVersion = "5"
 
 func (h *ContentHasher) HashRawAlert(raw RawAlert) string {
 	// Normalize the description text for consistent hashing

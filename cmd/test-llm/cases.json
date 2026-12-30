@@ -1479,7 +1479,7 @@
         "(?i)\"lanes_blocked\":\"[^\"]*westbound lane\""
       ],
       "require": [
-        "(?i)both directions"
+        "(?i)(hold|holding|held|stopp\\w+)\\b[^\".]*\\bboth (directions|ways)"
       ]
     },
     {
@@ -1512,7 +1512,7 @@
         "(?i)x-?ray"
       ],
       "require": [
-        "(?i)\\b(person|pedestrian|woman)\\b"
+        "(?i)\\b(person|pedestrian|woman) (was |is |reported |standing |walking )*(in|on)\\b"
       ]
     },
     {
@@ -1538,7 +1538,8 @@
       ],
       "forbid": [
         "(?i)\\bnow open\\b",
-        "\\bETO\\b"
+        "\\bETO\\b",
+        "(?i)\\breopened\\b|\\b(road\\w*|highway|lanes?) (has|have|was|were|is|are) (since |now |been )*(cleared|open(ed)?)\\b"
       ]
     },
     {
@@ -1564,7 +1565,7 @@
         "none"
       ],
       "forbid": [
-        "(?i)\\b(is|are) blocking"
+        "(?i)\\b(is|are) blocking|\\bremains? blocked|\\b(is|are) (still |currently )?blocked"
       ]
     },
     {
@@ -1589,7 +1590,11 @@
         "r2"
       ],
       "forbid": [
-        "(?i)\\b(is|are) (being )?h(eld|olding)\\b"
+        "(?i)\\b(is|are) (being )?h(eld|olding)\\b",
+        "(?i)\\bno chains?\\b|\\b(road\\w*|highway) (is|remains) closed"
+      ],
+      "require": [
+        "(?i)chain"
       ]
     }
   ],
