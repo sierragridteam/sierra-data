@@ -100,6 +100,11 @@ func TestCheckWeather(t *testing.T) {
 	certain.Description = "Travel will be extremely difficult\nto impossible."
 	assert.Empty(t, checkWeather(certain, sum("In the Ebbetts Pass Corridor, travel will be extremely difficult to impossible.")))
 	assert.Len(t, checkWeather(certain, sum("In the Ebbetts Pass Corridor, travel could be extremely difficult to impossible.")), 1, "softened")
+	// Another effect may keep its own "could" in the same sentence.
+	assert.Empty(t, checkWeather(certain, sum("In the Ebbetts Pass Corridor travel will be extremely difficult, and winds could cause damage.")))
+	certain.Description = "* WHAT...Heavy snow expected.\n\n* IMPACTS...Winds could cause damage."
+	assert.Empty(t, checkWeather(certain, sum("Heavy snow is expected in the Ebbetts Pass Corridor.")))
+	assert.Len(t, checkWeather(certain, sum("Heavy snow could bring trouble to the Ebbetts Pass Corridor.")), 1, "an expected hazard softened")
 
 	alone := sum("Heavy snow in the Ebbetts Pass Corridor.")
 	alone.Distinction = "1 to 3 ft above 5000 ft"

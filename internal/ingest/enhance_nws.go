@@ -111,7 +111,7 @@ The input may also carry "siblings": other alerts of the same product in effect 
 
 Before you answer, check the summary and fix it if either fails:
 - It contains a name from place_names, written as supplied, even when the alert is short or names other regions. Name the supplied place instead of regions the reader is not in.
-- Each effect keeps the alert's own verb: "could" or "may" where the alert says that, "will" where it says "will". Never write "with travel very difficult"; write a second sentence, "Travel could be very difficult." or "Travel will be very difficult.", whichever the alert says.`
+- Each effect keeps the alert's own verb: "could" or "may" where the alert says that, "will" where it says "will", "expected" where it says "expected". Never write "with travel very difficult"; write a second sentence, "Travel could be very difficult." or "Travel will be very difficult.", whichever the alert says.`
 
 // NWSSummarySchema is the structured-output contract: two required string
 // fields, so a well-formed response can never be missing the summary, and

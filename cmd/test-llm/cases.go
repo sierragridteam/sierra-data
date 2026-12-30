@@ -99,6 +99,9 @@ var (
 	caseTravelRE     = regexp.MustCompile(`(?i)\btravel\b`)
 	caseTravelIfRE   = regexp.MustCompile(`(?i)travel could be`)
 	caseTravelWillRE = regexp.MustCompile(`(?i)travel will be`)
+	caseTravelSoftRE = regexp.MustCompile(`(?i)\b(travel|driving|conditions) (could|may|might|can) be\b|\btravel is likely\b`)
+	caseWhatRE       = regexp.MustCompile(`\* WHAT\.\.\.[^*]*`)
+	caseHazardSoftRE = regexp.MustCompile(`(?i)\b(snow|winds?|gusts|rain) (could|may|might) (bring|be|reach|fall|gust)\b`)
 	caseSentenceRE   = regexp.MustCompile(`[.!?]\s+`)
 )
 
@@ -127,11 +130,15 @@ func checkWeather(c weatherCase, o ingest.NWSEnhancement) []problem {
 			}
 		}
 	}
+	// The other way round: what the alert says will happen, softened.
 	if caseTravelWillRE.MatchString(source) && !caseTravelIfRE.MatchString(source) {
-		for _, s := range sentences {
-			if caseTravelRE.MatchString(s) && caseHedgeRE.MatchString(s) {
-				add("says travel could be affected where the alert says it will be: %q", s)
-			}
+		if m := caseTravelSoftRE.FindString(o.Summary); m != "" {
+			add("says %q where the alert says travel will be affected", m)
+		}
+	}
+	if what := caseWhatRE.FindString(source); strings.Contains(what, "expected") && !caseHedgeRE.MatchString(what) {
+		if m := caseHazardSoftRE.FindString(o.Summary); m != "" {
+			add("says %q where the alert says it is expected", m)
 		}
 	}
 	if len(c.PlaceNames) > 0 && !slices.ContainsFunc(c.PlaceNames, func(p string) bool { return strings.Contains(o.Summary, p) }) {
