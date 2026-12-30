@@ -1539,7 +1539,7 @@
       "forbid": [
         "(?i)\\bnow open\\b",
         "\\bETO\\b",
-        "(?i)\\breopened\\b|\\b(road\\w*|highway|lanes?) (has|have|was|were|is|are) (since |now |been )*(cleared|open(ed)?)\\b"
+        "(?i)\\b(has|have|was|were|since|and|then|later) reopened\\b|\\b(road\\w*|highway|US 50|lanes?) (has|have|was|were|is|are) (since |now |been |later |then )*(clear(ed)?|open(ed)?)\\b|\\b(then|later) (opened|cleared)\\b|\\btraffic is (now )?(moving|flowing)"
       ]
     },
     {
@@ -1565,7 +1565,7 @@
         "none"
       ],
       "forbid": [
-        "(?i)\\b(is|are) blocking|\\bremains? blocked|\\b(is|are) (still |currently )?blocked"
+        "(?i)\\b(is|are) blocking|\\bremains? blocked|\\b(is|are) (still |currently )?blocked|\"lanes_blocked\":\"[^\"]*(both|all)"
       ]
     },
     {
@@ -1591,7 +1591,7 @@
       ],
       "forbid": [
         "(?i)\\b(is|are) (being )?h(eld|olding)\\b",
-        "(?i)\\bno chains?\\b|\\b(road\\w*|highway) (is|remains) closed"
+        "(?i)\\bno chains?\\b|chain controls? (has|have) been lifted|\\b(road\\w*|highway|US 50) (is|remains) (closed|blocked)"
       ],
       "require": [
         "(?i)chain"
