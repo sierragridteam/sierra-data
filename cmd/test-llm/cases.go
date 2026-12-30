@@ -101,7 +101,7 @@ var (
 	caseTravelWillRE = regexp.MustCompile(`(?i)travel will be`)
 	caseTravelSoftRE = regexp.MustCompile(`(?i)\b(travel|driving|conditions) (could|may|might|can) be\b|\btravel is likely\b`)
 	caseWhatRE       = regexp.MustCompile(`\* WHAT\.\.\.[^*]*`)
-	caseHazardSoftRE = regexp.MustCompile(`(?i)\b(snow|winds?|gusts|rain) (could|may|might) (bring|be|reach|fall|gust)\b`)
+	caseHazardSoftRE = regexp.MustCompile(`(?i)\b(snow|winds?|gusts|rain) (could|may|might) (bring|be|reach|fall|gust|accumulate)\b|\b(snow|winds?|gusts|rain)\b[^.]* (is|are) possible\b`)
 	caseSentenceRE   = regexp.MustCompile(`[.!?]\s+`)
 )
 
