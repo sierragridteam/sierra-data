@@ -20,7 +20,7 @@ func awsHome(t *testing.T, config, cli string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n"+cli), 0o700))
 	for name, value := range map[string]string{
 		"AWS_CONFIG_FILE": path, "AWS_SHARED_CREDENTIALS_FILE": filepath.Join(dir, "none"),
-		"AWS_PROFILE": "grid", "AWS_REGION": "", "AWS_DEFAULT_REGION": "",
+		"AWS_PROFILE": "grid", "AWS_DEFAULT_PROFILE": "", "AWS_REGION": "", "AWS_DEFAULT_REGION": "",
 		"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": "", "AWS_SESSION_TOKEN": "",
 		"PATH": dir + string(os.PathListSeparator) + os.Getenv("PATH"),
 	} {
@@ -38,8 +38,12 @@ region = us-west-2
 `
 
 func TestLoadAWSConfigRoleFromAnAWSLoginProfile(t *testing.T) {
-	awsHome(t, loginRole, `[ "$*" = "configure export-credentials --format process" ] && [ "$AWS_PROFILE" = grid ] || exit 1
+	awsHome(t, loginRole, `[ "$*" = "configure export-credentials --profile grid --format process" ] && [ "$AWS_REGION" = "$WANT_REGION" ] || exit 1
 echo '{"Version":1,"AccessKeyId":"id","SecretAccessKey":"secret","SessionToken":"token","Expiration":"2099-01-01T00:00:00Z"}'`)
+	t.Setenv("WANT_REGION", "us-west-2")
+	// Keys left in the environment do not stand in for the profile.
+	t.Setenv("AWS_ACCESS_KEY_ID", "leftover")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "leftover")
 	cfg, err := loadAWSConfig(context.Background(), "us-west-2")
 	require.NoError(t, err)
 	assert.Equal(t, "us-west-2", cfg.Region)
@@ -59,4 +63,10 @@ func TestLoadAWSConfigStillReportsAMissingSourceProfile(t *testing.T) {
 	awsHome(t, "[profile grid]\nsource_profile = nowhere\nrole_arn = arn:aws:iam::222222222222:role/apply\n", "exit 1")
 	_, err := loadAWSConfig(context.Background(), "us-west-2")
 	require.ErrorContains(t, err, "nowhere")
+}
+
+func TestLoadAWSConfigStillReportsASourceWithoutCredentials(t *testing.T) {
+	awsHome(t, "[profile empty]\nregion = us-east-2\n[profile grid]\nsource_profile = empty\nrole_arn = arn:aws:iam::222222222222:role/apply\n", "exit 1")
+	_, err := loadAWSConfig(context.Background(), "us-west-2")
+	require.ErrorContains(t, err, "empty")
 }

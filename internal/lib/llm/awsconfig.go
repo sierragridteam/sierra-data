@@ -29,12 +29,20 @@ func loadAWSConfig(ctx context.Context, region string) (aws.Config, error) {
 	if err == nil || !errors.As(err, &source) || source.Err != nil {
 		return cfg, err
 	}
+	if !signsInWithLogin(ctx, source.Profile) {
+		return cfg, err // no credentials of any kind: also a mistake
+	}
 	if _, lookErr := exec.LookPath("aws"); lookErr != nil {
 		return aws.Config{}, errors.Join(err, lookErr)
 	}
-	// The CLI finds the profile as the SDK did, in AWS_PROFILE.
+	// Named outright, so that keys left in the environment do not replace it. The
+	// CLI needs a Region to assume the role, and the profile may not have one.
+	profile := cmp.Or(os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"), "default")
 	cli := processcreds.NewProviderCommand(processcreds.NewCommandBuilderFunc(func(ctx context.Context) (*exec.Cmd, error) {
-		cmd := exec.CommandContext(ctx, "aws", "configure", "export-credentials", "--format", "process")
+		cmd := exec.CommandContext(ctx, "aws", "configure", "export-credentials", "--profile", profile, "--format", "process")
+		if region != "" {
+			cmd.Env = append(os.Environ(), "AWS_REGION="+region)
+		}
 		cmd.Stderr = os.Stderr // "your session has expired, run aws login"
 		return cmd, nil
 	}))
@@ -47,4 +55,21 @@ func loadAWSConfig(ctx context.Context, region string) (aws.Config, error) {
 		cfg.Region = cmp.Or(os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
 	}
 	return cfg, err
+}
+
+// signsInWithLogin reports whether a profile's credentials come from `aws login`.
+func signsInWithLogin(ctx context.Context, profile string) bool {
+	env, err := awsconfig.NewEnvConfig()
+	if err != nil {
+		return false
+	}
+	shared, err := awsconfig.LoadSharedConfigProfile(ctx, profile, func(o *awsconfig.LoadSharedConfigOptions) {
+		if env.SharedConfigFile != "" {
+			o.ConfigFiles = []string{env.SharedConfigFile}
+		}
+		if env.SharedCredentialsFile != "" {
+			o.CredentialsFiles = []string{env.SharedCredentialsFile}
+		}
+	})
+	return err == nil && shared.LoginSession != ""
 }
