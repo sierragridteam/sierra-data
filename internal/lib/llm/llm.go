@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
@@ -112,11 +111,7 @@ type Bedrock struct {
 // It makes no call: missing credentials or permissions show on the first
 // CompleteJSON, not here.
 func NewBedrock(ctx context.Context, region string) (Bedrock, error) {
-	var opts []func(*awsconfig.LoadOptions) error
-	if region != "" {
-		opts = append(opts, awsconfig.WithRegion(region))
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
+	cfg, err := loadAWSConfig(ctx, region)
 	if err != nil {
 		return Bedrock{}, fmt.Errorf("loading AWS configuration: %w", err)
 	}

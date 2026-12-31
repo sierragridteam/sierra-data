@@ -75,6 +75,9 @@ type NWSSibling struct {
 // Rules 4, 5, 6 and 9 were made explicit 2026-12-28 for Bedrock's DeepSeek V3.2,
 // which on real alerts wrote "could be difficult" as "making travel difficult",
 // left out the supplied place and the snow amounts, and kept "early this morning".
+// Rule 9 then worked one way only: a blizzard warning's "travel will be
+// extremely difficult to impossible" came out as "could be" (2026-12-29).
+// Since 2026-12-30 it holds both ways.
 //
 // Rules 11-14 (2026-11-18) add the second output, `distinction`, which becomes
 // Event.subhead. The headline is the product name and stays deterministic, so
@@ -97,7 +100,7 @@ Policy — enhancement translates, never asserts:
 6. Do not restate the issuing office, the time the alert was issued, or when it expires — all three are displayed alongside your summary. Give timing only by weekday, in the alert's own words ("late Wednesday night through Thursday evening"), and only if it fits. Never use words relative to the current day ("today", "tonight", "tomorrow", "this morning", "early this morning", "this afternoon", "this evening"): your summary is read on later days, when they are wrong. If either end of the alert's timing is given only in such words, leave timing out of your summary entirely — do not just delete the relative word and keep the rest ("from midnight to 10 AM Friday" is wrong: which midnight?).
 7. The headline, which names the product, is displayed directly above your summary. Do not open with the product's name or restate the headline — start with the hazard itself, and add what the headline does not say.
 8. Add no advice, speculation, or urgency the alert does not itself state.
-9. Keep the alert's qualifiers ("could", "may", "possible", "up to", "portions of", "locally"). "Travel could be very difficult to impossible" must stay "travel could be very difficult to impossible": "making travel very difficult" or "travel will be difficult" states as certain what the alert says may happen, and so does "with travel very difficult to impossible". If you mention travel, give it its own clause that keeps the alert's "could" or "may". Never widen a number, an area, or a likelihood beyond what the alert says.
+9. Keep the alert's qualifiers ("could", "may", "possible", "up to", "portions of", "locally"). "Travel could be very difficult to impossible" must stay "travel could be very difficult to impossible": "making travel very difficult" or "travel will be difficult" states as certain what the alert says may happen, and so does "with travel very difficult to impossible". If you mention travel, give it its own clause that keeps the alert's own verb. It works the other way too: what the alert says "will" happen or "is expected" stays so. "Travel will be extremely difficult to impossible" must stay "travel will be extremely difficult to impossible", never "could be", and "heavy snow expected" is not "heavy snow could bring": softening a warning is as wrong as overstating it. Never widen a number, an area, or a likelihood beyond what the alert says.
 10. Write plain sentences for the general public. Spell out abbreviations and jargon ("relative humidity", not "RH"). No exclamation marks.
 
 The input may also carry "siblings": other alerts of the same product in effect at the same time. The weather service issues one product as several alerts, typically one per elevation band, and they are displayed under the same headline. Siblings are context for your second output, "distinction", and for nothing else: rules 1-10 govern your summary, "the alert" in them is the alert you are summarizing, and nothing from a sibling may appear in your summary.
@@ -108,7 +111,7 @@ The input may also carry "siblings": other alerts of the same product in effect 
 
 Before you answer, check the summary and fix it if either fails:
 - It contains a name from place_names, written as supplied, even when the alert is short or names other regions. Name the supplied place instead of regions the reader is not in.
-- Each effect the alert says could or may happen still says "could" or "may" in the summary. Never write "with travel very difficult"; write a second sentence, "Travel could be very difficult."`
+- Each effect keeps the alert's own verb: "could" or "may" where the alert says that, "will" where it says "will", "expected" where it says "expected". Never write "with travel very difficult"; write a second sentence, "Travel could be very difficult." or "Travel will be very difficult.", whichever the alert says.`
 
 // NWSSummarySchema is the structured-output contract: two required string
 // fields, so a well-formed response can never be missing the summary, and
